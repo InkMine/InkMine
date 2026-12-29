@@ -43,6 +43,6 @@ pkill -f "http.server 8422" >/dev/null 2>&1 || true
 python3 -m http.server 8422 --directory frontend > /tmp/inkgrid-frontend.log 2>&1 &
 echo $! > /tmp/inkgrid-frontend.pid
 
-echo "InkGrid local frontend: http://127.0.0.1:8422"
+echo "InkMine local frontend: http://127.0.0.1:8422"
 echo "Anvil RPC: http://127.0.0.1:8545"
 echo "This is a local mock stack. Nothing is deployed to Ink."

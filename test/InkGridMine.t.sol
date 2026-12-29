@@ -468,6 +468,29 @@ contract InkGridMineTest is Test {
         assertEq(token.totalSupply(), SUPPLY);
     }
 
+    function test_tokenNameAndSymbolAreGem() public view {
+        assertEq(token.name(), "Gem");
+        assertEq(token.symbol(), "GEM");
+    }
+
+    function test_tileMinerViews() public {
+        uint8[] memory tiles = new uint8[](2);
+        tiles[0] = 0;
+        tiles[1] = 2;
+        vm.prank(alice);
+        mine.deploy{value: 1 ether}(tiles);
+        vm.prank(bob);
+        mine.deploy{value: 0.5 ether}(_tiles(0));
+
+        uint256[25] memory counts = mine.getTileMinerCounts(1);
+        uint256[25] memory aliceDeploys = mine.getMinerTileDeploys(1, alice);
+        assertEq(counts[0], 2);
+        assertEq(counts[2], 1);
+        assertEq(aliceDeploys[0], 0.5 ether);
+        assertEq(aliceDeploys[2], 0.5 ether);
+        assertEq(aliceDeploys[1], 0);
+    }
+
     // -------------------------------------------------------------------------
     // Helpers
     // -------------------------------------------------------------------------

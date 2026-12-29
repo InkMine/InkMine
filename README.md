@@ -1,6 +1,8 @@
-# InkGrid
+# InkMine
 
-Working name for a local v1 of a 5×5 fee-return mining game. Token symbol: **INKGRID**. Names live in `src/InkGridConfig.sol` and `frontend/` so they are easy to change.
+Local playable build of a 5×5 fee-return mining game. Product name: **InkMine**. Game token: **Gem**, symbol **GEM**.
+
+The token symbol changed from the earlier working symbol `INKGRID` to `GEM`. Names live in `src/InkGridConfig.sol`. Internal Solidity contract identifiers still use the original `InkGrid*` filenames.
 
 This repository is a **local playable build**. It does **not** deploy to Ink, launch a token, or buy, mint, or trade live assets.
 
@@ -9,7 +11,7 @@ This repository is a **local playable build**. It does **not** deploy to Ink, la
 - 25 tiles. One winning tile per round, uniform 1/25, independent of stake.
 - About 60 seconds per round, configured as a block count (`roundBlocks`, default 20 locally).
 - Deploy native ETH on one or more tiles. One deploy puts the same amount on each selected tile.
-- All 25 tiles use the same split rule. On the winning tile, the round token reward, motherlode payout, and HKT reward are shared pro-rata by each miner's deploy on that tile.
+- All 25 tiles use the same split rule. On the winning tile, the round GEM reward, motherlode payout, and HKT reward are shared pro-rata by each miner's deploy on that tile.
 - ETH settlement is fee-return, not losers-pay-winners. ETH refunds stay per miner.
 
 ## Fee waterfall
@@ -27,7 +29,7 @@ The losing-tile protocol fee is split as:
 |---|---|
 | 1.0% | Buy HKT for that round's winning-tile miners |
 | 1.0% | Buy WIRED for the grand prize vault |
-| ~7.9% | Buy back the game token (sent to `0xdead` in this v1) |
+| ~7.9% | Buy back GEM (sent to `0xdead` in this v1) |
 
 There is **no second developer cut** from the protocol fee.
 
@@ -35,11 +37,11 @@ If a buy cannot run in the same settlement, the ETH stays in a pending bucket an
 
 ## Game token, motherlode, refining
 
-- The game token is minted once. There is no later mint.
+- GEM is minted once. There is no later mint.
 - Rewards come from a reserved supply held by the mine. Owner and keeper cannot withdraw that pool.
 - Each round pays `remainingRewardPool / 60000` to the winning tile.
-- Motherlode receives `roundReward / 5` each round and hits with probability 1/500, paying the accumulated token pot to winning-tile miners.
-- Mined tokens are unrefined. Claiming charges 10%, redistributed to remaining unrefined balances.
+- Motherlode receives `roundReward / 5` each round and hits with probability 1/500, paying the accumulated GEM pot to winning-tile miners.
+- Mined GEM is unrefined. Claiming charges 10%, redistributed to remaining unrefined balances.
 
 ## External assets (documented, mocked locally)
 
@@ -84,7 +86,7 @@ Needs [Foundry](https://getfoundry.sh) and Node 20+.
 forge test
 ```
 
-Tests cover refunds, fee split accounting, emission, winning-tile pro-rata rewards, motherlode, refining, commit-reveal, timeout refund, HKT reward accounting, and WIRED jackpot fill/draw. They use mock HKT, mock WIRED, a mock swap, and a local game token. They do not call mainnet.
+Tests cover refunds, fee split accounting, emission, winning-tile pro-rata rewards, motherlode, refining, commit-reveal, timeout refund, HKT reward accounting, WIRED jackpot fill/draw, GEM name/symbol, and tile miner views. They use mock HKT, mock WIRED, a mock swap, and a local GEM token. They do not call mainnet.
 
 ## Run the frontend locally
 
@@ -95,13 +97,16 @@ npm run dev
 
 Then open [http://127.0.0.1:8422](http://127.0.0.1:8422).
 
-`npm run dev` starts a local Anvil chain, deploys mocks, starts a local keeper, and serves the frontend. The page can also open in mock mode if the chain is not running:
+`npm run dev` starts a local Anvil chain, deploys mocks, starts a local keeper, and serves the frontend. The playable page talks to that local chain. It is not a disconnected mock.
 
-```bash
-python3 -m http.server 8422 --directory frontend
-```
+The page auto-connects Anvil account #1 for local testing. Connect can also use an injected wallet on chain 31337. The Anvil key is public and only for this local chain.
 
-The local miner button uses Anvil account #1. That key is public and only for this local chain.
+A tester can:
+
+1. Connect (automatic on the local page).
+2. Select tiles, set ETH per tile, and Deploy.
+3. Wait for the round to close and the keeper to reveal.
+4. Claim ETH refund, GEM, and HKT from the Rewards panel.
 
 ## What is not deployed
 
@@ -111,13 +116,25 @@ The local miner button uses Anvil account #1. That key is public and only for th
 - No autominer, staking, or owner treasury beyond the 1% admin fee
 - Contracts are unaudited
 
+## What still blocks a public test deployment
+
+This build is ready for local testing only. A public testnet launch is still blocked by:
+
+- No Ink testnet deployment, RPC, or verified contract addresses
+- Live HKT, WIRED, and a real swap adapter are not wired; the local stack uses mocks
+- The keeper is a local process holding a public Anvil key, not a production commit-reveal service
+- Commit-reveal still trusts the keeper and the future block hash; there is no VRF
+- The frontend is aimed at a local Anvil miner and an injected wallet on chain 31337
+- Contracts are unaudited
+- No public hosting, domain, or published repository for testers outside this machine
+
 ## Design choices in this v1
 
 - Round opens on the first deploy after a keeper commitment.
 - ETH refunds, HKT, and admin fees use pull claims.
-- Winning-tile game-token, motherlode, and HKT rewards are shared pro-rata. ETH refunds stay individual.
+- Winning-tile GEM, motherlode, and HKT rewards are shared pro-rata. ETH refunds stay individual.
 - If the winning tile is empty, that round's tile emission stays in the pool and the HKT ETH slice carries to the next round with winners.
 - If nobody is left with unrefined tokens, the last claimer receives the 10% instead of leaving it stuck.
-- Buybacks burn by sending purchased game tokens to `0xdead`.
+- Buybacks burn by sending purchased GEM to `0xdead`.
 - Ticket weights reset onto a new epoch when a jackpot draw opens.
 - Voided rounds refund ETH and do not change streaks.

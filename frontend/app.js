@@ -1,71 +1,126 @@
 const ANVIL_KEY = "0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d";
+const LOCAL_CHAIN_ID = 31337n;
 const selected = new Set();
-let state = null;
-let chain = null;
 
-const $ = (id) => document.getElementById(id);
+const honey = document.getElementById("honey");
+const amtInput = document.getElementById("amt");
+const selection = document.getElementById("selection");
+const countEl = document.getElementById("count");
+const toastEl = document.getElementById("toast");
+
+let chain = null;
+let state = null;
+let busy = false;
+let toastTimer = 0;
+let lastBuyAttempt = 0;
+
+function $(id) {
+  return document.getElementById(id);
+}
 
 function toast(msg) {
-  const el = $("toast");
-  el.hidden = false;
-  el.textContent = msg;
-  setTimeout(() => { el.hidden = true; }, 4000);
+  toastEl.hidden = false;
+  toastEl.textContent = msg;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { toastEl.hidden = true; }, 4000);
 }
 
 function fmt(n, digits = 4) {
   const x = Number(n);
   if (!Number.isFinite(x)) return "0";
+  if (x === 0) return "0";
   return x.toLocaleString(undefined, { maximumFractionDigits: digits });
 }
 
-function renderGrid(tiles, winning) {
-  const grid = $("grid");
-  grid.innerHTML = "";
-  for (let row = 0; row < 5; row++) {
-    const rowEl = document.createElement("div");
-    rowEl.className = `hex-row${row % 2 === 1 ? " offset" : ""}`;
-    for (let col = 0; col < 5; col++) {
-      const i = row * 5 + col;
-      const btn = document.createElement("button");
-      btn.className = `tile ${selected.has(i) ? "picked" : ""} ${winning === i ? "won" : ""}`;
-      btn.type = "button";
-      btn.innerHTML = `<div class="hex"><span class="tile-id">#${String(i).padStart(2, "0")}</span><span class="tile-amt">${fmt(tiles[i] || 0, 3)} <small>ETH</small></span></div>`;
-      btn.onclick = () => {
-        if (selected.has(i)) selected.delete(i);
-        else selected.add(i);
-        render();
-      };
-      rowEl.appendChild(btn);
-    }
-    grid.appendChild(rowEl);
+function shortAddr(addr) {
+  if (!addr) return "Connect";
+  return `${addr.slice(0, 6)}…${addr.slice(-4)}`;
+}
+
+function hexSize() {
+  const styles = getComputedStyle(document.documentElement);
+  return {
+    w: parseFloat(styles.getPropertyValue("--hex-w")) || 118,
+    h: parseFloat(styles.getPropertyValue("--hex-h")) || 136,
+  };
+}
+
+function layout() {
+  const { w, h } = hexSize();
+  const stepX = w + 1;
+  const stepY = h * 0.75 + 1;
+  honey.style.width = `${stepX * 5 + stepX / 2}px`;
+  honey.style.height = `${stepY * 4 + h}px`;
+  [...honey.querySelectorAll(".hex")].forEach((el, i) => {
+    const row = Math.floor(i / 5);
+    const col = i % 5;
+    el.style.left = `${col * stepX + (row % 2 === 1 ? stepX / 2 : 0)}px`;
+    el.style.top = `${row * stepY}px`;
+  });
+}
+
+function amount() {
+  const n = Number(amtInput.value);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
+function updateSelection() {
+  const n = selected.size;
+  const total = n * amount();
+  countEl.textContent = String(n);
+  selection.textContent = `Selected ${n} tile${n === 1 ? "" : "s"} · ${total ? fmt(total, 4) : "0"} ETH`;
+}
+
+function renderBoard() {
+  const tiles = state?.tiles || Array(25).fill(0);
+  const miners = state?.miners || Array(25).fill(0);
+  const mine = state?.mine || Array(25).fill(0);
+  const winning = state?.winningIndex ?? -1;
+  honey.innerHTML = "";
+  for (let i = 0; i < 25; i++) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "hex";
+    if (selected.has(i)) b.classList.add("sel");
+    if (mine[i] > 0) b.classList.add("mine");
+    if (winning === i) b.classList.add("win");
+    const label = String(i + 1).padStart(2, "0");
+    const count = Number(miners[i] || 0);
+    b.setAttribute("aria-pressed", selected.has(i) ? "true" : "false");
+    b.setAttribute("aria-label", `Tile ${label}`);
+    b.innerHTML = `<span class="skin"></span><span class="n">#${label}</span><span class="amt">${fmt(tiles[i] || 0, 3)}</span><span class="ppl">${count} miner${count === 1 ? "" : "s"}</span>`;
+    b.addEventListener("click", () => {
+      if (selected.has(i)) selected.delete(i);
+      else selected.add(i);
+      render();
+    });
+    honey.appendChild(b);
   }
+  layout();
+  updateSelection();
 }
 
 function render() {
+  renderBoard();
   if (!state) return;
-  $("gameName").textContent = state.gameName;
-  document.querySelectorAll(".sym").forEach((el) => { el.textContent = state.tokenSymbol; });
   $("modeBadge").textContent = state.mode;
-  $("roundId").textContent = state.roundId;
+  $("accountLine").textContent = shortAddr(state.account);
+  $("roundLabel").textContent = `Round ${state.roundId}`;
+  $("timer").textContent = state.timer;
   $("roundStatus").textContent = state.status;
-  $("blocksLeft").textContent = state.blocksLeft;
-  $("winningTile").textContent = state.winningTile;
+  $("motherlode").innerHTML = `${fmt(state.motherlode, 4)} <small>GEM</small>`;
+  $("motherlodeHit").textContent = state.motherlodeHit;
+  $("jackpotBal").textContent = fmt(state.jackpotBal, 4);
+  const pct = Math.min(100, Number(state.jackpotBal) * 100);
+  $("jackpotFill").style.width = `${pct}%`;
+  $("jackpotPct").textContent = `${Math.round(pct)}%`;
   $("ethClaim").textContent = fmt(state.ethClaim);
   $("unrefined").textContent = fmt(state.unrefined);
   $("hktClaim").textContent = fmt(state.hktClaim);
-  $("streak").textContent = state.streak;
-  $("rewardPool").textContent = fmt(state.rewardPool, 2);
-  $("motherlode").textContent = fmt(state.motherlode, 4);
-  $("motherlodeHud").textContent = fmt(state.motherlode, 4);
-  $("motherlodeHit").textContent = state.motherlodeHit;
-  $("jackpotBal").textContent = fmt(state.jackpotBal, 4);
-  $("jackpotFill").style.width = `${Math.min(100, Number(state.jackpotBal) * 100)}%`;
-  $("jackpotMeta").textContent = state.jackpotMeta;
-  $("jackpotWinner").textContent = state.jackpotWinner ? `Last winner ${state.jackpotWinner}` : "";
-  $("accountLine").textContent = state.account || "No account";
-  const per = Number($("amountPerTile").value || 0);
-  $("deployHint").textContent = `Selected ${selected.size} tiles · ${fmt(per * selected.size, 4)} ETH`;
-  renderGrid(state.tiles, state.winningIndex);
+  $("deploy").disabled = busy || !chain || state.canDeploy === false;
+  const claimable = Number(state.ethClaim) > 0 || Number(state.unrefined) > 0 || Number(state.hktClaim) > 0;
+  $("claim").disabled = busy || !chain || !claimable;
+  $("claim").textContent = claimable ? "Claim" : "Nothing to claim";
 }
 
 async function loadDeployment() {
@@ -78,107 +133,83 @@ async function loadDeployment() {
   }
 }
 
-function mockState() {
-  if (!mockState.mem) {
-    mockState.mem = {
-      roundId: 1,
-      end: Date.now() + 60000,
-      tiles: Array(25).fill(0),
-      ethClaim: 0,
-      unrefined: 0,
-      hktClaim: 0,
-      streak: 0,
-      rewardPool: 600000,
-      motherlode: 0,
-      jackpotBal: 0.15,
-      winningIndex: -1,
-      lastWin: "—",
-      motherlodeHit: "—",
-      account: "mock-miner",
-    };
-  }
-  return mockState.mem;
+function formatTimer(blocksLeft, open) {
+  if (!open) return "--:--";
+  const secs = Math.max(0, Number(blocksLeft) || 0);
+  const mm = String(Math.floor(secs / 60)).padStart(2, "0");
+  const ss = String(secs % 60).padStart(2, "0");
+  return `${mm}:${ss}`;
 }
 
-async function refreshMock() {
-  const m = mockState();
-  const leftMs = Math.max(0, m.end - Date.now());
-  if (leftMs === 0 && m.winningIndex < 0) {
-    m.winningIndex = Math.floor(Math.random() * 25);
-    m.lastWin = String(m.winningIndex);
-    let payout = m.rewardPool / 60000;
-    m.rewardPool -= payout + payout / 5;
-    m.motherlode += payout / 5;
-    const hit = Math.random() < 1 / 500;
-    if (hit) {
-      payout += m.motherlode;
-      m.motherlode = 0;
-    }
-    m.motherlodeHit = hit ? "hit" : "miss";
-    for (let i = 0; i < 25; i++) {
-      const amt = m.tiles[i];
-      if (!amt) continue;
-      m.ethClaim += i === m.winningIndex ? amt * 0.99 : amt * 0.891;
-      if (i !== m.winningIndex) m.jackpotBal += amt * 0.01 * 100;
-    }
-    if (m.tiles[m.winningIndex] > 0) m.unrefined += payout;
-    m.hktClaim += 0.01;
-    m.streak += 1;
-    if (m.jackpotBal >= 1) {
-      m.jackpotBal -= 1;
-      m.jackpotWinner = m.account;
-    }
-    setTimeout(() => {
-      m.roundId += 1;
-      m.tiles = Array(25).fill(0);
-      m.winningIndex = -1;
-      m.end = Date.now() + 60000;
-    }, 4000);
-  }
-  state = {
-    mode: "mock",
-    gameName: "InkGrid",
-    tokenSymbol: "INKGRID",
-    roundId: m.roundId,
-    status: m.winningIndex >= 0 ? "Settled" : "Open",
-    blocksLeft: Math.ceil(leftMs / 1000) + "s",
-    winningTile: m.lastWin,
-    winningIndex: m.winningIndex,
-    tiles: m.tiles,
-    ethClaim: m.ethClaim,
-    unrefined: m.unrefined,
-    hktClaim: m.hktClaim,
-    streak: m.streak,
-    rewardPool: m.rewardPool,
-    motherlode: m.motherlode,
-    motherlodeHit: m.motherlodeHit,
-    jackpotBal: Math.min(1, m.jackpotBal),
-    jackpotMeta: "Mock tickets update after each simulated round.",
-    jackpotWinner: m.jackpotWinner,
-    account: m.account,
-  };
-  render();
-}
-
-async function connectChain(deployment) {
-  const { ethers } = await import("https://cdn.jsdelivr.net/npm/ethers@6.13.4/+esm");
+async function connectLocal(deployment) {
+  const ethers = window.ethers;
   const abi = await (await fetch("./abi/InkGridMine.json")).json();
   const provider = new ethers.JsonRpcProvider(deployment.rpcUrl);
   await provider.getBlockNumber();
   const wallet = new ethers.Wallet(ANVIL_KEY, provider);
   const mine = new ethers.Contract(deployment.mine, abi, wallet);
-  const vaultAbi = ["function wiredBalance() view returns (uint256)"];
-  const vault = new ethers.Contract(deployment.vault, vaultAbi, provider);
-  chain = { ethers, provider, wallet, mine, vault, deployment };
-  $("connectBtn").textContent = "Local miner ready";
+  const vault = new ethers.Contract(deployment.vault, ["function wiredBalance() view returns (uint256)"], provider);
+  chain = { ethers, provider, wallet, mine, vault, deployment, kind: "local miner" };
+}
+
+async function connectInjected(deployment) {
+  if (!window.ethereum) throw new Error("No injected wallet");
+  const ethers = window.ethers;
+  const abi = await (await fetch("./abi/InkGridMine.json")).json();
+  const provider = new ethers.BrowserProvider(window.ethereum);
+  await provider.send("eth_requestAccounts", []);
+  const network = await provider.getNetwork();
+  if (network.chainId !== LOCAL_CHAIN_ID) {
+    try {
+      await window.ethereum.request({
+        method: "wallet_switchEthereumChain",
+        params: [{ chainId: "0x7a69" }],
+      });
+    } catch {
+      throw new Error("Switch the wallet to the local Anvil chain (31337)");
+    }
+  }
+  const signer = await provider.getSigner();
+  const mine = new ethers.Contract(deployment.mine, abi, signer);
+  const vault = new ethers.Contract(deployment.vault, ["function wiredBalance() view returns (uint256)"], provider);
+  chain = {
+    ethers,
+    provider,
+    wallet: signer,
+    mine,
+    vault,
+    deployment,
+    kind: "wallet",
+    account: await signer.getAddress(),
+  };
+}
+
+async function maybeExecuteBuys(force = false) {
+  if (!chain) return;
+  const [hktEth, wiredEth, buybackEth] = await Promise.all([
+    chain.mine.pendingHktEth(),
+    chain.mine.pendingWiredEth(),
+    chain.mine.pendingBuybackEth(),
+  ]);
+  if (hktEth + wiredEth + buybackEth === 0n) return;
+  if (!force && Date.now() - lastBuyAttempt < 4000) return;
+  lastBuyAttempt = Date.now();
+  try {
+    const tx = await chain.mine.executeBuys();
+    await tx.wait();
+  } catch (err) {
+    console.warn("buys deferred", err.shortMessage || err.message);
+  }
 }
 
 async function refreshChain() {
-  const { ethers, provider, wallet, mine, vault, deployment } = chain;
-  const account = wallet.address;
+  if (!chain || busy) return;
+  const { ethers, provider, wallet, mine, vault } = chain;
+  const account = chain.account || wallet.address || (await wallet.getAddress());
+  chain.account = account;
   const [
-    roundId, roundOpen, endBlock, rewardPool, motherlode, ethClaim, unrefined, hktClaim, streak,
-    settled, winning, motherHit, jackpotOpen, lastWinner, block,
+    roundId, roundOpen, endBlock, rewardPool, motherlode, ethClaim, unrefined, hktClaim,
+    jackpotOpen, lastWinner, block, roundBlocks,
   ] = await Promise.all([
     mine.roundId(),
     mine.roundOpen(),
@@ -188,115 +219,191 @@ async function refreshChain() {
     mine.ethClaimable(account),
     mine.unrefinedOf(account),
     mine.hktClaimable(account),
-    mine.streakOf(account),
-    mine.roundId().then(async (id) => (id === 0n ? false : mine.roundSettled(id))),
-    mine.roundId().then(async (id) => (id === 0n ? 0 : Number(await mine.winningTileOf(id)))),
-    mine.roundId().then(async (id) => (id === 0n ? false : mine.motherlodeHitOf(id))),
     mine.jackpotDrawOpen(),
     mine.lastJackpotWinner(),
     provider.getBlockNumber(),
+    mine.roundBlocks(),
   ]);
 
-  let tiles = Array(25).fill(0);
-  if (roundId > 0n) {
-    const totals = await mine.getTileTotals(roundId);
-    tiles = totals.map((v) => Number(ethers.formatEther(v)));
+  const settled = roundId === 0n ? false : await mine.roundSettled(roundId);
+  if (settled) {
+    busy = true;
+    try {
+      await maybeExecuteBuys();
+    } finally {
+      busy = false;
+    }
   }
+  const winning = settled ? Number(await mine.winningTileOf(roundId)) : -1;
+  const motherHit = settled ? await mine.motherlodeHitOf(roundId) : false;
+  const voided = roundId === 0n ? false : await mine.roundVoided(roundId);
+
+  let tiles = Array(25).fill(0);
+  let miners = Array(25).fill(0);
+  let mineAmt = Array(25).fill(0);
+  if (roundId > 0n) {
+    const [totals, counts, mineDeploys] = await Promise.all([
+      mine.getTileTotals(roundId),
+      mine.getTileMinerCounts(roundId),
+      mine.getMinerTileDeploys(roundId, account),
+    ]);
+    tiles = totals.map((v) => Number(ethers.formatEther(v)));
+    miners = counts.map((v) => Number(v));
+    mineAmt = mineDeploys.map((v) => Number(ethers.formatEther(v)));
+  }
+
   const jackpotBal = Number(ethers.formatEther(await vault.wiredBalance()));
-  const blocksLeft = roundOpen ? Math.max(0, Number(endBlock) - block) : 0;
+  const blocksLeft = roundOpen ? Math.max(0, Number(endBlock) - Number(block)) : 0;
+  const awaiting = roundOpen && Number(block) >= Number(endBlock);
+  let status = "Idle";
+  if (roundOpen && !awaiting) status = "Open";
+  else if (awaiting) status = "Reveal";
+  else if (voided) status = "Refunded";
+  else if (settled) status = "Settled";
+
   state = {
-    mode: "local chain",
-    gameName: deployment.gameName,
-    tokenSymbol: deployment.tokenSymbol,
-    roundId: roundId.toString(),
-    status: roundOpen ? (block >= Number(endBlock) ? "Awaiting reveal" : "Open") : settled ? "Settled" : "Idle — first deploy opens",
+    mode: chain.kind === "wallet" ? "wallet" : "local chain",
+    roundId: roundId === 0n ? "—" : roundId.toString(),
+    status,
+    timer: awaiting || settled || voided ? "00:00" : formatTimer(blocksLeft, roundOpen),
     blocksLeft,
-    winningTile: settled ? String(winning) : "—",
-    winningIndex: settled ? winning : -1,
+    roundBlocks: Number(roundBlocks),
+    winningIndex: settled && !roundOpen ? winning : -1,
     tiles,
+    miners,
+    mine: mineAmt,
     ethClaim: ethers.formatEther(ethClaim),
     unrefined: ethers.formatEther(unrefined),
     hktClaim: ethers.formatEther(hktClaim),
-    streak: streak.toString(),
     rewardPool: ethers.formatEther(rewardPool),
     motherlode: ethers.formatEther(motherlode),
     motherlodeHit: settled ? (motherHit ? "hit" : "miss") : "—",
     jackpotBal,
-    jackpotMeta: jackpotOpen ? "Draw open. Keeper will reveal with a separate commit." : "Fills from the losing-tile WIRED slice.",
+    jackpotOpen,
     jackpotWinner: lastWinner === ethers.ZeroAddress ? "" : lastWinner,
     account,
+    canDeploy: !awaiting,
   };
+  $("chainBanner").hidden = true;
   render();
 }
 
 async function deploy() {
-  const per = $("amountPerTile").value;
+  if (!chain) return toast("Connect to the local chain first");
+  const per = amtInput.value.trim();
   if (selected.size === 0) return toast("Pick at least one tile");
-  if (chain) {
-    try {
-      const tiles = [...selected].sort((a, b) => a - b);
-      const value = chain.ethers.parseEther(per) * BigInt(tiles.length);
-      const tx = await chain.mine.deploy(tiles, { value });
-      await tx.wait();
-      toast("Deployed");
-      await refreshChain();
-    } catch (err) {
-      toast(err.shortMessage || err.message);
-    }
-    return;
+  if (!amount()) return toast("Enter ETH per tile");
+  busy = true;
+  render();
+  try {
+    const tiles = [...selected].sort((a, b) => a - b);
+    const value = chain.ethers.parseEther(per) * BigInt(tiles.length);
+    const tx = await chain.mine.deploy(tiles, { value });
+    await tx.wait();
+    selected.clear();
+    toast("Deployed");
+  } catch (err) {
+    toast(err.shortMessage || err.message);
+  } finally {
+    busy = false;
+    await refreshChain().catch((err) => console.error(err));
   }
-  const m = mockState();
-  if (m.winningIndex >= 0) return toast("Round settling");
-  for (const i of selected) m.tiles[i] += Number(per);
-  toast("Mock deploy recorded");
-  await refreshMock();
 }
 
-async function claim(kind) {
-  if (chain) {
-    try {
-      const fn = kind === "eth" ? "claimEth" : kind === "hkt" ? "claimHkt" : "claimTokens";
-      const tx = await chain.mine[fn]();
-      await tx.wait();
-      toast("Claimed");
-      await refreshChain();
-    } catch (err) {
-      toast(err.shortMessage || err.message);
+async function claimAll() {
+  if (!chain) return toast("Connect to the local chain first");
+  busy = true;
+  render();
+  try {
+    const account = chain.account;
+    await maybeExecuteBuys(true);
+    const [eth, gem, hkt] = await Promise.all([
+      chain.mine.ethClaimable(account),
+      chain.mine.unrefinedOf(account),
+      chain.mine.hktClaimable(account),
+    ]);
+    let claimed = 0;
+    if (eth > 0n) {
+      await (await chain.mine.claimEth()).wait();
+      claimed += 1;
     }
-    return;
+    if (gem > 0n) {
+      await (await chain.mine.claimTokens()).wait();
+      claimed += 1;
+    }
+    if (hkt > 0n) {
+      await (await chain.mine.claimHkt()).wait();
+      claimed += 1;
+    }
+    toast(claimed ? "Claimed" : "Nothing to claim");
+  } catch (err) {
+    toast(err.shortMessage || err.message);
+  } finally {
+    busy = false;
+    await refreshChain().catch((err) => console.error(err));
   }
-  const m = mockState();
-  if (kind === "eth") m.ethClaim = 0;
-  if (kind === "hkt") m.hktClaim = 0;
-  if (kind === "token") m.unrefined = 0;
-  toast("Mock claim");
-  await refreshMock();
 }
 
-$("deployBtn").onclick = deploy;
-$("claimEthBtn").onclick = () => claim("eth");
-$("claimTokBtn").onclick = () => claim("token");
-$("claimHktBtn").onclick = () => claim("hkt");
-$("clearBtn").onclick = () => { selected.clear(); render(); };
-$("selectAllBtn").onclick = () => { for (let i = 0; i < 25; i++) selected.add(i); render(); };
-$("amountPerTile").oninput = render;
-$("connectBtn").onclick = async () => {
-  if (chain) return toast("Already using the local anvil miner");
-  toast("Start the local chain with npm run dev to leave mock mode");
+$("all").onclick = () => {
+  for (let i = 0; i < 25; i++) selected.add(i);
+  render();
 };
+$("plus").onclick = () => {
+  for (let i = 0; i < 25; i++) {
+    if (!selected.has(i)) { selected.add(i); break; }
+  }
+  render();
+};
+$("minus").onclick = () => {
+  const ids = [...selected].sort((a, b) => b - a);
+  if (ids.length) selected.delete(ids[0]);
+  render();
+};
+$("deploy").onclick = deploy;
+$("claim").onclick = claimAll;
+amtInput.addEventListener("input", updateSelection);
+window.addEventListener("resize", layout);
+
+$("connectBtn").onclick = async () => {
+  const deployment = await loadDeployment();
+  if (!deployment) return toast("Start the local chain with npm run dev");
+  try {
+    if (window.ethereum) await connectInjected(deployment);
+    else await connectLocal(deployment);
+    await refreshChain();
+    toast(chain.kind === "wallet" ? "Wallet connected" : "Local miner connected");
+  } catch (err) {
+    try {
+      await connectLocal(deployment);
+      await refreshChain();
+      toast("Using the local Anvil miner");
+    } catch (inner) {
+      toast(inner.shortMessage || inner.message || err.message);
+    }
+  }
+};
+
+document.querySelectorAll(".nav a").forEach((link) => {
+  link.addEventListener("click", () => {
+    document.querySelectorAll(".nav a").forEach((el) => el.classList.remove("on"));
+    link.classList.add("on");
+  });
+});
+
+render();
 
 const deployment = await loadDeployment();
 if (deployment) {
   try {
-    await connectChain(deployment);
+    await connectLocal(deployment);
     await refreshChain();
-    setInterval(() => refreshChain().catch((err) => console.error(err)), 1500);
+    setInterval(() => refreshChain().catch((err) => console.error(err)), 1000);
   } catch (err) {
-    console.warn("chain unavailable, using mock", err);
-    await refreshMock();
-    setInterval(() => refreshMock(), 500);
+    console.warn("chain unavailable", err);
+    $("chainBanner").hidden = false;
+    $("modeBadge").textContent = "offline";
   }
 } else {
-  await refreshMock();
-  setInterval(() => refreshMock(), 500);
+  $("chainBanner").hidden = false;
+  $("modeBadge").textContent = "offline";
 }

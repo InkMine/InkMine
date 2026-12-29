@@ -1,134 +1,135 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>InkGrid</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&display=swap" rel="stylesheet" />
-    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%230b0c0e'/><polygon points='16,4 27,10 27,22 16,28 5,22 5,10' fill='none' stroke='%23f4f1ea' stroke-width='1.6'/><circle cx='16' cy='16' r='3.2' fill='%23d7c39a'/></svg>" />
-    <link rel="stylesheet" href="./styles.css" />
-  </head>
-  <body>
-    <div class="bg-grid" aria-hidden="true"></div>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>InkMine</title>
+  <link rel="icon" type="image/png" href="./assets/favicon.png">
+  <link rel="apple-touch-icon" href="./assets/inkmine-icon.png">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <header class="top">
+    <div class="brand">
+      <img class="brand-icon" src="./assets/inkmine-icon.png" width="32" height="32" alt="InkMine">
+      <span class="word">InkMine</span>
+      <span class="local" id="modeBadge">local</span>
+    </div>
+    <nav class="nav" aria-label="Primary">
+      <a class="on" href="#mine"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 13 8 3l5 10H3z" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>Mine</a>
+      <a href="#claims"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="4" width="10" height="9" rx="2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M6 4V3h4v1" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>Claims</a>
+      <a href="#pools"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M8 5v3l2 1" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>Jackpot</a>
+    </nav>
+    <button class="wallet" id="connectBtn" type="button"><span class="dot"></span><span id="accountLine">Connect</span></button>
+  </header>
 
-    <header class="top">
-      <div class="brand">
-        <div class="mark" aria-hidden="true">
-          <span></span><span></span><span></span>
-          <span></span><span></span><span></span>
-          <span></span><span></span><span></span>
-        </div>
-        <div>
-          <p class="eyebrow">Local v1 · not deployed</p>
-          <h1 id="gameName">InkGrid</h1>
-        </div>
-      </div>
-      <div class="wallet">
-        <div id="modeBadge" class="badge">mock</div>
-        <button id="connectBtn" type="button">Local miner</button>
-        <p id="accountLine" class="muted">No account</p>
-      </div>
-    </header>
+  <p class="toast" id="toast" hidden></p>
 
-    <main>
-      <section class="hud">
-        <article>
-          <span>Round</span>
-          <strong id="roundId">—</strong>
-        </article>
-        <article class="hud-status">
-          <span>Status</span>
-          <strong id="roundStatus">Idle</strong>
-        </article>
-        <article>
-          <span>Blocks left</span>
-          <strong id="blocksLeft">—</strong>
-        </article>
-        <article>
-          <span>Winning tile</span>
-          <strong id="winningTile">—</strong>
-        </article>
-        <article>
-          <span>Motherlode</span>
-          <strong id="motherlodeHud">0</strong>
-        </article>
+  <section class="pools" id="pools" aria-label="Prize pools">
+    <article class="pool">
+      <span class="pool-icon" aria-hidden="true">
+        <img src="./assets/inkmine-icon.png" width="28" height="28" alt="">
+      </span>
+      <div class="pool-main">
+        <div class="pool-name">Motherlode</div>
+        <div class="pool-amt" id="motherlode">0 <small>GEM</small></div>
+      </div>
+      <div class="pool-meta">Last hit<br><span id="motherlodeHit">—</span></div>
+      <span class="pool-go" aria-hidden="true">↗</span>
+    </article>
+    <article class="pool">
+      <span class="pool-icon wired" aria-hidden="true">W</span>
+      <div class="pool-main">
+        <div class="pool-name">WIRED jackpot</div>
+        <div class="pool-amt"><span id="jackpotBal">0</span> <small>/ 1 WIRED</small></div>
+      </div>
+      <div class="pool-progress">
+        <div class="bar" aria-hidden="true"><i id="jackpotFill"></i></div>
+        <span id="jackpotPct">0%</span>
+      </div>
+      <span class="pool-go" aria-hidden="true">↗</span>
+    </article>
+  </section>
+
+  <p class="chain-banner" id="chainBanner" hidden>Local chain is not running. Start it with <code>npm run dev</code>.</p>
+
+  <main class="stage" id="mine">
+    <section class="board-col" aria-label="Mine board">
+      <div class="board-wrap">
+        <div class="timer-badge" aria-label="Round countdown">
+          <span id="roundLabel">Round —</span>
+          <b id="timer">--:--</b>
+          <small id="roundStatus">Idle</small>
+        </div>
+        <div class="honey" id="honey"></div>
+      </div>
+      <p class="board-note">One tile wins. Rewards on that tile are shared by ETH on that tile. Winning tile returns 99% ETH. Losing tile returns 89.1% ETH.</p>
+    </section>
+
+    <aside class="rail">
+      <section class="panel">
+        <div class="modes" role="tablist" aria-label="Deploy mode">
+          <button type="button" class="mode" disabled title="Auto is not in this local build">Auto</button>
+          <button type="button" class="mode on">Manual</button>
+        </div>
+
+        <label class="field">
+          <span>ETH per tile</span>
+          <div class="input-row">
+            <input id="amt" type="text" inputmode="decimal" value="0.01" aria-label="ETH per tile">
+            <em>ETH</em>
+          </div>
+        </label>
+
+        <div class="tiles-row">
+          <span>Tiles</span>
+          <div class="stepper">
+            <button type="button" id="all">ALL</button>
+            <button type="button" id="minus" aria-label="Fewer tiles">−</button>
+            <b id="count">0</b>
+            <button type="button" id="plus" aria-label="More tiles">+</button>
+          </div>
+        </div>
+        <p class="selection" id="selection">Selected 0 tiles · 0 ETH</p>
+
+        <button type="button" class="deploy" id="deploy">Deploy</button>
       </section>
 
-      <section class="layout">
-        <div class="board-wrap">
-          <div class="board-head">
-            <div>
-              <h2>Mine board</h2>
-              <p class="muted">25 tiles. One winner. Every tile pays the same split: rewards follow ETH on the winning tile.</p>
-            </div>
-            <p class="board-note">Fee-return · 99% win · 89.1% lose</p>
+      <section class="panel rewards" id="claims">
+        <h2>Rewards</h2>
+        <div class="reward">
+          <span class="reward-icon eth">Ξ</span>
+          <div>
+            <b>ETH refund</b>
+            <small>Returned ETH ready to claim</small>
           </div>
-          <div id="grid" class="grid"></div>
-          <div class="deploy-dock">
-            <label>
-              ETH per tile
-              <input id="amountPerTile" type="number" min="0" step="0.001" value="0.01" />
-            </label>
-            <div class="deploy-actions">
-              <button id="selectAllBtn" type="button">Cover all</button>
-              <button id="clearBtn" type="button">Clear</button>
-              <button id="deployBtn" type="button" class="primary">Deploy</button>
-            </div>
-            <p id="deployHint" class="muted">Selected 0 tiles · 0 ETH</p>
-          </div>
+          <em id="ethClaim">0</em>
         </div>
-
-        <aside class="side">
-          <article class="card jackpot-card">
-            <div class="card-kicker">Grand prize</div>
-            <h2>WIRED jackpot</h2>
-            <div class="jackpot-figure">
-              <strong id="jackpotBal">0</strong>
-              <span>/ 1 WIRED</span>
-            </div>
-            <div class="meter"><div id="jackpotFill"></div></div>
-            <p class="muted" id="jackpotMeta">Tickets come only from play. Weight favors streak and fewer tiles.</p>
-            <p id="jackpotWinner" class="muted"></p>
-          </article>
-
-          <article class="card">
-            <div class="card-kicker">Wallet</div>
-            <h2>Your claims</h2>
-            <dl>
-              <div><dt>ETH refund</dt><dd id="ethClaim">0</dd></div>
-              <div><dt>Unrefined <span class="sym">INKGRID</span></dt><dd id="unrefined">0</dd></div>
-              <div><dt>HKT</dt><dd id="hktClaim">0</dd></div>
-              <div><dt>Streak</dt><dd id="streak">0</dd></div>
-            </dl>
-            <div class="row">
-              <button id="claimEthBtn" type="button">Claim ETH</button>
-              <button id="claimTokBtn" type="button">Claim token</button>
-              <button id="claimHktBtn" type="button">Claim HKT</button>
-            </div>
-            <p class="muted">Claiming mined tokens takes a 10% refine fee, paid to miners still holding unrefined balance.</p>
-          </article>
-
-          <article class="card">
-            <div class="card-kicker">Emission</div>
-            <h2>Round pots</h2>
-            <dl>
-              <div><dt>Reward pool</dt><dd id="rewardPool">0</dd></div>
-              <div><dt>Motherlode</dt><dd id="motherlode">0</dd></div>
-              <div><dt>Last motherlode</dt><dd id="motherlodeHit">—</dd></div>
-            </dl>
-          </article>
-        </aside>
+        <div class="reward">
+          <span class="reward-icon token">◆</span>
+          <div>
+            <b>GEM</b>
+            <small>From the winning tile</small>
+          </div>
+          <em id="unrefined">0</em>
+        </div>
+        <div class="reward">
+          <span class="reward-icon hkt">H</span>
+          <div>
+            <b>HKT</b>
+            <small>Shared on the winning tile</small>
+          </div>
+          <em id="hktClaim">0</em>
+        </div>
+        <button type="button" class="claim" id="claim">Claim</button>
+        <p class="fine">Claiming mined tokens takes a 10% refine fee, paid to miners still holding unrefined balance.</p>
       </section>
+    </aside>
+  </main>
 
-      <p id="toast" class="toast" hidden></p>
-    </main>
-
-    <footer>
-      <p>Commit-reveal randomness, not VRF. Local mocks only. Nothing here is a live Ink deployment.</p>
-    </footer>
-
-    <script type="module" src="./app.js"></script>
-  </body>
+  <footer>Commit-reveal randomness. Local mock chain only. Nothing here is a live Ink deployment.</footer>
+  <script src="./vendor/ethers.umd.min.js"></script>
+  <script type="module" src="./app.js"></script>
+</body>
 </html>

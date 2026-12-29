@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.28;
 
-/// @notice Working names and live-asset addresses. Change names here; nothing is deployed by this file.
+/// @notice Brand names and live-asset addresses. Nothing is deployed by this file.
 library InkGridConfig {
-    string internal constant GAME_NAME = "InkGrid";
-    string internal constant TOKEN_NAME = "InkGrid";
-    string internal constant TOKEN_SYMBOL = "INKGRID";
+    string internal constant GAME_NAME = "InkMine";
+    string internal constant TOKEN_NAME = "Gem";
+    string internal constant TOKEN_SYMBOL = "GEM";
 
     /// @dev Documented Ink addresses. Local tests and the local frontend use mocks, never these.
     address internal constant HKT_INK = 0xcf010BA185Fd6ee6027b141e2C32614D673f8258;

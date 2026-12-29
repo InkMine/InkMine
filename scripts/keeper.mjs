@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Local keeper for InkGrid. Commits and reveals mock-chain rounds.
+ * Local keeper for InkMine. Commits and reveals mock-chain rounds.
  * Not for mainnet. Secrets stay in this process.
  */
 import { ethers } from "ethers";
@@ -83,7 +83,7 @@ async function tick() {
   }
 }
 
-console.log("InkGrid local keeper on", rpc, "mine", deployment.mine);
+console.log("InkMine local keeper on", rpc, "mine", deployment.mine);
 setInterval(() => {
   tick().catch((err) => console.error(err));
 }, 1000);

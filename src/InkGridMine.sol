@@ -466,6 +466,18 @@ contract InkGridMine {
         }
     }
 
+    function getTileMinerCounts(uint256 id) external view returns (uint256[25] memory counts) {
+        for (uint8 i = 0; i < 25; i++) {
+            counts[i] = tileMiners[id][i].length;
+        }
+    }
+
+    function getMinerTileDeploys(uint256 id, address miner) external view returns (uint256[25] memory amounts) {
+        for (uint8 i = 0; i < 25; i++) {
+            amounts[i] = minerTileDeploy[id][miner][i];
+        }
+    }
+
     // -------------------------------------------------------------------------
     // Internal
     // -------------------------------------------------------------------------
