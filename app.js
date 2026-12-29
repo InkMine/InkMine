@@ -322,13 +322,20 @@ function chainIdHex(chainId) {
 
 async function loadRuntimeConfig() {
   if (window.INKMINE_CONFIG) return window.INKMINE_CONFIG;
+  // The public manifest already contains the RPC and chain metadata. Porkbun
+  // closes connections to /config.json, so reserve that path for local development.
+  if (!loopback) return {
+    environment: "ink-sepolia",
+    deploymentFile: "./deployments/ink-sepolia.json",
+    allowLocalMiner: false,
+    chainId: 763373,
+  };
   try {
     const res = await fetch("./config.json", { cache: "no-store" });
     if (res.ok) return await res.json();
   } catch {
-    // A missing public configuration must not fall through to a local wallet.
+    // Local development can fall back to the default Anvil endpoint.
   }
-  if (!loopback) return { environment:"ink-sepolia", deploymentFile:"./deployments/ink-sepolia.json", allowLocalMiner:false, chainId:763373 };
   return {
     environment: "local",
     deploymentFile: "./deployments/local.json",
