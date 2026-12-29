@@ -112,6 +112,7 @@ body {
 .pool-name { color: var(--muted); font-size: 13px; }
 .pool-amt { color: #fff; font-size: 22px; font-weight: 750; margin-top: 2px; }
 .pool-amt small { font-size: 13px; color: var(--muted); font-weight: 600; }
+#motherlodeHkt { font-size: 16px; margin-top: 0; }
 .pool-meta { color: var(--muted); font-size: 12px; text-align: right; line-height: 1.35; }
 .pool-progress { display: flex; align-items: center; gap: 8px; min-width: 150px; }
 .pool-progress .bar { flex: 1; margin: 0; }
@@ -367,6 +368,17 @@ body {
   white-space: nowrap;
 }
 .fine { margin: 8px 0 0; }
+.stake h2 { margin: 0 0 8px; font-size: 20px; color: #fff; }
+.stake-stats {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr;
+  gap: 8px;
+  margin-top: 14px;
+}
+.stake-stats small { display: block; color: var(--muted); font-size: 11px; }
+.stake-stats b { display: block; margin-top: 4px; color: #fff; font-size: 14px; }
+.stake-actions { display: grid; gap: 8px; margin-top: 8px; }
+.stake-actions .deploy, .stake-actions .claim { margin-top: 0; }
 
 .toast {
   width: 100%;

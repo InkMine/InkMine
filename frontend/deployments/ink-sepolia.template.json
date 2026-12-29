@@ -11,6 +11,7 @@
   "allowLocalMiner": false,
   "mine": "",
   "gameToken": "",
+  "usdc": "",
   "hkt": "",
   "quotron": "",
   "vault": "",
@@ -20,6 +21,7 @@
   "mock": true,
   "assets": {
     "gameToken": "test Gem (GEM)",
+    "usdc": "mock USDC, 6 decimals",
     "hkt": "mock",
     "quotron": "mock",
     "swap": "mock"

@@ -8,17 +8,19 @@ import {PrizeVault} from "./PrizeVault.sol";
 interface IERC20Mine {
     function balanceOf(address account) external view returns (uint256);
     function transfer(address to, uint256 amount) external returns (bool);
+    function transferFrom(address from, address to, uint256 amount) external returns (bool);
+    function approve(address spender, uint256 amount) external returns (bool);
 }
 
 /// @title InkGridMine
 /// @notice Local v1 mine: 5x5 fee-return rounds, reserved-pool emission, HKT slice, QUOTRON jackpot.
 /// Winning-tile token, motherlode, and HKT rewards are shared pro-rata by deploy on that tile.
-/// ETH refunds stay per miner. This is fee-return, not a losers-pay-winners pot.
+/// USDC refunds stay per miner. This is fee-return, not a losers-pay-winners pot.
 /// @dev Commit-reveal randomness is not VRF. The keeper who knows the secret can grind block hashes
 ///      only in the weak sense that a block hash is unknown until mined; miners must trust that the
 ///      keeper committed before deploys and that the future block hash is not colluded with the keeper.
-///      This contract is unaudited. Owner and keeper cannot withdraw miner ETH, mined rewards, or the
-///      reserved reward pool.
+///      This contract is unaudited. Owner and keeper cannot withdraw miner USDC, mined rewards, the
+///      reserved reward pool, staked GEM, or staking USDC.
 contract InkGridMine {
     uint256 public constant TILE_COUNT = InkGridConfig.TILE_COUNT;
     uint256 public constant BPS = InkGridConfig.BPS;
@@ -31,11 +33,12 @@ contract InkGridMine {
     IERC20Mine public immutable gameToken;
     IERC20Mine public immutable hkt;
     IERC20Mine public immutable quotron;
+    IERC20Mine public immutable usdc;
     PrizeVault public immutable prizeVault;
 
     address public owner;
     address public keeper;
-    address public adminFeeRecipient;
+    address public protocolFeeRecipient;
     ISwapAdapter public swapAdapter;
 
     uint256 public roundBlocks;
@@ -51,16 +54,33 @@ contract InkGridMine {
 
     uint256 public rewardPool;
     uint256 public motherlodePot;
+    uint256 public motherlodeHktPot;
+    uint256 public gemReleased;
     uint256 public totalUnrefined;
     uint256 public unrefinedIndex; // 1e18 scale; actual = shares * index / 1e18
     uint256 public totalUnrefinedShares;
 
-    uint256 public adminFeesAccrued;
-    uint256 public pendingHktEth;
-    uint256 public pendingQuotronEth;
-    uint256 public pendingBuybackEth;
-    uint256 public carriedHktEth;
-    uint256 public totalEthLiabilities;
+    uint256 public protocolFeesAccrued;
+    uint256 public pendingHktUsdc;
+    uint256 public pendingMotherlodeHktUsdc;
+    uint256 public pendingQuotronUsdc;
+    uint256 public pendingBuybackUsdc;
+    uint256 public stakingHoldUsdc;
+    uint256 public carriedHktUsdc;
+    uint256 public totalUsdcLiabilities;
+
+    uint256 public totalStaked;
+    uint256 public rewardPerTokenStored;
+    uint256 public lastStakingUpdate;
+    uint256 public stakingRewardsOutstanding;
+
+    struct StakeStream {
+        uint128 amount;
+        uint64 start;
+        uint128 accounted;
+    }
+
+    StakeStream[] internal stakeStreams;
 
     uint256 public jackpotEpoch;
     uint256 public jackpotFillEpoch;
@@ -75,7 +95,7 @@ contract InkGridMine {
     mapping(uint256 => bool) public roundSettled;
     mapping(uint256 => bool) public roundVoided;
     mapping(uint256 => bool) public motherlodeHitOf;
-    mapping(uint256 => uint256) public roundHktEth;
+    mapping(uint256 => uint256) public roundHktUsdc;
     mapping(uint256 => bool) public roundHktAllocated;
     mapping(uint256 => uint256) public tileTotal;
     mapping(uint256 => mapping(uint8 => uint256)) public tileDeployed;
@@ -86,8 +106,11 @@ contract InkGridMine {
     mapping(uint256 => mapping(address => uint256)) public minerRoundDeploy;
     mapping(uint256 => mapping(address => uint8)) public minerTilesCovered;
 
-    mapping(address => uint256) public ethClaimable;
+    mapping(address => uint256) public usdcClaimable;
     mapping(address => uint256) public hktClaimable;
+    mapping(address => uint256) public stakedOf;
+    mapping(address => uint256) public userRewardPerTokenPaid;
+    mapping(address => uint256) public stakingRewards;
     mapping(address => uint256) public unrefinedShares;
     mapping(address => uint256) public streakOf;
     mapping(address => uint256) public lastPlayedRound;
@@ -102,7 +125,7 @@ contract InkGridMine {
     uint256 private locked = 1;
 
     event KeeperUpdated(address indexed keeper);
-    event AdminFeeRecipientUpdated(address indexed recipient);
+    event ProtocolFeeRecipientUpdated(address indexed recipient);
     event SwapAdapterUpdated(address indexed adapter);
     event RoundBlocksUpdated(uint256 roundBlocks);
     event TileCommitted(uint256 indexed nextRoundId, bytes32 commitment);
@@ -115,26 +138,32 @@ contract InkGridMine {
         bool motherlodeHit,
         uint256 roundReward,
         uint256 motherlodePaid,
-        uint256 adminFee,
+        uint256 motherlodeHktPaid,
         uint256 protocolFee
     );
     event RoundVoided(uint256 indexed roundId);
-    event EthClaimed(address indexed miner, uint256 amount);
+    event UsdcClaimed(address indexed miner, uint256 amount);
     event TokensClaimed(address indexed miner, uint256 payout, uint256 refineFee);
     event HktClaimed(address indexed miner, uint256 amount);
-    event HktBought(uint256 ethSpent, uint256 hktBought);
-    event QuotronBought(uint256 ethSpent, uint256 quotronBought);
-    event BuybackExecuted(uint256 ethSpent, uint256 tokensBought);
-    event BuyDeferred(bytes32 indexed kind, uint256 ethAmount);
+    event HktBought(uint256 usdcSpent, uint256 hktBought);
+    event MotherlodeHktBought(uint256 usdcSpent, uint256 hktBought);
+    event QuotronBought(uint256 usdcSpent, uint256 quotronBought);
+    event BuybackExecuted(uint256 usdcSpent, uint256 tokensBought);
+    event BuyDeferred(bytes32 indexed kind, uint256 usdcAmount);
     event JackpotDrawOpened(uint256 indexed epoch, uint256 drawBlock, uint256 totalWeight);
     event JackpotPaid(uint256 indexed epoch, address indexed winner, uint256 amount);
     event JackpotDrawVoided(uint256 indexed epoch);
-    event AdminFeesClaimed(address indexed recipient, uint256 amount);
+    event ProtocolFeesClaimed(address indexed recipient, uint256 amount);
     event RewardsSynced(uint256 added, uint256 rewardPool);
+    event StakingHoldAccrued(uint256 amount, uint256 totalHeld);
+    event StakeStreamStarted(uint256 amount, uint256 start);
+    event Staked(address indexed account, uint256 amount);
+    event Unstaked(address indexed account, uint256 amount);
+    event StakingRewardClaimed(address indexed account, uint256 amount);
 
     error NotOwner();
     error NotKeeper();
-    error NotAdmin();
+    error NotProtocol();
     error Reentrant();
     error RoundClosed();
     error RoundStillOpen();
@@ -172,25 +201,28 @@ contract InkGridMine {
         address gameToken_,
         address hkt_,
         address quotron_,
+        address usdc_,
         address prizeVault_,
         address swapAdapter_,
-        address adminFeeRecipient_,
+        address protocolFeeRecipient_,
         address keeper_,
         uint256 roundBlocks_,
         uint256 revealTimeout_,
         uint256 minDeployPerTile_
     ) {
         if (
-            gameToken_ == address(0) || hkt_ == address(0) || quotron_ == address(0) || prizeVault_ == address(0)
-                || swapAdapter_ == address(0) || adminFeeRecipient_ == address(0) || keeper_ == address(0)
+            gameToken_ == address(0) || hkt_ == address(0) || quotron_ == address(0) || usdc_ == address(0)
+                || prizeVault_ == address(0) || swapAdapter_ == address(0) || protocolFeeRecipient_ == address(0)
+                || keeper_ == address(0)
         ) revert ZeroAddress();
 
         gameToken = IERC20Mine(gameToken_);
         hkt = IERC20Mine(hkt_);
         quotron = IERC20Mine(quotron_);
+        usdc = IERC20Mine(usdc_);
         prizeVault = PrizeVault(prizeVault_);
         swapAdapter = ISwapAdapter(swapAdapter_);
-        adminFeeRecipient = adminFeeRecipient_;
+        protocolFeeRecipient = protocolFeeRecipient_;
         keeper = keeper_;
         owner = msg.sender;
         roundBlocks = roundBlocks_ == 0 ? InkGridConfig.DEFAULT_ROUND_BLOCKS : roundBlocks_;
@@ -199,6 +231,8 @@ contract InkGridMine {
         unrefinedIndex = 1 ether;
         jackpotEpoch = 1;
         jackpotFillEpoch = 1;
+        lastStakingUpdate = block.timestamp;
+        _approveSwap(swapAdapter_);
         _syncRewards();
     }
 
@@ -207,7 +241,8 @@ contract InkGridMine {
     }
 
     // -------------------------------------------------------------------------
-    // Owner / keeper config. No path withdraws miner ETH, rewards, or the pool.
+    // Owner / keeper config. No path withdraws miner USDC, rewards, the pool,
+    // staked GEM, or staking USDC.
     // -------------------------------------------------------------------------
 
     function setKeeper(address keeper_) external onlyOwner {
@@ -216,15 +251,16 @@ contract InkGridMine {
         emit KeeperUpdated(keeper_);
     }
 
-    function setAdminFeeRecipient(address recipient_) external onlyOwner {
+    function setProtocolFeeRecipient(address recipient_) external onlyOwner {
         if (recipient_ == address(0)) revert ZeroAddress();
-        adminFeeRecipient = recipient_;
-        emit AdminFeeRecipientUpdated(recipient_);
+        protocolFeeRecipient = recipient_;
+        emit ProtocolFeeRecipientUpdated(recipient_);
     }
 
     function setSwapAdapter(address adapter_) external onlyOwner {
         if (adapter_ == address(0)) revert ZeroAddress();
         swapAdapter = ISwapAdapter(adapter_);
+        _approveSwap(adapter_);
         emit SwapAdapterUpdated(adapter_);
     }
 
@@ -257,15 +293,19 @@ contract InkGridMine {
     // Play
     // -------------------------------------------------------------------------
 
-    function deploy(uint8[] calldata tiles) external payable nonReentrant {
+    function deploy(uint8[] calldata tiles, uint256 amount) external nonReentrant {
         uint256 n = tiles.length;
         if (n == 0 || n > TILE_COUNT) revert BadTiles();
-        if (msg.value == 0 || msg.value % n != 0) revert BadValue();
-        uint256 amountPerTile = msg.value / n;
+        if (amount == 0 || amount % n != 0) revert BadValue();
+        uint256 amountPerTile = amount / n;
         if (amountPerTile < minDeployPerTile) revert BadValue();
 
         if (!roundOpen) _openRound();
         if (block.number >= endBlock) revert RoundClosed();
+
+        uint256 beforeBal = usdc.balanceOf(address(this));
+        if (!usdc.transferFrom(msg.sender, address(this), amount)) revert TransferFailed();
+        if (usdc.balanceOf(address(this)) != beforeBal + amount) revert TransferFailed();
 
         uint256 id = roundId;
         if (!joinedRound[id][msg.sender]) {
@@ -287,9 +327,9 @@ contract InkGridMine {
             tileDeployed[id][tile] += amountPerTile;
         }
 
-        minerRoundDeploy[id][msg.sender] += msg.value;
-        roundDeployed[id] += msg.value;
-        totalEthLiabilities += msg.value;
+        minerRoundDeploy[id][msg.sender] += amount;
+        roundDeployed[id] += amount;
+        totalUsdcLiabilities += amount;
         emit Deployed(id, msg.sender, amountPerTile, tiles);
     }
 
@@ -319,7 +359,7 @@ contract InkGridMine {
         for (uint256 i = 0; i < miners.length; i++) {
             address miner = miners[i];
             uint256 refund = minerRoundDeploy[id][miner];
-            ethClaimable[miner] += refund;
+            usdcClaimable[miner] += refund;
         }
 
         roundOpen = false;
@@ -328,14 +368,62 @@ contract InkGridMine {
         emit RoundVoided(id);
     }
 
-    function claimEth() external nonReentrant {
-        uint256 amount = ethClaimable[msg.sender];
+    function claimUsdc() external nonReentrant {
+        uint256 amount = usdcClaimable[msg.sender];
         if (amount == 0) revert NothingToClaim();
-        ethClaimable[msg.sender] = 0;
-        totalEthLiabilities -= amount;
-        (bool ok,) = msg.sender.call{value: amount}("");
-        if (!ok) revert TransferFailed();
-        emit EthClaimed(msg.sender, amount);
+        usdcClaimable[msg.sender] = 0;
+        totalUsdcLiabilities -= amount;
+        if (!usdc.transfer(msg.sender, amount)) revert TransferFailed();
+        emit UsdcClaimed(msg.sender, amount);
+    }
+
+    function stake(uint256 amount) external nonReentrant {
+        if (amount == 0) revert BadValue();
+        _updateStaking(msg.sender);
+
+        uint256 beforeBal = gameToken.balanceOf(address(this));
+        if (!gameToken.transferFrom(msg.sender, address(this), amount)) revert TransferFailed();
+        if (gameToken.balanceOf(address(this)) != beforeBal + amount) revert TransferFailed();
+
+        stakedOf[msg.sender] += amount;
+        totalStaked += amount;
+
+        if (stakingHoldUsdc > 0) {
+            uint256 held = stakingHoldUsdc;
+            stakingHoldUsdc = 0;
+            _startStakeStream(held);
+        }
+
+        emit Staked(msg.sender, amount);
+    }
+
+    function unstake(uint256 amount) external nonReentrant {
+        if (amount == 0 || amount > stakedOf[msg.sender]) revert BadValue();
+        _updateStaking(msg.sender);
+
+        stakedOf[msg.sender] -= amount;
+        totalStaked -= amount;
+        if (totalStaked == 0) {
+            _parkUnstreamedStaking();
+        }
+
+        if (!gameToken.transfer(msg.sender, amount)) revert TransferFailed();
+        emit Unstaked(msg.sender, amount);
+    }
+
+    function claimStakingRewards() external nonReentrant {
+        _updateStaking(msg.sender);
+        uint256 amount = stakingRewards[msg.sender];
+        if (amount == 0) revert NothingToClaim();
+        stakingRewards[msg.sender] = 0;
+        stakingRewardsOutstanding -= amount;
+        totalUsdcLiabilities -= amount;
+        if (!usdc.transfer(msg.sender, amount)) revert TransferFailed();
+        emit StakingRewardClaimed(msg.sender, amount);
+    }
+
+    function syncStaking() external {
+        _updateStaking(address(0));
     }
 
     function claimTokens() external nonReentrant {
@@ -379,20 +467,20 @@ contract InkGridMine {
         emit HktClaimed(msg.sender, amount);
     }
 
-    function claimAdminFees() external nonReentrant {
-        if (msg.sender != adminFeeRecipient) revert NotAdmin();
-        uint256 amount = adminFeesAccrued;
+    function claimProtocolFees() external nonReentrant {
+        if (msg.sender != protocolFeeRecipient) revert NotProtocol();
+        uint256 amount = protocolFeesAccrued;
         if (amount == 0) revert NothingToClaim();
-        adminFeesAccrued = 0;
-        totalEthLiabilities -= amount;
-        (bool ok,) = msg.sender.call{value: amount}("");
-        if (!ok) revert TransferFailed();
-        emit AdminFeesClaimed(msg.sender, amount);
+        protocolFeesAccrued = 0;
+        totalUsdcLiabilities -= amount;
+        if (!usdc.transfer(msg.sender, amount)) revert TransferFailed();
+        emit ProtocolFeesClaimed(msg.sender, amount);
     }
 
-    /// @notice Anyone can try the deferred buys. Failures leave ETH pending and never touch refunds.
+    /// @notice Anyone can try the deferred buys. Failures leave USDC pending and never touch refunds.
     function executeBuys() external nonReentrant {
         _buyHkt();
+        _buyMotherlodeHkt();
         _buyQuotron();
         _buyback();
         _maybeOpenJackpotDraw();
@@ -478,6 +566,52 @@ contract InkGridMine {
         }
     }
 
+    /// @notice Total GEM release rate for the current tranche, clocked by GEM already released.
+    function currentEmissionRate() public view returns (uint256) {
+        return emissionRateAt(gemReleased);
+    }
+
+    function emissionRateAt(uint256 released) public pure returns (uint256) {
+        if (released < InkGridConfig.EMISSION_T1_END) return InkGridConfig.EMISSION_T1_RATE;
+        if (released < InkGridConfig.EMISSION_T2_END) return InkGridConfig.EMISSION_T2_RATE;
+        if (released < InkGridConfig.EMISSION_T3_END) return InkGridConfig.EMISSION_T3_RATE;
+        if (released < InkGridConfig.EMISSION_T4_END) return InkGridConfig.EMISSION_T4_RATE;
+        if (released < InkGridConfig.EMISSION_T5_END) return InkGridConfig.EMISSION_T5_RATE;
+        if (released < InkGridConfig.EMISSION_T6_END) return InkGridConfig.EMISSION_T6_RATE;
+        if (released < InkGridConfig.EMISSION_T7_END) return InkGridConfig.EMISSION_T7_RATE;
+        if (released < InkGridConfig.EMISSION_T8_END) return InkGridConfig.EMISSION_T8_RATE;
+        return InkGridConfig.EMISSION_FLOOR_RATE;
+    }
+
+    function currentRoundEmission() public view returns (uint256 total, uint256 minerShare, uint256 motherlodeShare) {
+        total = currentEmissionRate();
+        if (rewardPool < total) total = rewardPool;
+        minerShare = (total * 5) / 6;
+        motherlodeShare = total - minerShare;
+    }
+
+    function stakingRewardOf(address account) public view returns (uint256) {
+        uint256 rpt = rewardPerTokenStored;
+        if (totalStaked > 0) {
+            uint256 newly = _pendingStreamDelta();
+            rpt += (newly * 1e36) / totalStaked;
+        }
+        uint256 earned = (stakedOf[account] * (rpt - userRewardPerTokenPaid[account])) / 1e36;
+        return stakingRewards[account] + earned;
+    }
+
+    function stakeStreamCount() external view returns (uint256) {
+        return stakeStreams.length;
+    }
+
+    function unstreamedStakingUsdc() public view returns (uint256 remaining) {
+        uint256 n = stakeStreams.length;
+        for (uint256 i = 0; i < n; i++) {
+            StakeStream storage stream = stakeStreams[i];
+            remaining += uint256(stream.amount) - _streamedAmount(stream, block.timestamp);
+        }
+    }
+
     // -------------------------------------------------------------------------
     // Internal
     // -------------------------------------------------------------------------
@@ -497,9 +631,12 @@ contract InkGridMine {
         winningTileOf[id] = winningTile;
         motherlodeHitOf[id] = motherlodeHit;
 
-        uint256 adminFee;
         uint256 protocolFee;
-        uint256 losingDeploy;
+        uint256 buybackUsdc;
+        uint256 hktUsdc;
+        uint256 quotronUsdc;
+        uint256 motherlodeHktUsdc;
+        uint256 stakingUsdc;
         uint256 winTileTotal = tileDeployed[id][winningTile];
 
         address[] storage miners = roundMiners[id];
@@ -509,77 +646,90 @@ contract InkGridMine {
             for (uint8 tile = 0; tile < 25; tile++) {
                 uint256 amount = minerTileDeploy[id][miner][tile];
                 if (amount == 0) continue;
-                uint256 adminCut = (amount * InkGridConfig.ADMIN_FEE_BPS) / BPS;
-                adminFee += adminCut;
-                uint256 afterAdmin = amount - adminCut;
                 if (tile == winningTile) {
-                    refund += afterAdmin;
+                    uint256 winRefund = (amount * InkGridConfig.WIN_REFUND_BPS) / BPS;
+                    refund += winRefund;
+                    protocolFee += amount - winRefund;
                 } else {
-                    uint256 protocolCut = afterAdmin / 10;
+                    uint256 loseRefund = (amount * InkGridConfig.LOSE_REFUND_BPS) / BPS;
+                    uint256 buybackCut = (amount * InkGridConfig.LOSE_BUYBACK_BPS) / BPS;
+                    uint256 hktCut = (amount * InkGridConfig.LOSE_HKT_BPS) / BPS;
+                    uint256 quotronCut = (amount * InkGridConfig.LOSE_QUOTRON_BPS) / BPS;
+                    uint256 protocolCut = (amount * InkGridConfig.LOSE_PROTOCOL_BPS) / BPS;
+                    uint256 motherlodeHktCut = (amount * InkGridConfig.LOSE_MOTHERLODE_HKT_BPS) / BPS;
+                    uint256 stakingCut = amount - loseRefund - buybackCut - hktCut - quotronCut - protocolCut
+                        - motherlodeHktCut;
+                    refund += loseRefund;
+                    buybackUsdc += buybackCut;
+                    hktUsdc += hktCut;
+                    quotronUsdc += quotronCut;
                     protocolFee += protocolCut;
-                    refund += afterAdmin - protocolCut;
-                    losingDeploy += amount;
+                    motherlodeHktUsdc += motherlodeHktCut;
+                    stakingUsdc += stakingCut;
                 }
             }
-            ethClaimable[miner] += refund;
+            usdcClaimable[miner] += refund;
             _updateStreakAndTickets(id, miner);
         }
 
-        adminFeesAccrued += adminFee;
-
-        uint256 hktEth = (losingDeploy * InkGridConfig.LOSE_HKT_BPS) / BPS;
-        uint256 quotronEth = (losingDeploy * InkGridConfig.LOSE_QUOTRON_BPS) / BPS;
-        if (hktEth + quotronEth > protocolFee) {
-            // Rounding guard: never allocate more than the collected protocol fee.
-            if (protocolFee < quotronEth) {
-                quotronEth = protocolFee;
-                hktEth = 0;
-            } else {
-                hktEth = protocolFee - quotronEth;
-            }
+        protocolFeesAccrued += protocolFee;
+        pendingBuybackUsdc += buybackUsdc;
+        pendingQuotronUsdc += quotronUsdc;
+        pendingMotherlodeHktUsdc += motherlodeHktUsdc;
+        if (stakingUsdc > 0) {
+            _allocateStakingUsdc(stakingUsdc);
         }
-        uint256 buybackEth = protocolFee - hktEth - quotronEth;
-
-        pendingQuotronEth += quotronEth;
-        pendingBuybackEth += buybackEth;
 
         if (winTileTotal == 0) {
-            carriedHktEth += hktEth;
+            carriedHktUsdc += hktUsdc;
         } else {
-            uint256 hktForRound = hktEth + carriedHktEth;
-            carriedHktEth = 0;
-            roundHktEth[id] = hktForRound;
-            pendingHktEth += hktForRound;
+            uint256 hktForRound = hktUsdc + carriedHktUsdc;
+            carriedHktUsdc = 0;
+            roundHktUsdc[id] = hktForRound;
+            pendingHktUsdc += hktForRound;
             pendingHktRounds.push(id);
         }
 
+        (, uint256 minerShare, uint256 motherlodeAdd) = currentRoundEmission();
         uint256 roundReward;
         uint256 motherlodePaid;
-        if (rewardPool >= InkGridConfig.EMISSION_DENOM) {
-            roundReward = rewardPool / InkGridConfig.EMISSION_DENOM;
-        }
-        uint256 motherlodeAdd = roundReward / InkGridConfig.MOTHERLODE_DIVISOR;
+        uint256 motherlodeHktPaid;
+
         if (motherlodeAdd > 0) {
             rewardPool -= motherlodeAdd;
             motherlodePot += motherlodeAdd;
+            gemReleased += motherlodeAdd;
         }
 
-        if (winTileTotal > 0 && roundReward > 0) {
-            rewardPool -= roundReward;
+        if (winTileTotal > 0 && minerShare > 0) {
+            rewardPool -= minerShare;
+            gemReleased += minerShare;
+            roundReward = minerShare;
             _payTileReward(id, winningTile, roundReward);
         }
+        // Empty winning tile: miner GEM stays in the reserve, matching the previous undistributed-reward rule.
+        // Motherlode still receives this round's GEM add. The HKT miner slice carries to the next round with winners.
 
-        if (motherlodeHit && winTileTotal > 0 && motherlodePot > 0) {
-            motherlodePaid = motherlodePot;
-            motherlodePot = 0;
-            _payTileReward(id, winningTile, motherlodePaid);
+        if (motherlodeHit && winTileTotal > 0) {
+            if (motherlodePot > 0) {
+                motherlodePaid = (motherlodePot * InkGridConfig.MOTHERLODE_PAYOUT_BPS) / BPS;
+                motherlodePot -= motherlodePaid;
+                if (motherlodePaid > 0) _payTileReward(id, winningTile, motherlodePaid);
+            }
+            if (motherlodeHktPot > 0) {
+                motherlodeHktPaid = (motherlodeHktPot * InkGridConfig.MOTHERLODE_PAYOUT_BPS) / BPS;
+                motherlodeHktPot -= motherlodeHktPaid;
+                if (motherlodeHktPaid > 0) _creditTileHkt(id, winningTile, motherlodeHktPaid);
+            }
         }
 
         roundOpen = false;
         roundSettled[id] = true;
         tileCommitment = bytes32(0);
 
-        emit RoundSettled(id, winningTile, motherlodeHit, roundReward, motherlodePaid, adminFee, protocolFee);
+        emit RoundSettled(
+            id, winningTile, motherlodeHit, roundReward, motherlodePaid, motherlodeHktPaid, protocolFee
+        );
         _maybeOpenJackpotDraw();
     }
 
@@ -647,17 +797,36 @@ contract InkGridMine {
     }
 
     function _buyHkt() internal {
-        uint256 ethAmt = pendingHktEth;
-        if (ethAmt == 0) return;
-        pendingHktEth = 0;
-        totalEthLiabilities -= ethAmt;
-        try swapAdapter.swapExactEthForTokens{value: ethAmt}(address(hkt), 0, address(this)) returns (uint256 bought) {
-            emit HktBought(ethAmt, bought);
+        uint256 usdcAmt = pendingHktUsdc;
+        if (usdcAmt == 0) return;
+        pendingHktUsdc = 0;
+        totalUsdcLiabilities -= usdcAmt;
+        try swapAdapter.swapExactTokensForTokens(address(usdc), usdcAmt, address(hkt), 0, address(this)) returns (
+            uint256 bought
+        ) {
+            emit HktBought(usdcAmt, bought);
             _allocateHkt(bought);
         } catch {
-            pendingHktEth = ethAmt;
-            totalEthLiabilities += ethAmt;
-            emit BuyDeferred(keccak256("HKT"), ethAmt);
+            pendingHktUsdc = usdcAmt;
+            totalUsdcLiabilities += usdcAmt;
+            emit BuyDeferred(keccak256("HKT"), usdcAmt);
+        }
+    }
+
+    function _buyMotherlodeHkt() internal {
+        uint256 usdcAmt = pendingMotherlodeHktUsdc;
+        if (usdcAmt == 0) return;
+        pendingMotherlodeHktUsdc = 0;
+        totalUsdcLiabilities -= usdcAmt;
+        try swapAdapter.swapExactTokensForTokens(address(usdc), usdcAmt, address(hkt), 0, address(this)) returns (
+            uint256 bought
+        ) {
+            motherlodeHktPot += bought;
+            emit MotherlodeHktBought(usdcAmt, bought);
+        } catch {
+            pendingMotherlodeHktUsdc = usdcAmt;
+            totalUsdcLiabilities += usdcAmt;
+            emit BuyDeferred(keccak256("MOTHERLODE_HKT"), usdcAmt);
         }
     }
 
@@ -665,16 +834,16 @@ contract InkGridMine {
         if (bought == 0) return;
         uint256 remaining = bought;
         uint256 rounds = pendingHktRounds.length;
-        uint256 totalHktEth;
+        uint256 totalHktUsdc;
         uint256 unallocated;
         for (uint256 i = 0; i < rounds; i++) {
             uint256 id = pendingHktRounds[i];
             if (!roundHktAllocated[id]) {
-                totalHktEth += roundHktEth[id];
+                totalHktUsdc += roundHktUsdc[id];
                 unallocated++;
             }
         }
-        if (totalHktEth == 0 || unallocated == 0) return;
+        if (totalHktUsdc == 0 || unallocated == 0) return;
 
         uint256 processed;
         for (uint256 i = 0; i < rounds; i++) {
@@ -685,7 +854,7 @@ contract InkGridMine {
             if (processed == unallocated) {
                 slice = remaining;
             } else {
-                slice = (bought * roundHktEth[id]) / totalHktEth;
+                slice = (bought * roundHktUsdc[id]) / totalHktUsdc;
                 remaining -= slice;
             }
             _creditRoundHkt(id, slice);
@@ -694,8 +863,11 @@ contract InkGridMine {
     }
 
     function _creditRoundHkt(uint256 id, uint256 amount) internal {
+        _creditTileHkt(id, winningTileOf[id], amount);
+    }
+
+    function _creditTileHkt(uint256 id, uint8 tile, uint256 amount) internal {
         if (amount == 0) return;
-        uint8 tile = winningTileOf[id];
         uint256 total = tileDeployed[id][tile];
         if (total == 0) return;
 
@@ -714,34 +886,33 @@ contract InkGridMine {
     }
 
     function _buyQuotron() internal {
-        uint256 ethAmt = pendingQuotronEth;
-        if (ethAmt == 0) return;
-        pendingQuotronEth = 0;
-        totalEthLiabilities -= ethAmt;
-        try swapAdapter.swapExactEthForTokens{value: ethAmt}(address(quotron), 0, address(prizeVault)) returns (
-            uint256 bought
-        ) {
-            emit QuotronBought(ethAmt, bought);
+        uint256 usdcAmt = pendingQuotronUsdc;
+        if (usdcAmt == 0) return;
+        pendingQuotronUsdc = 0;
+        totalUsdcLiabilities -= usdcAmt;
+        try swapAdapter.swapExactTokensForTokens(address(usdc), usdcAmt, address(quotron), 0, address(prizeVault))
+        returns (uint256 bought) {
+            emit QuotronBought(usdcAmt, bought);
         } catch {
-            pendingQuotronEth = ethAmt;
-            totalEthLiabilities += ethAmt;
-            emit BuyDeferred(keccak256("QUOTRON"), ethAmt);
+            pendingQuotronUsdc = usdcAmt;
+            totalUsdcLiabilities += usdcAmt;
+            emit BuyDeferred(keccak256("QUOTRON"), usdcAmt);
         }
     }
 
     function _buyback() internal {
-        uint256 ethAmt = pendingBuybackEth;
-        if (ethAmt == 0) return;
-        pendingBuybackEth = 0;
-        totalEthLiabilities -= ethAmt;
-        try swapAdapter.swapExactEthForTokens{value: ethAmt}(address(gameToken), 0, BURN_SINK) returns (
+        uint256 usdcAmt = pendingBuybackUsdc;
+        if (usdcAmt == 0) return;
+        pendingBuybackUsdc = 0;
+        totalUsdcLiabilities -= usdcAmt;
+        try swapAdapter.swapExactTokensForTokens(address(usdc), usdcAmt, address(gameToken), 0, BURN_SINK) returns (
             uint256 bought
         ) {
-            emit BuybackExecuted(ethAmt, bought);
+            emit BuybackExecuted(usdcAmt, bought);
         } catch {
-            pendingBuybackEth = ethAmt;
-            totalEthLiabilities += ethAmt;
-            emit BuyDeferred(keccak256("BUYBACK"), ethAmt);
+            pendingBuybackUsdc = usdcAmt;
+            totalUsdcLiabilities += usdcAmt;
+            emit BuyDeferred(keccak256("BUYBACK"), usdcAmt);
         }
     }
 
@@ -774,8 +945,106 @@ contract InkGridMine {
         return holders[holders.length - 1];
     }
 
+    function _allocateStakingUsdc(uint256 amount) internal {
+        _updateStaking(address(0));
+        if (totalStaked == 0) {
+            stakingHoldUsdc += amount;
+            emit StakingHoldAccrued(amount, stakingHoldUsdc);
+        } else {
+            _startStakeStream(amount);
+        }
+    }
+
+    function _startStakeStream(uint256 amount) internal {
+        if (amount == 0) return;
+        stakeStreams.push(
+            StakeStream({amount: uint128(amount), start: uint64(block.timestamp), accounted: 0})
+        );
+        emit StakeStreamStarted(amount, block.timestamp);
+    }
+
+    function _updateStaking(address account) internal {
+        uint256 newly = _pendingStreamDelta();
+        _accountStreams();
+
+        if (newly > 0) {
+            if (totalStaked == 0) {
+                stakingHoldUsdc += newly;
+                emit StakingHoldAccrued(newly, stakingHoldUsdc);
+            } else {
+                rewardPerTokenStored += (newly * 1e36) / totalStaked;
+                stakingRewardsOutstanding += newly;
+            }
+        }
+        lastStakingUpdate = block.timestamp;
+
+        if (account != address(0)) {
+            uint256 earned =
+                (stakedOf[account] * (rewardPerTokenStored - userRewardPerTokenPaid[account])) / 1e36;
+            stakingRewards[account] += earned;
+            userRewardPerTokenPaid[account] = rewardPerTokenStored;
+        }
+        _pruneFinishedStreams();
+    }
+
+    function _pendingStreamDelta() internal view returns (uint256 newly) {
+        uint256 n = stakeStreams.length;
+        for (uint256 i = 0; i < n; i++) {
+            StakeStream storage stream = stakeStreams[i];
+            newly += _streamedAmount(stream, block.timestamp) - uint256(stream.accounted);
+        }
+    }
+
+    function _accountStreams() internal {
+        uint256 n = stakeStreams.length;
+        for (uint256 i = 0; i < n; i++) {
+            StakeStream storage stream = stakeStreams[i];
+            stream.accounted = uint128(_streamedAmount(stream, block.timestamp));
+        }
+    }
+
+    function _streamedAmount(StakeStream storage stream, uint256 timestamp) internal view returns (uint256) {
+        if (timestamp <= stream.start) return 0;
+        uint256 elapsed = timestamp - stream.start;
+        if (elapsed >= InkGridConfig.STAKE_STREAM_DURATION) return stream.amount;
+        return (uint256(stream.amount) * elapsed) / InkGridConfig.STAKE_STREAM_DURATION;
+    }
+
+    function _parkUnstreamedStaking() internal {
+        uint256 remaining;
+        uint256 n = stakeStreams.length;
+        for (uint256 i = 0; i < n; i++) {
+            StakeStream storage stream = stakeStreams[i];
+            remaining += uint256(stream.amount) - uint256(stream.accounted);
+        }
+        delete stakeStreams;
+        if (remaining > 0) {
+            stakingHoldUsdc += remaining;
+            emit StakingHoldAccrued(remaining, stakingHoldUsdc);
+        }
+    }
+
+    function _pruneFinishedStreams() internal {
+        uint256 n = stakeStreams.length;
+        uint256 write;
+        for (uint256 i = 0; i < n; i++) {
+            StakeStream memory stream = stakeStreams[i];
+            if (stream.accounted < stream.amount) {
+                if (write != i) stakeStreams[write] = stream;
+                write++;
+            }
+        }
+        while (stakeStreams.length > write) {
+            stakeStreams.pop();
+        }
+    }
+
+    function _approveSwap(address adapter) internal {
+        if (!usdc.approve(adapter, type(uint256).max)) revert TransferFailed();
+    }
+
     function _syncRewards() internal {
-        uint256 accounted = rewardPool + motherlodePot + totalUnrefined;
+        uint256 accounted = rewardPool + motherlodePot + totalUnrefined + totalStaked;
         uint256 bal = gameToken.balanceOf(address(this));
         if (bal > accounted) {
             uint256 added = bal - accounted;

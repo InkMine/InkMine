@@ -8,10 +8,11 @@ import {InkGridToken} from "../src/token/InkGridToken.sol";
 import {PrizeVault} from "../src/PrizeVault.sol";
 import {MockHKT} from "../src/mocks/MockHKT.sol";
 import {MockQUOTRON} from "../src/mocks/MockQUOTRON.sol";
+import {MockUSDC} from "../src/mocks/MockUSDC.sol";
 import {MockSwapAdapter} from "../src/mocks/MockSwapAdapter.sol";
 import {InkGridConfig} from "../src/InkGridConfig.sol";
 
-/// @notice Ink Sepolia test-launch deployment. Uses mock HKT, mock QUOTRON, and a mock swap.
+/// @notice Ink Sepolia test-launch deployment. Uses mock USDC, mock HKT, mock QUOTRON, and a mock swap.
 /// Does not touch Ink mainnet HKT/QUOTRON and does not spend mainnet assets.
 /// Broadcasting this script requires explicit approval. Dry-run it without --broadcast.
 contract DeployInkSepolia is Script {
@@ -42,9 +43,10 @@ contract DeployInkSepolia is Script {
 
         vm.startBroadcast(pk);
 
-        InkGridToken token = new InkGridToken(1_000_000 ether, deployer);
+        InkGridToken token = new InkGridToken(InkGridConfig.GEM_TOTAL_SUPPLY, deployer);
         MockHKT hkt = new MockHKT(10_000_000 ether, deployer);
         MockQUOTRON quotron = new MockQUOTRON(1_000 ether, deployer);
+        MockUSDC usdc = new MockUSDC(10_000_000 * InkGridConfig.USDC_UNIT, deployer);
         MockSwapAdapter swap = new MockSwapAdapter();
         PrizeVault vault = new PrizeVault(address(quotron));
 
@@ -52,6 +54,7 @@ contract DeployInkSepolia is Script {
             address(token),
             address(hkt),
             address(quotron),
+            address(usdc),
             address(vault),
             address(swap),
             admin,
@@ -62,9 +65,9 @@ contract DeployInkSepolia is Script {
         );
         vault.setMine(address(mine));
 
-        token.transfer(address(mine), 600_000 ether);
+        token.transfer(address(mine), InkGridConfig.GAME_MINING_RESERVE);
         mine.syncRewards();
-        token.transfer(address(swap), 200_000 ether);
+        token.transfer(address(swap), 100_000 ether);
         hkt.transfer(address(swap), 5_000_000 ether);
         quotron.transfer(address(swap), 500 ether);
 
@@ -78,6 +81,7 @@ contract DeployInkSepolia is Script {
         string memory json = _deploymentJson(
             address(mine),
             address(token),
+            address(usdc),
             address(hkt),
             address(quotron),
             address(vault),
@@ -96,6 +100,7 @@ contract DeployInkSepolia is Script {
         console.log("chainId", InkGridConfig.INK_SEPOLIA_CHAIN_ID);
         console.log("mine", address(mine));
         console.log("gem", address(token));
+        console.log("mockUsdc", address(usdc));
         console.log("mockHkt", address(hkt));
         console.log("mockQuotron", address(quotron));
         console.log("vault", address(vault));
@@ -107,6 +112,7 @@ contract DeployInkSepolia is Script {
     function _deploymentJson(
         address mine,
         address token,
+        address usdc,
         address hkt,
         address quotron,
         address vault,
@@ -115,7 +121,7 @@ contract DeployInkSepolia is Script {
         address keeper,
         bool ready
     ) internal pure returns (string memory) {
-        return string.concat(
+        string memory head = string.concat(
             "{\n",
             '  "gameName": "',
             InkGridConfig.GAME_NAME,
@@ -132,12 +138,17 @@ contract DeployInkSepolia is Script {
             '  "rpcUrl": "https://rpc-gel-sepolia.inkonchain.com",\n',
             '  "explorer": "https://explorer-sepolia.inkonchain.com",\n',
             '  "blockTimeSeconds": 1,\n',
-            '  "allowLocalMiner": false,\n',
+            '  "allowLocalMiner": false,\n'
+        );
+        string memory addrs = string.concat(
             '  "mine": "',
             vm.toString(mine),
             '",\n',
             '  "gameToken": "',
             vm.toString(token),
+            '",\n',
+            '  "usdc": "',
+            vm.toString(usdc),
             '",\n',
             '  "hkt": "',
             vm.toString(hkt),
@@ -156,10 +167,13 @@ contract DeployInkSepolia is Script {
             '",\n',
             '  "keeper": "',
             vm.toString(keeper),
-            '",\n',
+            '",\n'
+        );
+        string memory tail = string.concat(
             '  "mock": true,\n',
             '  "assets": {\n',
             '    "gameToken": "test Gem (GEM)",\n',
+            '    "usdc": "mock USDC, 6 decimals",\n',
             '    "hkt": "mock",\n',
             '    "quotron": "mock",\n',
             '    "swap": "mock"\n',
@@ -175,5 +189,6 @@ contract DeployInkSepolia is Script {
             "\n",
             "}\n"
         );
+        return string.concat(head, addrs, tail);
     }
 }

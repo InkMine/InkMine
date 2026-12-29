@@ -20,6 +20,7 @@
       <a class="on" href="#mine"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 13 8 3l5 10H3z" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>Mine</a>
       <a href="#claims"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="4" width="10" height="9" rx="2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M6 4V3h4v1" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>Claims</a>
       <a href="#pools"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M8 5v3l2 1" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>Jackpot</a>
+      <a href="#stake"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="8" width="10" height="5" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M5 8V6.5A3 3 0 0 1 11 6.5V8" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>Stake</a>
     </nav>
     <button class="wallet" id="connectBtn" type="button"><span class="dot"></span><span id="accountLine">Connect</span></button>
   </header>
@@ -32,6 +33,7 @@
       <div class="pool-main">
         <div class="pool-name">Motherlode</div>
         <div class="pool-amt" id="motherlode">0 <small>GEM</small></div>
+        <div class="pool-amt" id="motherlodeHkt">0 <small>HKT</small></div>
       </div>
       <div class="pool-meta">Last hit<br><span id="motherlodeHit">—</span></div>
       <span class="pool-go" aria-hidden="true">↗</span>
@@ -64,7 +66,7 @@
         </div>
         <div class="honey" id="honey"></div>
       </div>
-      <p class="board-note">One tile wins. Rewards on that tile are shared by ETH on that tile. Winning tile returns 99% ETH. Losing tile returns 89.1% ETH.</p>
+      <p class="board-note">One tile wins. Rewards on that tile are shared by USDC on that tile. Winning tile returns 99% USDC. Losing tile returns 88% USDC. First-tranche emission is 1.2 GEM per round. Motherlode hits 1/625 and pays 80%.</p>
     </section>
 
     <aside class="rail">
@@ -75,10 +77,10 @@
         </div>
 
         <label class="field">
-          <span>ETH per tile</span>
+          <span>USDC per tile</span>
           <div class="input-row">
-            <input id="amt" type="text" inputmode="decimal" value="0.01" aria-label="ETH per tile">
-            <em>ETH</em>
+            <input id="amt" type="text" inputmode="decimal" value="1" aria-label="USDC per tile">
+            <em>USDC</em>
           </div>
         </label>
 
@@ -91,7 +93,7 @@
             <button type="button" id="plus" aria-label="More tiles">+</button>
           </div>
         </div>
-        <p class="selection" id="selection">Selected 0 tiles · 0 ETH</p>
+        <p class="selection" id="selection">Selected 0 tiles · 0 USDC</p>
 
         <button type="button" class="deploy" id="deploy">Deploy</button>
         <p class="toast" id="toast" hidden></p>
@@ -100,12 +102,12 @@
       <section class="panel rewards" id="claims">
         <h2>Rewards</h2>
         <div class="reward">
-          <span class="reward-icon eth"><img src="./assets/eth-icon.png" width="46" height="46" alt="ETH"></span>
+          <span class="reward-icon usdc"><img src="./assets/usdc-icon.png" width="46" height="46" alt="USDC"></span>
           <div>
-            <b>ETH refund</b>
-            <small>Returned ETH ready to claim</small>
+            <b>USDC refund</b>
+            <small>Returned USDC ready to claim</small>
           </div>
-          <em id="ethClaim">0</em>
+          <em id="usdcClaim">0</em>
         </div>
         <div class="reward">
           <span class="reward-icon token"><img src="./assets/gem-icon.png" width="46" height="46" alt="GEM"></span>
@@ -125,6 +127,28 @@
         </div>
         <button type="button" class="claim" id="claim">Claim</button>
         <p class="fine">Claiming GEM takes a 10% refine fee.</p>
+      </section>
+
+      <section class="panel stake" id="stake">
+        <h2>Stake</h2>
+        <p class="fine">Stake GEM with no lock, cooldown, or unstake fee. The 0.5% losing-tile USDC slice streams to stakers over 24 hours.</p>
+        <label class="field">
+          <span>GEM amount</span>
+          <div class="input-row">
+            <input id="stakeAmt" type="text" inputmode="decimal" value="1" aria-label="GEM amount">
+            <em>GEM</em>
+          </div>
+        </label>
+        <div class="stake-stats">
+          <div><small>Wallet GEM</small><b id="gemBal">0</b></div>
+          <div><small>Staked</small><b id="stakedBal">0</b></div>
+          <div><small>Yield</small><b id="stakeYield">0 USDC</b></div>
+        </div>
+        <div class="stake-actions">
+          <button type="button" class="deploy" id="stakeBtn">Stake</button>
+          <button type="button" class="claim" id="unstakeBtn">Unstake</button>
+          <button type="button" class="claim" id="claimYield">Claim yield</button>
+        </div>
       </section>
     </aside>
   </main>
