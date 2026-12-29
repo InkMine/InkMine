@@ -61,7 +61,7 @@ const set = (id, value) => {
   const next = String(value ?? "—");
   if (node.textContent === next) return;
   node.textContent = next;
-  if (["volume", "timer", "total", "count", "jackpotBal", "motherlode"].includes(id)) {
+  if (["volume", "total", "count", "jackpotBal", "motherlode"].includes(id)) {
     node.classList.remove("roll");
     void node.offsetWidth;
     node.classList.add("roll");
@@ -95,7 +95,7 @@ const cards = Array.from({ length: 25 }, (_, i) => {
   el.innerHTML =
     '<span class="id">#' +
     number(i + 1) +
-    '</span><strong class="value"><img src="./assets/usdc-icon.png" alt=""><span></span></strong><span class="miners"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8" cy="6" r="3.5"/><path d="M1 17v-2c0-6 14-6 14 0v2zM14 4a3 3 0 0 1 0 6 5 5 0 0 0 0-6M15 11q5 0 4 6h-2q0-4-2-6"/></svg><span></span></span>';
+    '</span><strong class="value"><img src="./assets/usdc.svg" alt=""><span></span></strong><span class="miners"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8" cy="6" r="3.5"/><path d="M1 17v-2c0-6 14-6 14 0v2zM14 4a3 3 0 0 1 0 6 5 5 0 0 0 0-6M15 11q5 0 4 6h-2q0-4-2-6"/></svg><span></span></span>';
   el.onclick = () => {
     if (busy) return;
     if (selected.has(i)) selected.delete(i);
@@ -143,10 +143,11 @@ function renderBoard() {
         );
     }
     const icon = el.querySelector(".value img");
-    const asset = chosen || i === winner ? "gem" : "usdc";
+    el.classList.toggle("vacant", !miners && !value);
+    const asset = !miners && !value ? "gem" : "usdc";
     if (icon.dataset.token !== asset) {
       icon.dataset.token = asset;
-      icon.src = "./assets/" + asset + "-icon.png";
+      icon.src = asset === "gem" ? "./assets/gem-icon.png" : "./assets/usdc.svg";
       icon.className = asset === "gem" ? "gem" : "";
     }
     el.querySelector(".miners span").textContent = miners;
@@ -181,18 +182,15 @@ function render() {
   $("selection").title = "Total cost: " + usdc(total) + " USDC";
   set("roundLabel", "Round " + (s?.roundId || "—"));
   set("roundStatus", status);
-  set("timer", s?.timer || "--:--");
-  document.body.classList.toggle("live", !!s);
-  document.body.classList.toggle("closing", status === "Open" && s.blocksLeft <= 5);
-  document
-    .querySelector(".clock")
-    .style.setProperty("--pct", (s?.roundBlocks ? (100 * s.blocksLeft) / s.roundBlocks : 0) + "%");
+  document.body.classList.toggle("live", !!s && !stale && !s.archive);
+  drawClock();
   set("volume", s ? label(s.volume) : "—");
   set("myTotal", logged ? label(s.personal) : "—");
   set("players", s?.players);
   set("minerWord", s?.players === 1n ? "miner" : "miners");
   set("selection", selected.size + " / 25 tiles");
   set("count", selected.size);
+  $("all").setAttribute("aria-pressed",String(selected.size === 25));
   set("all", selected.size === 25 ? "Deselect all" : "Select all");
   set("total", usdc(total).replace(/\.0$/, ""));
   set("usdcBalance", logged ? label(usdc(s.balance)) : "—");
@@ -222,10 +220,13 @@ function render() {
   set("lastWinner", s?.jackpotWinner ? shortAddr(s.jackpotWinner) : "—");
   $("lastWinner").title = s?.jackpotWinner || "";
   set("ticketShare", logged ? share(s.weight, s.totalWeight) : "—");
-  const pending = busy || connecting;
+  const pending = busy || connecting || stale;
+  $("resetSeason").hidden = !s?.operator;
+  $("resetSeason").disabled = pending || !s?.resetReady;
+  $("resetSeason").title = s?.resetReady ? "Start fresh test contracts" : "Wait for settlement, draws and swaps";
   $("connectBtn").disabled = pending;
   const amount = powerAmount();
-  const valid = logged && amount > 0n && amount <= s.power && !s.locked;
+  const valid = logged && !s.archive && amount > 0n && amount <= s.power && !s.locked;
   set("epoch", s ? "#" + s.epoch : "—");
   set("entered", logged ? label(usdc(s.weight)) + " / " + label(usdc(s.totalWeight)) : "—");
   set("powerStreak", logged ? s.streak + " / 100" : "—");
@@ -240,7 +241,7 @@ function render() {
     : !s.power ? "Play a round on Mine to earn Power." : amount > s.power ? "Amount exceeds available Power."
     : $("powerAmt").value && !amount ? "Enter a positive amount with up to six decimals."
     : "Power is spent on this draw. Your share can change before close.");
-  $("faucet").hidden = !logged || !s.faucet;
+  $("faucet").hidden = !logged || s.archive || !s.faucet;
   $("faucet").disabled = pending;
   for (const [id, beacon] of [["resolveRound", s?.mineBeacon], ["resolveDraw", s?.drawBeacon]]) {
     const process = id === "resolveRound" && s?.processing;
@@ -280,7 +281,14 @@ function render() {
   $("claim").disabled =
     pending || !logged || s.processing || ![s.usdcClaim, s.unrefined, s.hktClaim].some((n) => Number(n) > 0);
   set("stakeBtn", logged ? "Stake" : "Connect wallet");
-  $("stakeBtn").disabled = pending;
+  $("stakeBtn").disabled = pending || !!s?.archive;
+  if (s?.archive) {
+    set("deploy", "Archived · Claims only");
+    $("deploy").disabled = true;
+    $("enterDraw").disabled = true;
+    set("enterDraw", "Archived");
+  }
+  if (s?.account && clock && clock.end <= performance.now()) $("deploy").disabled = true;
   $("unstakeAll").disabled = $("unstakeBtn").disabled = pending || !logged || !s.stakedRaw;
   $("claimYield").disabled = pending || !logged || Number(s.stakeYield) <= 0;
 }
@@ -308,12 +316,121 @@ async function loadDeployment() {
   }
 }
 
-function formatTimer(blocksLeft, open, blockTimeSeconds = 1) {
-  if (!open) return "--:--";
-  const secs = Math.max(0, Math.round((Number(blocksLeft) || 0) * (Number(blockTimeSeconds) || 1)));
-  const mm = String(Math.floor(secs / 60)).padStart(2, "0");
-  const ss = String(secs % 60).padStart(2, "0");
-  return `${mm}:${ss}`;
+const registryABI = [
+  "function season() view returns(uint256)", "function operator() view returns(address)",
+  "function mines(uint256) view returns(address)", "function reset(uint256) returns(address)"
+];
+const query = new URLSearchParams(location.search);
+let publicRPC, stale = false, lastGood = 0, failures = 0, clock, boundary = "";
+const readRPC = (d) => {
+  if (!publicRPC) {
+    const req = new E.FetchRequest(d.rpcUrl);
+    req.timeout = 8000;
+    publicRPC = new E.JsonRpcProvider(req, Number(d.chainId), { staticNetwork: true });
+  }
+  return publicRPC;
+};
+
+async function batch(session, calls) {
+  if (!calls.length) return [];
+  if (Number(session.deployment.chainId) === 31337)
+    return Promise.all(calls.map(([c, method, ...args]) => c[method](...args)));
+  const mc = new E.Contract("0xcA11bde05977b3631167028862bE2a173976CA11",
+    ["function aggregate3((address target,bool allowFailure,bytes callData)[] calls) payable returns ((bool success,bytes returnData)[])"],
+    readRPC(session.deployment));
+  const results = await mc.aggregate3.staticCall(calls.map(([c, method, ...args]) =>
+    [c.target, false, c.interface.encodeFunctionData(method, args)]));
+  return results.map((r,i) => {
+    const [c, method] = calls[i];
+    const decoded = c.interface.decodeFunctionResult(method, r.returnData);
+    return decoded.length === 1 ? decoded[0] : decoded;
+  });
+}
+
+async function chooseSeason(d) {
+  if (!d.ready || !d.registry) return d;
+  const rpc = readRPC(d);
+  if (BigInt(await rpc.send("eth_chainId", [])) !== INK_SEPOLIA_CHAIN_ID) throw Error("Wrong test network");
+  const registry = new E.Contract(d.registry, registryABI, rpc);
+  const ctx = {deployment:d};
+  const [latest, operator] = await batch(ctx, [[registry,"season"],[registry,"operator"]]);
+  const requested = query.get("season");
+  const legacy = requested === "v1";
+  const index = Number(requested);
+  const season = Number.isSafeInteger(index) && index > 0 && index <= Number(latest) ? index : Number(latest);
+  const archive = legacy || season !== Number(latest);
+  const menu = $("seasons");
+  menu.replaceChildren(new Option("Live · Season " + latest, ""));
+  for (let i = Number(latest)-1; i > 0; i--) menu.add(new Option("Season " + i, i));
+  menu.add(new Option("Original V1", "v1"));
+  menu.value = legacy ? "v1" : archive ? String(season) : "";
+  menu.onchange = () => location.assign((menu.value ? "?season=" + menu.value : "./") + "#mine");
+  $("archives").hidden = false;
+  $("archiveNote").hidden = !archive;
+  if (legacy) {
+    const res = await fetch("./deployments/legacy.json", {cache:"no-store"});
+    if (!res.ok) throw Error("Archive unavailable");
+    const old = await res.json();
+    if (old.mine.toLowerCase() !== "0x4400c5c045909dbf49f1c573b13491732bbbdd41") throw Error("Wrong V1");
+    return {...old, legacy, archive};
+  }
+  const mine = await registry.mines(season);
+  const fields = {usdc:"usdc",gameToken:"gameToken",hkt:"hkt",quotron:"quotron",vault:"prizeVault",swap:"swapAdapter",verifier:"verifier"};
+  const contract = new E.Contract(mine,Object.values(fields).map(m=>"function "+m+"() view returns(address)"),rpc);
+  const values = await batch(ctx,Object.values(fields).map(m=>[contract,m]));
+  return {...d,...Object.fromEntries(Object.keys(fields).map((key,i)=>[key,values[i]])),mine,season,operator,archive};
+}
+
+function calibrate(session, id, deadline, now, received, duration, active, processing) {
+  if (session.deployment.archive) { clock = null; return; }
+  const sample = received + (deadline-now)*1000;
+  const same = clock?.session === session && clock.deadline === deadline;
+  // Smooth out RPC jitter without allowing the dial to run backwards at a poll.
+  const end = same && Math.abs(clock.end-sample)<1800
+    ? clock.end + Math.min(0, Math.max(-80, (sample-clock.end)*0.15)) : sample;
+  clock = {session,id:Number(id),deadline,end,duration:duration*1000,active,processing};
+}
+
+function drawClock() {
+  if (!clock || !state || stale || clock.session !== chain) {
+    if (stale) set("roundStatus", "Reconnecting");
+    document.body.classList.remove("closing");
+    set("timer", "--:--");
+    $("timeArc").style.strokeDashoffset = 100;
+    return;
+  }
+  const left = clock.end - performance.now();
+  const skip = clock.active || left > 0 ? 0 : Math.floor(-left/clock.duration)+1;
+  const remaining = Math.max(0,left + skip*clock.duration);
+  const seconds = Math.ceil(remaining/1000);
+  set("timer", number(Math.floor(seconds/60)) + ":" + number(seconds%60));
+  set("roundLabel", "Round " + (clock.id + skip));
+  const waiting = clock.active && left <= 0;
+  set("roundStatus", stale ? "Reconnecting" : clock.processing ? "Settling" : waiting ? "Quicknet" : "Open");
+  document.body.classList.toggle("closing", seconds > 0 && seconds <= 5);
+  $("timeArc").style.strokeDashoffset = 100 - 100*Math.min(1,remaining/clock.duration);
+  if (left <= 0) {
+    if (state.account) $("deploy").disabled = true;
+    const key = clock.id + "/" + skip;
+    if (boundary !== key) { boundary = key; queueMicrotask(poll); }
+  }
+}
+function animateClock() {
+  if (!document.hidden && route === "mine") drawClock();
+  requestAnimationFrame(animateClock);
+}
+function markFailure() {
+  failures++;
+  if (failures >= 3 || (lastGood && performance.now()-lastGood > 12000)) {
+    stale = true;
+    banner("Reconnecting to Ink Sepolia · Transactions paused until synced");
+    render();
+  }
+}
+async function poll() {
+  if (document.hidden || busy || connecting) return;
+  if (!chain) return boot();
+  try { await refreshChain(); } catch { markFailure(); }
 }
 
 function chainIdHex(chainId) {
@@ -364,7 +481,7 @@ async function connectLocal(deployment) {
     throw new Error("Connect an injected wallet for this network");
   }
   const ethers = window.ethers;
-  const abi = await (await fetch("./abi/InkGridMine.json")).json();
+  const abi = await (await fetch("./abi/InkGridMine.json?v=2")).json();
   const provider = new ethers.JsonRpcProvider(deployment.rpcUrl);
   if ((await provider.getNetwork()).chainId !== LOCAL_CHAIN_ID) throw new Error("Local RPC chain mismatch");
   await provider.getBlockNumber();
@@ -386,7 +503,7 @@ async function connectInjected(deployment) {
   assertPlayableDeployment(deployment);
   if (!window.ethereum) throw new Error("No injected wallet");
   const ethers = window.ethers;
-  const abi = await (await fetch("./abi/InkGridMine.json")).json();
+  const abi = await (await fetch("./abi/InkGridMine.json?v=2")).json();
   let provider = new ethers.BrowserProvider(window.ethereum);
   await provider.send("eth_requestAccounts", []);
   const expected = BigInt(deployment.chainId);
@@ -449,110 +566,67 @@ async function refreshChain() {
   const session = chain;
   const version = connectionVersion;
   try {
-    const { ethers, provider, wallet, mine, vault } = session;
+    const { ethers, wallet, mine, vault, deployment:d } = session;
     const account = session.account || wallet?.address || E.ZeroAddress;
     session.account = account;
-    const [
-      roundId,
-      roundOpen,
-      endBlock,
-      rewardPool,
-      motherlode,
-      motherlodeHkt,
-      usdcClaim,
-      unrefined,
-      hktClaim,
-      jackpotOpen,
-      lastWinner,
-      block,
-      roundBlocks,
-      gemBal,
-      stakedBal,
-      stakeYield,
-    ] = await Promise.all([
-      mine.roundId(),
-      mine.roundOpen(),
-      mine.endBlock(),
-      mine.rewardPool(),
-      mine.motherlodePot(),
-      mine.motherlodeHktPot(),
-      mine.usdcClaimable(account),
-      mine.unrefinedOf(account),
-      mine.hktClaimable(account),
-      mine.jackpotDrawOpen(),
-      mine.lastJackpotWinner(),
-      provider.getBlockNumber(),
-      mine.roundBlocks(),
-      session.gem?.balanceOf(account) ?? 0n,
-      mine.stakedOf(account),
-      mine.stakingRewardOf(account),
-    ]);
-
-    const [nowRaw, mineBeacon, drawBeacon, processing] = await mine.upkeep();
-    const now = Number(nowRaw);
-    const settled = roundId === 0n ? false : await mine.roundSettled(roundId);
-    const winning = settled ? Number(await mine.winningTileOf(roundId)) : -1;
-    const motherHit = settled ? await mine.motherlodeHitOf(roundId) : false;
-    const voided = roundId === 0n ? false : await mine.roundVoided(roundId);
-
-    let tiles = Array(25).fill(0);
-    let miners = Array(25).fill(0);
-    let mineAmt = Array(25).fill(0);
-    if (roundId > 0n) {
-      const [totals, counts, mineDeploys] = await Promise.all([
-        mine.getTileTotals(roundId),
-        mine.getTileMinerCounts(roundId),
-        mine.getMinerTileDeploys(roundId, account),
+    const hasWallet = session.kind !== "reader";
+    const registry = d.registry && new E.Contract(d.registry,registryABI,readRPC(d));
+    const started = performance.now();
+    const [roundId,roundOpen,rewardPool,motherlode,motherlodeHkt,jackpotOpen,lastWinner,roundBlocks,
+      upkeep,vaultBal,poolRaw,emission,rate,epoch,drawCloseRaw,timeout,windowData,season] =
+      await batch(session,[
+        ...["roundId","roundOpen","rewardPool","motherlodePot","motherlodeHktPot","jackpotDrawOpen",
+          "lastJackpotWinner","roundBlocks","upkeep"].map(method=>[mine,method]),
+        [vault,"quotronBalance"],...["totalStaked","currentRoundEmission","currentEmissionRate",
+          "jackpotFillEpoch","drawClosesAt","revealTimeout"].map(method=>[mine,method]),
+        ...(!d.legacy ? [[mine,"currentWindow"]] : []),
+        ...(registry ? [[registry,"season"]] : [])
       ]);
-      tiles = totals.map((v) => Number(ethers.formatUnits(v, USDC_DECIMALS)));
-      miners = counts.map((v) => Number(v));
-      mineAmt = mineDeploys.map((v) => Number(ethers.formatUnits(v, USDC_DECIMALS)));
-    }
-
-    const [vaultBal, balance, poolRaw, players, emission, rate, epoch, closesAt, volume, personal] =
-      await Promise.all([
-        vault.quotronBalance(),
-        session.usdc?.balanceOf(account) ?? 0n,
-        mine.totalStaked(),
-        mine.roundMinerCount(roundId),
-        mine.currentRoundEmission(),
-        mine.currentEmissionRate(),
-        mine.jackpotFillEpoch(),
-        mine.closesAt(),
-        mine.roundDeployed(roundId),
-        mine.minerRoundDeploy(roundId, account),
-      ]);
-    const [weight, totalWeight, power, drawCloseRaw, timeout, used, streak] = await Promise.all([
-      mine.ticketWeight(epoch, account),
-      mine.epochTotalWeight(epoch),
-      mine.availablePower(account),
-      mine.drawClosesAt(),
-      mine.revealTimeout(),
-      session.usdc && session.deployment.mock ? session.usdc.faucetUsed(account) : true,
-      mine.streakOf(account),
-    ]);
-    const jackpotBal = Number(ethers.formatEther(vaultBal));
-    const blocksLeft = roundOpen ? Math.max(0, Math.min(Number(endBlock) - Number(block), Number(closesAt) - now)) : 0;
-    const awaiting = roundOpen && blocksLeft === 0;
-    let status = "Ready";
-    if (roundOpen && !awaiting) status = "Open";
-    else if (awaiting) status = "Quicknet";
-    else if (voided) status = "Refunded";
-    else if (settled) status = "Settled";
-
+    const received = (started + performance.now())/2;
     if (chain !== session || version !== connectionVersion || busy) return;
-    if (processing) status = "Settling";
+    if (registry && !d.archive && Number(season) !== d.season) { location.replace("./"); return; }
+    const [nowRaw, mineBeacon, drawBeacon, processing, buys, allocating] = upkeep;
+    const now = Number(nowRaw);
+    const [displayId,closesAt,played] = windowData || [roundId,0n,roundId];
+    const latest = Number(played)-(roundOpen ? 1 : 0);
+    const showBoard = roundOpen || (d.archive && roundId>0n);
+    const showResult = !roundOpen && roundId>0n && (d.archive || state?.active);
+    const calls = [[mine,"epochTotalWeight",epoch]];
+    if (showBoard) calls.push(...["getTileTotals","getTileMinerCounts","roundMinerCount","roundDeployed"]
+      .map(method=>[mine,method,roundId]));
+    if (showResult) calls.push(...["roundSettled","winningTileOf","motherlodeHitOf"].map(method=>[mine,method,roundId]));
+    if (hasWallet) {
+      calls.push(...["usdcClaimable","unrefinedOf","hktClaimable","stakedOf","stakingRewardOf",
+        "availablePower","streakOf"].map(method=>[mine,method,account]), [mine,"ticketWeight",epoch,account],
+        [session.gem,"balanceOf",account],[session.usdc,"balanceOf",account]);
+      if (d.mock) calls.push([session.usdc,"faucetUsed",account]);
+      if (showBoard) calls.push([mine,"getMinerTileDeploys",roundId,account],[mine,"minerRoundDeploy",roundId,account]);
+    }
+    const values = await batch(session, calls);
+    const totalWeight = values.shift();
+    const [totals,counts,players=0n,volume=0n] = showBoard ? values.splice(0,4) : [];
+    const [settled,winning,motherHit] = showResult ? values.splice(0,3) : [];
+    const [usdcClaim=0n,unrefined=0n,hktClaim=0n,stakedBal=0n,stakeYield=0n,power=0n,streak=0n,
+      weight=0n,gemBal=0n,balance=0n] = values.splice(0,10);
+    const used = !hasWallet || !d.mock || values.shift();
+    const [own,personal=0n] = values;
+    const amounts = (vs) => vs ? vs.map(v=>Number(usdc(v))) : Array(25).fill(0);
+    const tiles = amounts(totals), miners = counts ? counts.map(Number) : Array(25).fill(0), mineAmt = amounts(own);
+    const jackpotBal = Number(ethers.formatEther(vaultBal));
+    const awaiting = roundOpen && now >= Number(closesAt);
+    if (chain !== session || version !== connectionVersion || busy) return;
+    lastGood = performance.now();
+    failures = 0;
+    stale = false;
+    calibrate(session,displayId,Number(closesAt),now,received,Number(roundBlocks),roundOpen,processing);
+    const status = d.archive ? "Archive" : processing ? "Settling" : awaiting ? "Quicknet" : "Open";
     state = {
       mode: session.deployment.environment === "ink-sepolia" ? "Ink Sepolia" : "Anvil",
-      roundId: roundId === 0n ? "—" : roundId.toString(),
-      status,
-      timer:
-        awaiting || settled || voided
-          ? "00:00"
-          : formatTimer(blocksLeft, roundOpen, session.deployment.blockTimeSeconds),
-      blocksLeft,
-      roundBlocks: Number(roundBlocks),
-      winningIndex: settled && !roundOpen ? winning : -1,
+      roundId: displayId ? displayId.toString() : "—",
+      status, active:roundOpen, archive:d.archive, lastPlayed:Number(roundId),
+      operator: !!(d.registry && !d.archive && hasWallet && account.toLowerCase() === d.operator.toLowerCase()),
+      resetReady: !roundOpen && !jackpotOpen && !processing && !buys && !allocating,
+      winningIndex: settled ? Number(winning) : -1,
       tiles,
       miners,
       mine: mineAmt,
@@ -565,7 +639,7 @@ async function refreshChain() {
       rewardPool: ethers.formatEther(rewardPool),
       motherlode: ethers.formatEther(motherlode),
       motherlodeHkt: ethers.formatEther(motherlodeHkt),
-      motherlodeHit: settled ? (motherHit ? "Hit" : "Miss") : voided ? "Refunded" : "—",
+      motherlodeHit: settled ? (motherHit ? "Hit" : "Miss") : showResult ? "Refunded" : state?.motherlodeHit || "—",
       jackpotBal,
       jackpotOpen,
       jackpotWinner: lastWinner === ethers.ZeroAddress ? "" : lastWinner,
@@ -581,8 +655,8 @@ async function refreshChain() {
       rate: E.formatEther(rate),
       volume: usdc(volume),
       personal: usdc(personal),
-      latest: Math.max(0, Number(roundId) - (settled || voided ? 0 : 1)),
-      canDeploy: !awaiting && !processing,
+      latest,
+      canDeploy: !d.archive && !awaiting && !processing,
       power, streak, epoch, mineBeacon, drawBeacon, now, timeout: Number(timeout),
       drawClose: Number(drawCloseRaw), locked: jackpotOpen && now >= Number(drawCloseRaw), faucet: !used,
     };
@@ -630,9 +704,20 @@ async function transact(make, message) {
   } finally {
     busy = false;
     render();
-    await refreshChain().catch(() => banner("Refresh failed. Check your connection."));
+    await refreshChain().catch(markFailure);
   }
 }
+$("resetSeason").onclick = () => {
+  if (!state?.operator || !state.resetReady || busy || stale) return;
+  const session = chain;
+  const dialog = $("resetDialog");
+  dialog.returnValue = "";
+  dialog.onclose = () => {
+    if (dialog.returnValue !== "reset" || chain !== session || !state?.operator || !state.resetReady || stale) return;
+    transact(({deployment:d,wallet}) => new E.Contract(d.registry,registryABI,wallet).reset(d.season), "Test season started");
+  };
+  dialog.showModal();
+};
 $("enterDraw").onclick = () => transact(({ mine }, s) => mine.enterDraw(s.epoch, powerAmount()), "Power entered");
 $("faucet").onclick = () => transact(({ usdc }) => usdc.faucet(), "100 test USDC received");
 function submitProof(prize) {
@@ -657,15 +742,20 @@ async function deploy() {
   busy = true;
   render();
   try {
+    const session = chain, expected = BigInt(state.roundId);
+    if (!state.canDeploy || stale || !clock || clock.end <= performance.now()) throw Error("Wait for the new round");
     const tiles = [...selected].sort((a, b) => a - b);
     const value = chain.ethers.parseUnits(per, USDC_DECIMALS) * BigInt(tiles.length);
     const account = chain.account || chain.wallet.address || (await chain.wallet.getAddress());
-    const allowance = await chain.usdc.allowance(account, chain.deployment.mine);
+    const allowance = await session.usdc.allowance(account, session.deployment.mine);
+    if (chain !== session) throw Error("Wallet changed");
     if (allowance !== value) {
-      const approveTx = await chain.usdc.approve(chain.deployment.mine, value);
+      const approveTx = await session.usdc.approve(session.deployment.mine, value);
       await approveTx.wait();
     }
-    const tx = await chain.mine.deploy(tiles, value);
+    if (session !== chain || !clock || clock.end <= performance.now() || expected !== BigInt(state.roundId))
+      throw Error("Round changed. Check the board before deploying again.");
+    const tx = await session.mine.deployForRound(expected, tiles, value);
     await tx.wait();
     selected.clear();
     toast("Deployed");
@@ -674,7 +764,7 @@ async function deploy() {
   } finally {
     busy = false;
     render();
-    await refreshChain().catch(() => banner("Refresh failed. Check your connection."));
+    await refreshChain().catch(markFailure);
   }
 }
 
@@ -708,7 +798,7 @@ async function claimAll() {
   } finally {
     busy = false;
     render();
-    await refreshChain().catch(() => banner("Refresh failed. Check your connection."));
+    await refreshChain().catch(markFailure);
   }
 }
 
@@ -752,7 +842,7 @@ async function stakeGem() {
   } finally {
     busy = false;
     render();
-    await refreshChain().catch(() => banner("Refresh failed. Check your connection."));
+    await refreshChain().catch(markFailure);
   }
 }
 
@@ -772,7 +862,7 @@ async function unstakeGem() {
   } finally {
     busy = false;
     render();
-    await refreshChain().catch(() => banner("Refresh failed. Check your connection."));
+    await refreshChain().catch(markFailure);
   }
 }
 
@@ -788,7 +878,7 @@ async function claimYield() {
   } finally {
     busy = false;
     render();
-    await refreshChain().catch(() => banner("Refresh failed. Check your connection."));
+    await refreshChain().catch(markFailure);
   }
 }
 
@@ -855,7 +945,7 @@ async function connect() {
   connecting = true;
   render();
   try {
-    const config = await loadDeployment();
+    const config = await chooseSeason(await loadDeployment());
     if (!config?.mine || config.ready === false) throw new Error("No test deployment is available yet.");
     if (window.ethereum) await connectInjected(config);
     else if (config.allowLocalMiner) await connectLocal(config);
@@ -886,28 +976,29 @@ let historyKey = "",
 let route = "mine",
   arg = "";
 const roundCache = new Map();
-async function readRound(session, id) {
-  if (roundCache.has(id)) return roundCache.get(id);
-  const m = session.mine;
-  const [settled, voided, players, volume] = await Promise.all([
-    m.roundSettled(id),
-    m.roundVoided(id),
-    m.roundMinerCount(id),
-    m.roundDeployed(id),
-  ]);
-  if (!settled && !voided) throw Error("Round not final");
-  const [tile, hit] = settled
-    ? await Promise.all([m.winningTileOf(id), m.motherlodeHitOf(id)])
-    : [null, false];
-  const row = { id, voided, players, volume: usdc(volume), tile: tile === null ? null : Number(tile), hit };
-  if (session === chain) {
+async function readRows(session, ids) {
+  const missing = ids.filter(id=>!roundCache.has(id));
+  const methods = ["roundSettled","roundVoided","roundMinerCount","roundDeployed","winningTileOf","motherlodeHitOf"];
+  const data = await batch(session,missing.flatMap(id=>methods.map(method=>[session.mine,method,id])));
+  if (session !== chain) return [];
+  for (const id of missing) {
+    const [settled,voided,players,amount,tile,hit] = data.splice(0,methods.length);
+    if (!settled && !voided) throw Error("Round not final");
     if (roundCache.size >= 100) roundCache.delete(roundCache.keys().next().value);
-    roundCache.set(id, row);
+    roundCache.set(id,{id,voided,players,volume:usdc(amount),tile:voided?null:Number(tile),hit});
   }
-  return row;
+  return ids.map(id=>roundCache.get(id));
+}
+async function readRound(session,id) {
+  return (await readRows(session,[id]))[0];
 }
 async function rounds(session, end, limit) {
-  return Promise.all(Array.from({ length: Math.min(end, limit) }, (_, i) => readRound(session, end - i)));
+  const positions = Array.from({length:Math.min(end,limit)},(_,i)=>end-i);
+  const ids = session.deployment.legacy ? positions :
+    (await batch(session,positions.map(pos=>[session.mine,"playedRounds",pos-1]))).map(Number);
+  session.positions ??= new Map();
+  ids.forEach((id,i)=>session.positions.set(id,positions[i]));
+  return readRows(session,ids);
 }
 function updateRecent() {
   if (route !== "mine" || !state) return;
@@ -984,7 +1075,7 @@ async function updateHistory() {
   const id = Number(arg);
   const page = /^page-\d+$/.test(arg) ? Number(arg.slice(5)) : 1;
   const last = end - (page - 1) * 10;
-  if ((detail && (!id || id > end)) || last < 1 || page < 1) {
+  if ((detail && (!Number.isSafeInteger(id) || !id || id > state.lastPlayed)) || last < 1 || page < 1) {
     list.innerHTML =
       '<div class="box empty">No completed round found. <a href="#explore">Latest rounds</a></div>';
     return;
@@ -993,6 +1084,10 @@ async function updateHistory() {
     let html;
     if (detail) {
       const m = session.mine;
+      if (!session.deployment.legacy && !roundCache.has(id) && !(await m.roundDeployed(id))) {
+        if (key === historyKey) list.innerHTML = '<div class="box empty">No entries in this window. <a href="#explore">View played rounds</a></div>';
+        return;
+      }
       const [r, totals, counts, mine, personal, beacon] = await Promise.all([
         readRound(session, id),
         m.getTileTotals(id),
@@ -1001,6 +1096,12 @@ async function updateHistory() {
         state.account ? m.minerRoundDeploy(id, state.account) : null,
         m.roundBeacon(id),
       ]);
+      const position = session.deployment.legacy ? id : session.positions?.get(id);
+      const neighbors = position ? [
+        position > 1 ? position-1 : 0, position < end ? position+1 : 0
+      ] : [0,0];
+      const [prev,next] = session.deployment.legacy ? neighbors : await Promise.all(
+        neighbors.map(pos=>pos ? m.playedRounds(pos-1) : 0));
       const grid = totals
         .map(
           (amount, i) =>
@@ -1023,7 +1124,7 @@ async function updateHistory() {
         : "#" + number(r.tile + 1) + (totals[r.tile] === 0n ? " · Empty" : "");
       html =
         '<a href="#explore/page-' +
-        (1 + Math.floor((end - id) / 10)) +
+        (position ? 1 + Math.floor((end - position) / 10) : 1) +
         '">← All rounds</a><section class="box panel detail"><h2>Round #' +
         id +
         "</h2>" +
@@ -1037,8 +1138,8 @@ async function updateHistory() {
         '<p>USDC per tile</p><div class="mini">' +
         grid +
         '</div></section><div class="pagination">' +
-        (id > 1 ? '<a href="#explore/' + (id - 1) + '">← Previous round</a>' : "<span></span>") +
-        (id < end ? '<a href="#explore/' + (id + 1) + '">Next round →</a>' : "") +
+        (prev ? '<a href="#explore/' + prev + '">← Previous round</a>' : "<span></span>") +
+        (next ? '<a href="#explore/' + next + '">Next round →</a>' : "") +
         "</div>";
     } else {
       const rows = await rounds(session, last, 10);
@@ -1119,22 +1220,27 @@ function navigate() {
 window.addEventListener("hashchange", navigate);
 navigate();
 render();
-const deployment = await loadDeployment();
+let deployment = await loadDeployment();
 const local = deployment.environment === "local";
-set("footerNote", local ? "Local test assets" : "Ink Sepolia · Test assets");
+set("footerNote", local ? "Local test assets" : "Test assets only");
+let booting = false;
 async function boot() {
+  if (booting) return;
+  booting = true;
+  try {
+  if (!deployment.mine || deployment.ready === false) deployment = await loadDeployment();
   if (!deployment.mine || deployment.ready === false) {
     banner(local ? "Local mine offline. You can still select tiles." : "Ink Sepolia preview · Contracts pending. Explore the guide and board without connecting a wallet.");
     return;
   }
-  try {
+    deployment = await chooseSeason(deployment);
     if (deployment.allowLocalMiner) await connectLocal(deployment);
     else {
       assertPlayableDeployment(deployment);
-      const provider = new E.JsonRpcProvider(deployment.rpcUrl);
+      const provider = readRPC(deployment);
       if ((await provider.getNetwork()).chainId !== BigInt(deployment.chainId))
         throw Error("Network mismatch");
-      const abi = await (await fetch("./abi/InkGridMine.json")).json();
+      const abi = await (await fetch("./abi/InkGridMine.json?v=2")).json();
       if (chain || connecting) return;
       chain = {
         ethers: E,
@@ -1151,11 +1257,16 @@ async function boot() {
     }
     await refreshChain();
   } catch {
-    banner("Mine unavailable. Check the network and reconnect.");
+    markFailure();
+  } finally {
+    booting = false;
   }
 }
 boot();
+requestAnimationFrame(animateClock);
+setInterval(poll, 4000);
 setInterval(() => {
-  if (!document.hidden)
-    refreshChain().catch(() => banner("Connection interrupted. Values may be out of date."));
-}, 3000);
+  if (state && !busy && !document.hidden && !stale && performance.now()-lastGood>14000) markFailure();
+},1000);
+document.addEventListener("visibilitychange", poll);
+window.addEventListener("online",poll);

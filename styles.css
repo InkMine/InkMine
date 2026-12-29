@@ -1,8 +1,8 @@
 :root {
   color-scheme: dark;
-  --bg: #0b0a0f;
-  --panel: #141319;
-  --line: #2c2934;
+  --bg: #0c0d10;
+  --panel: #15161b;
+  --line: #2a2b33;
   --muted: #aaa6b6;
   --accent: #bf9bff;
   --shape: polygon(50% 0, 98% 24%, 100% 27%, 100% 73%, 98% 76%, 50% 100%, 2% 76%, 0 73%, 0 27%, 2% 24%);
@@ -135,7 +135,7 @@ footer,
 }
 header {
   border-bottom: 1px solid #24212b;
-  background: #100f14;
+  background: #101115;
 }
 .top,
 main,
@@ -172,7 +172,17 @@ nav a {
 }
 nav a[aria-current] {
   color: #d4baff;
-  background: #282035;
+  background: transparent;
+  position: relative;
+}
+nav a[aria-current]:after {
+  content: "";
+  position: absolute;
+  height: 2px;
+  bottom: -7px;
+  left: 14px;
+  right: 14px;
+  background: var(--accent);
 }
 nav a[aria-current] svg {
   color: #bc89ff;
@@ -182,7 +192,7 @@ nav a[aria-current] svg {
 }
 .primary,
 #connectBtn {
-  background: #b991fc;
+  background: #c0a1ff;
   color: #160d21;
   border-color: #c5a5ff;
   font-weight: 650;
@@ -249,7 +259,7 @@ footer a {
 .box {
   background: var(--panel);
   border: 1px solid var(--line);
-  border-radius: 14px;
+  border-radius: 11px;
 }
 .pools {
   display: grid;
@@ -376,27 +386,24 @@ footer a {
   place-items: center;
   width: 66px;
   aspect-ratio: 0.9;
-  background: conic-gradient(#cba6ff var(--pct, 0%), #42374f 0);
-  clip-path: var(--shape);
+  color: #c9a8ff;
+  font-variant-numeric: tabular-nums;
 }
-.clock:before {
-  content: "";
+.clock svg {
   position: absolute;
-  inset: 3px;
-  clip-path: inherit;
-  background: #21192f;
+  width: 100%;
+  height: 100%;
+  stroke-width: 2.6;
+  pointer-events: none;
 }
-.clock b {
-  z-index: 1;
-  font-size: 16px;
-}
-.closing .clock {
-  filter: brightness(1.5);
-  background: #e2aa6c;
-}
+.clock path:first-child { stroke: #34323e; fill: #17151f; }
+#timeArc { stroke: currentColor; }
+.clock b { position: relative; color: #fbfaff; font-size: 15px; letter-spacing: .2px; }
+.closing .clock { color: #ffb879; }
+.closing .clock b { color: #ffd5ad; }
 .field {
   background:
-    radial-gradient(ellipse closest-side, #603ca42e, transparent),
+    radial-gradient(ellipse closest-side, #7957b012, transparent),
     radial-gradient(#52496040 0.8px, transparent 1px);
   background-size:
     auto,
@@ -428,7 +435,7 @@ footer a {
   border-radius: 0;
   padding: 0;
   clip-path: var(--shape);
-  background: linear-gradient(135deg, #59496f, #342d41 55%, #4c415e);
+  background: linear-gradient(135deg, #52535f, #343541 55%, #41414f);
   isolation: isolate;
   transition:
     filter 0.2s,
@@ -452,8 +459,8 @@ footer a {
   );
 }
 .hex:after {
-  inset: 9%;
-  background: linear-gradient(160deg, #231e2e, #17151e);
+  inset: 5%;
+  background: linear-gradient(160deg, #22232b, #191a20);
 }
 .hex .id,
 .hex .miners {
@@ -500,7 +507,7 @@ footer a {
 .hex.win {
   background: linear-gradient(120deg, #ae70ff 20%, #f4dbff 36%, #9542ef 46%, #e08cff 70%);
   background-size: 240% 100%;
-  animation: glint 3.8s ease infinite;
+  animation: glint .6s ease-out;
 }
 .hex.sel:before,
 .hex.win:before {
@@ -955,7 +962,7 @@ a.history-row:hover {
     bottom: 0;
     left: 0;
     right: 0;
-    background: #131218f7;
+    background: #131218;
     border-top: 1px solid #383240;
     z-index: 5;
     justify-content: space-around;
@@ -1246,6 +1253,7 @@ a.history-row:hover {
 .panel .row b {
   text-align: right;
 }
+.panel .row.tiles b { text-align: center; }
 .heading form {
   display: flex;
 }
@@ -1312,4 +1320,59 @@ a.history-row:hover {
 .power-ledger h2 { margin-bottom: 17px; }
 @media (max-width:870px) {
   .power-ledger { display: none; }
+}
+
+/* Quiet empty tiles keep funded positions easy to find. */
+.hex.vacant:not(.sel):not(.win):before {
+  background: conic-gradient(#34343e 0 60deg,#242631 60deg 120deg,#1a1b22 120deg 180deg,#22232b 180deg 240deg,#2b2c37 240deg 300deg,#40404f 300deg);
+}
+.hex.vacant { gap: .75cqw; }
+.hex.vacant .miners, .hex.vacant .value span { display: none; }
+.hex.vacant .value { grid-row: 1; }
+.hex.vacant .value .gem { width: 4.4cqw; height: 4.4cqw; display:block; }
+.hex.vacant:not(.sel):not(.win) .gem { filter: grayscale(.48); opacity: .43; transition: opacity .18s, filter .18s; }
+.hex.vacant:not(.sel):hover .gem { filter: none; opacity: .8; }
+.hex.vacant .id { font: 550 clamp(11px,2.35cqw,16px)/1.1 ui-monospace,Consolas,monospace; color: #c8c7d4; }
+.hex.vacant.sel .id { color: #fff; }
+.hex.vacant.sel .gem { filter: drop-shadow(0 2px 5px #2d074d80); }
+#all {
+  padding: 4px 8px;
+  font-size: 12px;
+  color: #ccb0ff;
+  border: 1px solid #443654;
+  background: #261e33;
+  border-radius: 5px;
+}
+#all:not(:disabled):hover { background: #3c2c54; }
+#all[aria-pressed=true] { color:#e0ccff; }
+.tiles span { gap: 10px; }
+#count { font-variant-numeric: tabular-nums; }
+#connectBtn { background: #231e30; color: #ddcaff; border-color: #49395f; }
+#connectBtn:not(:disabled):hover { background: #342746; }
+#deploy:not(:disabled) { box-shadow: inset 0 1px #e0d2ff; }
+#archiveNote, #chainBanner { padding: 10px 14px; background: #251f1a; color: #f5cc94; font-size:13px; border-radius:6px; margin-bottom:14px; }
+#archives:not([hidden]) { display: inline-flex; align-items:center; gap: 8px; flex-wrap:wrap; }
+#seasons,#resetSeason { padding:5px 8px; font-size:12px; border-radius:5px; background:#17181e; }
+#resetSeason { color:#ffbd95; }
+#resetDialog { color:inherit; background:#18191f; border:1px solid #42414e; border-radius:12px; max-width:min(410px,90vw); padding:24px; }
+#resetDialog p { color:#c7c4d3; margin-block:16px; line-height:1.6; }
+#resetDialog::backdrop { background:#05060acd; }
+footer { flex-wrap:wrap; }
+@media(min-width:871px) {
+  .score h1 { font-size:20px; letter-spacing:-.65px; }
+  .score { padding-inline: 10px; }
+  .score .volume strong { font-size:26px; }
+  .panel h2 { font-size:18px; }
+  .pools a:first-child { background:none; }
+}
+@media(max-width:870px) {
+  nav a[aria-current]:after { bottom:0; left:14%; right:14%; }
+  .clock b { font-size:12px; }
+  html { scroll-padding-bottom: 90px; }
+}
+@media(max-width:420px) {
+  .clock b { font-size:11px; }
+  .tiles span { gap:5px; }
+  #seasons { max-width: 136px; }
+  #all { padding-inline:6px; }
 }
