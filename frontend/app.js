@@ -1,7 +1,6 @@
 const ANVIL_KEY = "0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d";
 const LOCAL_CHAIN_ID = 31337n;
 const INK_SEPOLIA_CHAIN_ID = 763373n;
-const INK_MAINNET_CHAIN_ID = 57073n;
 const USDC_DECIMALS = 6;
 const USDC_ABI = [
   "function approve(address spender, uint256 amount) returns (bool)",
@@ -34,7 +33,9 @@ function toast(msg) {
   toastEl.hidden = false;
   toastEl.textContent = msg;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { toastEl.hidden = true; }, 4000);
+  toastTimer = setTimeout(() => {
+    toastEl.hidden = true;
+  }, 4000);
 }
 
 function fmt(n, digits = 4) {
@@ -49,116 +50,209 @@ function shortAddr(addr) {
   return `${addr.slice(0, 6)}…${addr.slice(-4)}`;
 }
 
-function hexSize() {
-  const styles = getComputedStyle(document.documentElement);
-  return {
-    w: parseFloat(styles.getPropertyValue("--hex-w")) || 118,
-    h: parseFloat(styles.getPropertyValue("--hex-h")) || 136,
-  };
+const E = window.ethers;
+const usdc = (n) => E.formatUnits(n, 6);
+const number = (n) => String(n).padStart(2, "0");
+const set = (id, value) => {
+  const node = $(id);
+  const next = String(value ?? "—");
+  if (node.textContent === next) return;
+  node.textContent = next;
+  if (["volume", "timer", "total", "count", "jackpotBal", "motherlode"].includes(id)) {
+    node.classList.remove("roll");
+    void node.offsetWidth;
+    node.classList.add("roll");
+  }
+};
+const compact = (n) =>
+  Number(n) >= 10000
+    ? Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 }).format(n)
+    : Number(n) > 0 && Number(n) < 0.01
+      ? "<.01"
+      : Number(n).toFixed(2);
+const label = (n, digits = 6) =>
+  n == null ? "—" : Number(n) > 0 && Number(n) < 10 ** -digits ? "<" + 10 ** -digits : fmt(n, digits);
+function perTile() {
+  const input = amtInput.value.trim();
+  if (input.length > 36) return 0n;
+  if (!/^(?:\d+\.?\d*|\.\d+)$/.test(input)) return 0n;
+  try {
+    return E.parseUnits(input, 6);
+  } catch {
+    return 0n;
+  }
 }
-
-function layout() {
-  const preferred = hexSize();
-  const available = Math.max(200, honey.parentElement.clientWidth - 24);
-  const w = Math.min(preferred.w, available / 5.5 - 4);
-  const h = w * 1.1547;
-  honey.style.setProperty("--hex-w", w + "px");
-  honey.style.setProperty("--hex-h", h + "px");
-  const stepX = w + 4;
-  const stepY = h * 0.75 + 4;
-  honey.style.width = `${stepX * 5 + stepX / 2}px`;
-  honey.style.height = `${stepY * 4 + h}px`;
-  [...honey.querySelectorAll(".hex")].forEach((el, i) => {
-    const row = Math.floor(i / 5);
-    const col = i % 5;
-    el.style.left = `${col * stepX + (row % 2 === 1 ? stepX / 2 : 0)}px`;
-    el.style.top = `${row * stepY}px`;
+let lastResult;
+const cards = Array.from({ length: 25 }, (_, i) => {
+  const el = document.createElement("button");
+  el.className = "hex";
+  el.style.setProperty("--x", (i % 5) + (Math.floor(i / 5) % 2) / 2);
+  el.style.setProperty("--y", Math.floor(i / 5));
+  el.style.setProperty("--seq", i);
+  el.innerHTML =
+    '<span class="id">#' +
+    number(i + 1) +
+    '</span><strong class="value"><img src="./assets/usdc-icon.png" alt=""><span></span></strong><span class="miners"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8" cy="6" r="3.5"/><path d="M1 17v-2c0-6 14-6 14 0v2zM14 4a3 3 0 0 1 0 6 5 5 0 0 0 0-6M15 11q5 0 4 6h-2q0-4-2-6"/></svg><span></span></span>';
+  el.onclick = () => {
+    if (busy) return;
+    if (selected.has(i)) selected.delete(i);
+    else selected.add(i);
+    render();
+  };
+  honey.append(el);
+  return el;
+});
+function renderBoard() {
+  const winner = state?.winningIndex ?? -1;
+  const result = winner >= 0 ? state.roundId : null;
+  const reveal =
+    result &&
+    lastResult !== result &&
+    lastResult !== undefined &&
+    !document.hidden &&
+    !$("honey").closest("[data-page]").hidden;
+  if (state) lastResult = result;
+  cards.forEach((el, i) => {
+    const value = state?.tiles[i] || 0,
+      miners = state?.miners[i] || 0;
+    const mine = state?.mine[i] || 0,
+      chosen = selected.has(i);
+    const picked = chosen && !el.classList.contains("sel");
+    el.classList.toggle("sel", chosen);
+    el.classList.toggle("mine", mine > 0);
+    el.classList.toggle("win", i === winner);
+    if (picked || !chosen) el.classList.toggle("picked", picked);
+    if (reveal || !result) {
+      el.classList.toggle("flash", !!reveal && i !== winner);
+      el.classList.toggle("hit", !!reveal && i === winner);
+    }
+    const valueSpan = el.querySelector(".value span");
+    if (valueSpan.textContent !== compact(value)) {
+      valueSpan.textContent = compact(value);
+      valueSpan.style.fontSize = compact(value).length > 5 ? "2.55cqw" : "";
+      if (!matchMedia("(prefers-reduced-motion: reduce)").matches)
+        valueSpan.animate(
+          [
+            { transform: "translateY(-4px)", opacity: 0.3 },
+            { transform: "none", opacity: 1 },
+          ],
+          { duration: 230 },
+        );
+    }
+    const icon = el.querySelector(".value img");
+    const asset = chosen || i === winner ? "gem" : "usdc";
+    if (icon.dataset.token !== asset) {
+      icon.dataset.token = asset;
+      icon.src = "./assets/" + asset + "-icon.png";
+      icon.className = asset === "gem" ? "gem" : "";
+    }
+    el.querySelector(".miners span").textContent = miners;
+    el.title =
+      "Tile " +
+      number(i + 1) +
+      " · " +
+      label(value) +
+      " USDC · " +
+      miners +
+      " miners · Yours " +
+      label(mine) +
+      " USDC" +
+      (i === winner ? " · Winner" : "");
+    el.setAttribute("aria-label", el.title);
+    el.setAttribute("aria-pressed", chosen);
   });
 }
-
-function amount() {
-  const n = Number(amtInput.value);
-  return Number.isFinite(n) && n > 0 ? n : 0;
+function share(a, b) {
+  if (!b || !a) return "0%";
+  return label(Number((a * 1000000n) / b) / 10000, 4) + "%";
 }
-
-function updateSelection() {
-  const n = selected.size;
-  const total = n * amount();
-  countEl.textContent = String(n);
-  selection.textContent = `Selected ${n} tile${n === 1 ? "" : "s"} · ${total ? fmt(total, 4) : "0"} USDC`;
-}
-
-function renderBoard() {
-  const tiles = state?.tiles || Array(25).fill(0);
-  const miners = state?.miners || Array(25).fill(0);
-  const mine = state?.mine || Array(25).fill(0);
-  const winning = state?.winningIndex ?? -1;
-  const focusedTile = honey.contains(document.activeElement) ? [...honey.children].indexOf(document.activeElement) : -1;
-  honey.innerHTML = "";
-  for (let i = 0; i < 25; i++) {
-    const b = document.createElement("button");
-    b.type = "button";
-    b.className = "hex";
-    if (selected.has(i)) b.classList.add("sel");
-    if (mine[i] > 0) b.classList.add("mine");
-    if (winning === i) b.classList.add("win");
-    const label = String(i + 1).padStart(2, "0");
-    const count = Number(miners[i] || 0);
-    b.setAttribute("aria-pressed", selected.has(i) ? "true" : "false");
-    b.setAttribute("aria-label", `Tile ${label}, ${fmt(tiles[i] || 0, 3)} USDC, ${count} miners${winning === i ? ", winner" : ""}`);
-    b.innerHTML = `<span class="skin"></span><span class="n">#${label}</span><span class="amt">${fmt(tiles[i] || 0, 3)}</span><span class="ppl">${count} miner${count === 1 ? "" : "s"}</span>`;
-    b.addEventListener("click", () => {
-      if (selected.has(i)) selected.delete(i);
-      else selected.add(i);
-      render();
-    });
-    honey.appendChild(b);
-  }
-  layout();
-  updateSelection();
-  if (focusedTile >= 0) honey.children[focusedTile]?.focus({ preventScroll: true });
-}
-
 function render() {
-  $("connectBtn").disabled = busy;
+  const s = state;
   renderBoard();
-  if (!state) {
-    $("deploy").disabled = true;
-    $("claim").disabled = true;
-    $("claim").textContent = "Nothing to claim";
-    $("stakeBtn").disabled = true;
-    $("unstakeBtn").disabled = true;
-    $("claimYield").disabled = true;
-    return;
-  }
-  $("modeBadge").textContent = state.mode;
-  $("accountLine").textContent = shortAddr(state.account);
-  $("roundLabel").textContent = `Round ${state.roundId}`;
-  $("timer").textContent = state.timer;
-  $("roundStatus").textContent = state.status;
-  $("motherlode").innerHTML = `${fmt(state.motherlode, 4)} <small>GEM</small>`;
-  $("motherlodeHkt").innerHTML = `${fmt(state.motherlodeHkt, 4)} <small>HKT</small>`;
-  $("motherlodeHit").textContent = state.motherlodeHit;
-  $("jackpotBal").textContent = fmt(state.jackpotBal, 4);
-  const pct = Math.min(100, Number(state.jackpotBal) * 100);
-  $("jackpotFill").style.width = `${pct}%`;
-  $("jackpotPct").textContent = `${Math.round(pct)}%`;
-  $("usdcClaim").textContent = fmt(state.usdcClaim);
-  $("unrefined").textContent = fmt(state.unrefined);
-  $("hktClaim").textContent = fmt(state.hktClaim);
-  $("gemBal").textContent = fmt(state.gemBal);
-  $("stakedBal").textContent = fmt(state.stakedBal);
-  $("stakeYield").textContent = `${fmt(state.stakeYield)} USDC`;
-  $("deploy").disabled = busy || !chain || state.canDeploy === false || !selected.size || !amount();
-  $("deploy").textContent = busy ? "Confirming…" : "Deploy USDC";
-  const claimable = Number(state.usdcClaim) > 0 || Number(state.unrefined) > 0 || Number(state.hktClaim) > 0;
-  $("claim").disabled = busy || !chain || !claimable;
-  $("claim").textContent = claimable ? "Claim" : "Nothing to claim";
-  $("stakeBtn").disabled = busy || !chain;
-  $("unstakeBtn").disabled = busy || !chain || Number(state.stakedBal) <= 0;
-  $("claimYield").disabled = busy || !chain || Number(state.stakeYield) <= 0;
+  const total = perTile() * BigInt(selected.size);
+  const logged = !!s?.account;
+  $("amt").setAttribute("aria-invalid", amtInput.value && !perTile() ? "true" : "false");
+  $("amountError").hidden = !amtInput.value || !!perTile();
+  const status = s?.status || "Offline";
+  const draw = s?.jackpotBal;
+  $("selection").title = "Total cost: " + usdc(total) + " USDC";
+  set("roundLabel", "Round " + (s?.roundId || "—"));
+  set("roundStatus", status);
+  set("timer", s?.timer || "--:--");
+  document.body.classList.toggle("live", !!s);
+  document.body.classList.toggle("closing", status === "Open" && s.blocksLeft <= 5);
+  document
+    .querySelector(".clock")
+    .style.setProperty("--pct", (s?.roundBlocks ? (100 * s.blocksLeft) / s.roundBlocks : 0) + "%");
+  set("volume", s ? label(s.volume) : "—");
+  set("myTotal", logged ? label(s.personal) : "—");
+  set("players", s?.players);
+  set("minerWord", s?.players === 1n ? "miner" : "miners");
+  set("selection", selected.size + " / 25 tiles");
+  set("count", selected.size);
+  set("all", selected.size === 25 ? "Deselect all" : "Select all");
+  set("total", usdc(total).replace(/\.0$/, ""));
+  set("usdcBalance", logged ? label(usdc(s.balance)) : "—");
+  set("modeBadge", s?.mode || "Offline");
+  set("accountLine", logged ? shortAddr(s.account) : "Connect wallet");
+  for (const id of ["gemBal", "stakedBal", "usdcClaim", "unrefined", "hktClaim"])
+    set(id, logged ? label(s[id]) : "—");
+  set("stakeYield", (logged ? label(s.stakeYield) : "—") + " USDC");
+  set("stakeShare", logged ? share(s.stakedRaw, s.poolRaw) : "—");
+  set("poolStake", s ? label(E.formatEther(s.poolRaw)) + " GEM" : "—");
+  for (const id of ["potGem", "motherlode"]) set(id, label(s?.motherlode, 4));
+  for (const id of ["potHkt", "motherlodeHkt"]) set(id, label(s?.motherlodeHkt, 4));
+  set("drawBal", label(draw));
+  set("jackpotBal", draw == null ? "—" : label(Math.min(1, draw)));
+  for (const id of ["prizeFill", "jackpotFill"])
+    $(id).style.width = Math.min(100, Number(draw || 0) * 100) + "%";
+  set("emission", label(s?.emission, 6));
+  const stage = [
+    1.2, 0.9, 0.675, 0.50625, 0.3796875, 0.284765625, 0.21357421875, 0.1601806640625, 0.12,
+  ].findIndex((x) => x === Number(s?.rate));
+  document.querySelectorAll(".histogram i").forEach((el, i) => el.classList.toggle("lit", i === stage));
+  set("motherResult", s?.motherlodeHit);
+  set("odds", "1 / 625");
+  set("drawStatus", s ? (s.jackpotOpen ? "Drawing" : draw >= 1 ? "Awaiting draw" : "Filling") : "—");
+  set("lastWinner", s?.jackpotWinner ? shortAddr(s.jackpotWinner) : "—");
+  $("lastWinner").title = s?.jackpotWinner || "";
+  set("ticketShare", logged ? share(s.weight, s.totalWeight) : "—");
+  const pending = busy || connecting;
+  $("connectBtn").disabled = pending;
+  $("amt").disabled = busy;
+  $("stakeAmt").disabled = busy;
+  $("minus").disabled = busy || !selected.size;
+  $("plus").disabled = busy || selected.size === 25;
+  $("clear").disabled = busy || !selected.size;
+  $("random").disabled = $("all").disabled = busy;
+  document.querySelectorAll("[data-amount]").forEach((b) => {
+    b.classList.toggle("on", Number(b.dataset.amount) === Number(amtInput.value));
+    b.disabled = busy;
+  });
+  $("amtMax").disabled = !logged || pending;
+  $("stakeAmtMax").disabled = !logged || pending;
+  const insufficient = logged && total > s.balance;
+  set(
+    "deploy",
+    pending
+      ? "Please wait…"
+      : !logged
+        ? "Connect wallet"
+        : !s.canDeploy
+          ? "Waiting for next round"
+          : insufficient
+            ? "Insufficient USDC"
+            : "Deploy USDC",
+  );
+  $("deploy").disabled = pending || (logged && (!s.canDeploy || !total || insufficient));
+  $("claim").disabled =
+    pending || !logged || s.processing || ![s.usdcClaim, s.unrefined, s.hktClaim].some((n) => Number(n) > 0);
+  set("stakeBtn", logged ? "Stake" : "Connect wallet");
+  $("stakeBtn").disabled = pending;
+  $("unstakeAll").disabled = $("unstakeBtn").disabled = pending || !logged || !s.stakedRaw;
+  $("claimYield").disabled = pending || !logged || Number(s.stakeYield) <= 0;
 }
-
+let connecting = false;
 async function loadDeployment() {
   const runtime = await loadRuntimeConfig();
   const file = runtime.deploymentFile || "./deployments/local.json";
@@ -172,7 +266,9 @@ async function loadDeployment() {
       rpcUrl: deployment.rpcUrl || runtime.rpcUrl,
       chainId: Number(deployment.chainId || runtime.chainId),
       allowLocalMiner: Boolean(
-        deployment.allowLocalMiner ?? runtime.allowLocalMiner ?? Number(deployment.chainId || runtime.chainId) === 31337
+        deployment.allowLocalMiner ??
+          runtime.allowLocalMiner ??
+          Number(deployment.chainId || runtime.chainId) === 31337,
       ),
     };
   } catch {
@@ -215,8 +311,8 @@ function assertPlayableDeployment(deployment) {
   if (!deployment || deployment.ready === false || !deployment.mine) {
     throw new Error("This frontend is not pointed at a live deployment yet");
   }
-  if (BigInt(deployment.chainId) === INK_MAINNET_CHAIN_ID) {
-    throw new Error("Ink mainnet is disabled in this test package");
+  if (![LOCAL_CHAIN_ID, INK_SEPOLIA_CHAIN_ID].includes(BigInt(deployment.chainId))) {
+    throw new Error("Only local and Ink Sepolia deployments are enabled");
   }
 }
 
@@ -232,7 +328,11 @@ async function connectLocal(deployment) {
   await provider.getBlockNumber();
   const wallet = new ethers.Wallet(ANVIL_KEY, provider);
   const mine = new ethers.Contract(deployment.mine, abi, wallet);
-  const vault = new ethers.Contract(deployment.vault, ["function quotronBalance() view returns (uint256)"], provider);
+  const vault = new ethers.Contract(
+    deployment.vault,
+    ["function quotronBalance() view returns (uint256)"],
+    provider,
+  );
   const usdc = new ethers.Contract(deployment.usdc, USDC_ABI, wallet);
   const gem = new ethers.Contract(deployment.gameToken, GEM_ABI, wallet);
   chain = { ethers, provider, wallet, mine, vault, usdc, gem, deployment, kind: "local miner" };
@@ -255,16 +355,18 @@ async function connectInjected(deployment) {
         params: [{ chainId: hexId }],
       });
     } catch (err) {
-      if (expected === INK_SEPOLIA_CHAIN_ID) {
+      if (expected === INK_SEPOLIA_CHAIN_ID && Number(err.code) === 4902) {
         await window.ethereum.request({
           method: "wallet_addEthereumChain",
-          params: [{
-            chainId: hexId,
-            chainName: deployment.chainName || "Ink Sepolia",
-            nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 },
-            rpcUrls: [deployment.rpcUrl],
-            blockExplorerUrls: deployment.explorer ? [deployment.explorer] : [],
-          }],
+          params: [
+            {
+              chainId: hexId,
+              chainName: deployment.chainName || "Ink Sepolia",
+              nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 },
+              rpcUrls: [deployment.rpcUrl],
+              blockExplorerUrls: deployment.explorer ? [deployment.explorer] : [],
+            },
+          ],
         });
       } else {
         throw new Error(`Switch the wallet to chain ${deployment.chainId}`);
@@ -272,10 +374,15 @@ async function connectInjected(deployment) {
     }
   }
   provider = new ethers.BrowserProvider(window.ethereum);
-  if ((await provider.getNetwork()).chainId !== expected) throw new Error("Wallet network does not match deployment");
+  if ((await provider.getNetwork()).chainId !== expected)
+    throw new Error("Wallet network does not match deployment");
   const signer = await provider.getSigner();
   const mine = new ethers.Contract(deployment.mine, abi, signer);
-  const vault = new ethers.Contract(deployment.vault, ["function quotronBalance() view returns (uint256)"], provider);
+  const vault = new ethers.Contract(
+    deployment.vault,
+    ["function quotronBalance() view returns (uint256)"],
+    provider,
+  );
   const usdc = new ethers.Contract(deployment.usdc, USDC_ABI, signer);
   const gem = new ethers.Contract(deployment.gameToken, GEM_ABI, signer);
   chain = {
@@ -298,101 +405,149 @@ async function refreshChain() {
   const session = chain;
   const version = connectionVersion;
   try {
-  const { ethers, provider, wallet, mine, vault } = session;
-  const account = chain.account || wallet.address || (await wallet.getAddress());
-  session.account = account;
-  const [
-    roundId, roundOpen, endBlock, rewardPool, motherlode, motherlodeHkt, usdcClaim, unrefined, hktClaim,
-    jackpotOpen, lastWinner, block, roundBlocks, gemBal, stakedBal, stakeYield,
-  ] = await Promise.all([
-    mine.roundId(),
-    mine.roundOpen(),
-    mine.endBlock(),
-    mine.rewardPool(),
-    mine.motherlodePot(),
-    mine.motherlodeHktPot(),
-    mine.usdcClaimable(account),
-    mine.unrefinedOf(account),
-    mine.hktClaimable(account),
-    mine.jackpotDrawOpen(),
-    mine.lastJackpotWinner(),
-    provider.getBlockNumber(),
-    mine.roundBlocks(),
-    session.gem.balanceOf(account),
-    mine.stakedOf(account),
-    mine.stakingRewardOf(account),
-  ]);
-
-  const processing = await mine.settling() || await mine.refunding();
-  const settled = roundId === 0n ? false : await mine.roundSettled(roundId);
-  const winning = settled ? Number(await mine.winningTileOf(roundId)) : -1;
-  const motherHit = settled ? await mine.motherlodeHitOf(roundId) : false;
-  const voided = roundId === 0n ? false : await mine.roundVoided(roundId);
-
-  let tiles = Array(25).fill(0);
-  let miners = Array(25).fill(0);
-  let mineAmt = Array(25).fill(0);
-  if (roundId > 0n) {
-    const [totals, counts, mineDeploys] = await Promise.all([
-      mine.getTileTotals(roundId),
-      mine.getTileMinerCounts(roundId),
-      mine.getMinerTileDeploys(roundId, account),
+    const { ethers, provider, wallet, mine, vault } = session;
+    const account = session.account || wallet?.address || E.ZeroAddress;
+    session.account = account;
+    const [
+      roundId,
+      roundOpen,
+      endBlock,
+      rewardPool,
+      motherlode,
+      motherlodeHkt,
+      usdcClaim,
+      unrefined,
+      hktClaim,
+      jackpotOpen,
+      lastWinner,
+      block,
+      roundBlocks,
+      gemBal,
+      stakedBal,
+      stakeYield,
+    ] = await Promise.all([
+      mine.roundId(),
+      mine.roundOpen(),
+      mine.endBlock(),
+      mine.rewardPool(),
+      mine.motherlodePot(),
+      mine.motherlodeHktPot(),
+      mine.usdcClaimable(account),
+      mine.unrefinedOf(account),
+      mine.hktClaimable(account),
+      mine.jackpotDrawOpen(),
+      mine.lastJackpotWinner(),
+      provider.getBlockNumber(),
+      mine.roundBlocks(),
+      session.gem?.balanceOf(account) ?? 0n,
+      mine.stakedOf(account),
+      mine.stakingRewardOf(account),
     ]);
-    tiles = totals.map((v) => Number(ethers.formatUnits(v, USDC_DECIMALS)));
-    miners = counts.map((v) => Number(v));
-    mineAmt = mineDeploys.map((v) => Number(ethers.formatUnits(v, USDC_DECIMALS)));
+
+    const processing = (await mine.settling()) || (await mine.refunding());
+    const settled = roundId === 0n ? false : await mine.roundSettled(roundId);
+    const winning = settled ? Number(await mine.winningTileOf(roundId)) : -1;
+    const motherHit = settled ? await mine.motherlodeHitOf(roundId) : false;
+    const voided = roundId === 0n ? false : await mine.roundVoided(roundId);
+
+    let tiles = Array(25).fill(0);
+    let miners = Array(25).fill(0);
+    let mineAmt = Array(25).fill(0);
+    if (roundId > 0n) {
+      const [totals, counts, mineDeploys] = await Promise.all([
+        mine.getTileTotals(roundId),
+        mine.getTileMinerCounts(roundId),
+        mine.getMinerTileDeploys(roundId, account),
+      ]);
+      tiles = totals.map((v) => Number(ethers.formatUnits(v, USDC_DECIMALS)));
+      miners = counts.map((v) => Number(v));
+      mineAmt = mineDeploys.map((v) => Number(ethers.formatUnits(v, USDC_DECIMALS)));
+    }
+
+    const [vaultBal, balance, poolRaw, players, emission, rate, epoch, ready, volume, personal] =
+      await Promise.all([
+        vault.quotronBalance(),
+        session.usdc?.balanceOf(account) ?? 0n,
+        mine.totalStaked(),
+        mine.roundMinerCount(roundId),
+        mine.currentRoundEmission(),
+        mine.currentEmissionRate(),
+        mine.jackpotFillEpoch(),
+        mine.tileCommitment(),
+        mine.roundDeployed(roundId),
+        mine.minerRoundDeploy(roundId, account),
+      ]);
+    const [weight, totalWeight] = await Promise.all([
+      mine.ticketWeight(epoch, account),
+      mine.epochTotalWeight(epoch),
+    ]);
+    const jackpotBal = Number(ethers.formatEther(vaultBal));
+    const blocksLeft = roundOpen ? Math.max(0, Number(endBlock) - Number(block)) : 0;
+    const awaiting = roundOpen && Number(block) >= Number(endBlock);
+    let status = "Ready";
+    if (roundOpen && !awaiting) status = "Open";
+    else if (awaiting) status = "Reveal";
+    else if (voided) status = "Refunded";
+    else if (settled) status = "Settled";
+
+    if (chain !== session || version !== connectionVersion || busy) return;
+    if (processing) status = "Settling";
+    state = {
+      mode: session.deployment.environment === "ink-sepolia" ? "Ink Sepolia" : "Anvil",
+      roundId: roundId === 0n ? "—" : roundId.toString(),
+      status,
+      timer:
+        awaiting || settled || voided
+          ? "00:00"
+          : formatTimer(blocksLeft, roundOpen, session.deployment.blockTimeSeconds),
+      blocksLeft,
+      roundBlocks: Number(roundBlocks),
+      winningIndex: settled && !roundOpen ? winning : -1,
+      tiles,
+      miners,
+      mine: mineAmt,
+      usdcClaim: ethers.formatUnits(usdcClaim, USDC_DECIMALS),
+      unrefined: ethers.formatEther(unrefined),
+      hktClaim: ethers.formatEther(hktClaim),
+      gemBal: ethers.formatEther(gemBal),
+      stakedBal: ethers.formatEther(stakedBal),
+      stakeYield: ethers.formatUnits(stakeYield, USDC_DECIMALS),
+      rewardPool: ethers.formatEther(rewardPool),
+      motherlode: ethers.formatEther(motherlode),
+      motherlodeHkt: ethers.formatEther(motherlodeHkt),
+      motherlodeHit: settled ? (motherHit ? "Hit" : "Miss") : voided ? "Refunded" : "—",
+      jackpotBal,
+      jackpotOpen,
+      jackpotWinner: lastWinner === ethers.ZeroAddress ? "" : lastWinner,
+      account: session.kind === "reader" ? null : account,
+      weight,
+      totalWeight,
+      balance,
+      poolRaw,
+      players,
+      stakedRaw: stakedBal,
+      processing,
+      emission: E.formatEther(emission[0]),
+      rate: E.formatEther(rate),
+      volume: usdc(volume),
+      personal: usdc(personal),
+      latest: Math.max(0, Number(roundId) - (settled || voided ? 0 : 1)),
+      canDeploy: !awaiting && !processing && (roundOpen || ready !== E.ZeroHash),
+    };
+    $("chainBanner").hidden = true;
+    render();
+    updateHistory();
+    updateRecent();
+  } finally {
+    refreshInFlight = false;
   }
-
-  const jackpotBal = Number(ethers.formatEther(await vault.quotronBalance()));
-  const blocksLeft = roundOpen ? Math.max(0, Number(endBlock) - Number(block)) : 0;
-  const awaiting = roundOpen && Number(block) >= Number(endBlock);
-  let status = "Idle";
-  if (roundOpen && !awaiting) status = "Open";
-  else if (awaiting) status = "Reveal";
-  else if (voided) status = "Refunded";
-  else if (settled) status = "Settled";
-
-  if (chain !== session || version !== connectionVersion) return;
-  if (processing) status = "Settling";
-  state = {
-    mode: session.deployment.environment === "ink-sepolia"
-      ? "Ink Sepolia"
-      : session.kind === "wallet" ? "wallet" : "local chain",
-    roundId: roundId === 0n ? "—" : roundId.toString(),
-    status,
-    timer: awaiting || settled || voided ? "00:00" : formatTimer(blocksLeft, roundOpen, session.deployment.blockTimeSeconds),
-    blocksLeft,
-    roundBlocks: Number(roundBlocks),
-    winningIndex: settled && !roundOpen ? winning : -1,
-    tiles,
-    miners,
-    mine: mineAmt,
-    usdcClaim: ethers.formatUnits(usdcClaim, USDC_DECIMALS),
-    unrefined: ethers.formatEther(unrefined),
-    hktClaim: ethers.formatEther(hktClaim),
-    gemBal: ethers.formatEther(gemBal),
-    stakedBal: ethers.formatEther(stakedBal),
-    stakeYield: ethers.formatUnits(stakeYield, USDC_DECIMALS),
-    rewardPool: ethers.formatEther(rewardPool),
-    motherlode: ethers.formatEther(motherlode),
-    motherlodeHkt: ethers.formatEther(motherlodeHkt),
-    motherlodeHit: settled ? (motherHit ? "hit" : "miss") : "—",
-    jackpotBal,
-    jackpotOpen,
-    jackpotWinner: lastWinner === ethers.ZeroAddress ? "" : lastWinner,
-    account,
-    canDeploy: !awaiting && !processing,
-  };
-  $("chainBanner").hidden = true;
-  render();
-  } finally { refreshInFlight = false; }
 }
 
 async function deploy() {
   if (!chain) return toast("Connect a wallet first");
   const per = amtInput.value.trim();
   if (selected.size === 0) return toast("Pick at least one tile");
-  if (!amount()) return toast("Enter USDC per tile");
+  if (!perTile()) return toast("Enter USDC per tile");
   busy = true;
   render();
   try {
@@ -400,7 +555,7 @@ async function deploy() {
     const value = chain.ethers.parseUnits(per, USDC_DECIMALS) * BigInt(tiles.length);
     const account = chain.account || chain.wallet.address || (await chain.wallet.getAddress());
     const allowance = await chain.usdc.allowance(account, chain.deployment.mine);
-    if (allowance < value) {
+    if (allowance !== value) {
       const approveTx = await chain.usdc.approve(chain.deployment.mine, value);
       await approveTx.wait();
     }
@@ -412,7 +567,8 @@ async function deploy() {
     toast(err.shortMessage || err.message);
   } finally {
     busy = false;
-    await refreshChain().catch((err) => console.error(err));
+    render();
+    await refreshChain().catch(() => banner("Refresh failed. Check your connection."));
   }
 }
 
@@ -445,17 +601,17 @@ async function claimAll() {
     toast(err.shortMessage || err.message);
   } finally {
     busy = false;
-    await refreshChain().catch((err) => console.error(err));
+    render();
+    await refreshChain().catch(() => banner("Refresh failed. Check your connection."));
   }
 }
 
-$("all").onclick = () => {
-  for (let i = 0; i < 25; i++) selected.add(i);
-  render();
-};
 $("plus").onclick = () => {
   for (let i = 0; i < 25; i++) {
-    if (!selected.has(i)) { selected.add(i); break; }
+    if (!selected.has(i)) {
+      selected.add(i);
+      break;
+    }
   }
   render();
 };
@@ -467,8 +623,8 @@ $("minus").onclick = () => {
 async function ensureGemApproval(amount) {
   const account = chain.account || chain.wallet.address || (await chain.wallet.getAddress());
   const allowance = await chain.gem.allowance(account, chain.deployment.mine);
-  if (allowance < amount) {
-    const approveTx = await chain.gem.approve(chain.deployment.mine, chain.ethers.MaxUint256);
+  if (allowance !== amount) {
+    const approveTx = await chain.gem.approve(chain.deployment.mine, amount);
     await approveTx.wait();
   }
 }
@@ -489,7 +645,8 @@ async function stakeGem() {
     toast(err.shortMessage || err.message);
   } finally {
     busy = false;
-    await refreshChain().catch((err) => console.error(err));
+    render();
+    await refreshChain().catch(() => banner("Refresh failed. Check your connection."));
   }
 }
 
@@ -508,7 +665,8 @@ async function unstakeGem() {
     toast(err.shortMessage || err.message);
   } finally {
     busy = false;
-    await refreshChain().catch((err) => console.error(err));
+    render();
+    await refreshChain().catch(() => banner("Refresh failed. Check your connection."));
   }
 }
 
@@ -523,103 +681,344 @@ async function claimYield() {
     toast(err.shortMessage || err.message);
   } finally {
     busy = false;
-    await refreshChain().catch((err) => console.error(err));
+    render();
+    await refreshChain().catch(() => banner("Refresh failed. Check your connection."));
   }
 }
 
-$("deploy").onclick = deploy;
+$("all").onclick = () => {
+  if (selected.size === 25) selected.clear();
+  else for (let i = 0; i < 25; i++) selected.add(i);
+  render();
+};
+$("clear").onclick = () => {
+  selected.clear();
+  render();
+};
+$("random").onclick = () => {
+  const count = selected.size && selected.size < 25 ? selected.size : 5;
+  const pool = Array.from({ length: 25 }, (_, i) => i);
+  selected.clear();
+  while (selected.size < count) selected.add(pool.splice(Math.floor(Math.random() * pool.length), 1)[0]);
+  render();
+};
+$("random").title = "Shuffle your selection, or pick five tiles";
+$("amtMax").onclick = () => {
+  amtInput.value = usdc(state.balance / BigInt(selected.size || 1));
+  render();
+};
+$("stakeAmtMax").onclick = () => {
+  stakeAmtInput.value = state.gemBal;
+};
+$("unstakeAll").onclick = () => {
+  stakeAmtInput.value = state.stakedBal;
+  unstakeGem();
+};
+for (const b of document.querySelectorAll("[data-amount]"))
+  b.onclick = () => {
+    amtInput.value = b.dataset.amount;
+    render();
+  };
+$("deploy").onclick = () => (state?.account ? deploy() : connect());
 $("claim").onclick = claimAll;
-$("stakeBtn").onclick = stakeGem;
+$("stakeBtn").onclick = () => (state?.account ? stakeGem() : connect());
 $("unstakeBtn").onclick = unstakeGem;
 $("claimYield").onclick = claimYield;
 amtInput.addEventListener("input", render);
-window.addEventListener("resize", layout);
-
-$("connectBtn").onclick = async () => {
-  const deployment = await loadDeployment();
-  if (!deployment || deployment.ready === false || !deployment.mine) {
-    return toast("No deployment is configured for this frontend yet");
-  }
-  try {
-    if (window.ethereum) await connectInjected(deployment);
-    else if (deployment.allowLocalMiner) await connectLocal(deployment);
-    else throw new Error("Connect an injected wallet");
-    await refreshChain();
-    toast(chain.kind === "wallet" ? "Wallet connected" : "Local miner connected");
-  } catch (err) {
-    if (deployment.allowLocalMiner) {
-      try {
-        await connectLocal(deployment);
-        await refreshChain();
-        toast("Using the local Anvil miner");
-        return;
-      } catch (inner) {
-        toast(inner.shortMessage || inner.message || err.message);
-        return;
-      }
-    }
-    toast(err.shortMessage || err.message);
-  }
-};
-
-document.querySelectorAll(".nav a").forEach((link) => {
-  link.addEventListener("click", () => {
-    document.querySelectorAll(".nav a").forEach((el) => el.classList.remove("on"));
-    link.classList.add("on");
-  });
-});
-
-render();
-
-function showOffline(deployment) {
-  $("chainBanner").hidden = false;
-  $("modeBadge").textContent = "offline";
-  state = null;
-  $("accountLine").textContent = "Connect wallet";
-  for (const id of ["usdcClaim", "unrefined", "hktClaim", "gemBal", "stakedBal"]) $(id).textContent = "—";
-  $("stakeYield").textContent = "— USDC";
-  render();
-  if (deployment?.environment === "ink-sepolia") {
-    $("chainBanner").innerHTML = "Ink Sepolia contracts are not deployed yet. This static build is ready to point at a later approved test deployment.";
-    $("footerNote").textContent = "Commit-reveal randomness. Ink Sepolia test package. Nothing here is a live Ink mainnet deployment.";
-  } else {
-    $("chainBanner").innerHTML = "The mine is offline. Connect when the test network is available.";
-    $("footerNote").textContent = "Commit-reveal randomness. Local mock chain only. Nothing here is a live Ink deployment.";
-  }
+$("connectBtn").onclick = connect;
+function banner(message) {
+  set("chainBanner", message);
+  $("chainBanner").hidden = !message;
 }
-
-const deployment = await loadDeployment();
-if (deployment?.environment === "ink-sepolia") {
-    $("footerNote").textContent = "Commit-reveal randomness. Ink Sepolia test package with mock HKT, QUOTRON, and swap. Nothing here is a live Ink mainnet deployment.";
-}
-if (deployment && deployment.ready !== false && deployment.mine) {
-  try {
-    if (deployment.allowLocalMiner) await connectLocal(deployment);
-    else throw new Error("Connect your wallet to start");
-    await refreshChain();
-
-  } catch (err) {
-    console.warn("chain unavailable", err);
-    showOffline(deployment);
-  }
-} else {
-  showOffline(deployment);
-}
-
-// Refresh is read-only and also starts after a successful reconnect.
-setInterval(() => refreshChain().catch(error => {
-  console.warn("Refresh unavailable", error.shortMessage || error.message);
-  $("chainBanner").textContent = "Connection interrupted. Displayed balances may be out of date.";
-  $("chainBanner").hidden = false;
-}), 2000);
-function invalidateWallet() {
-  if (chain?.kind !== "wallet") return;
+function resetSession() {
   connectionVersion++;
   chain = null;
+  state = null;
   selected.clear();
-  showOffline(deployment);
-  $("chainBanner").textContent = "Wallet account or network changed. Reconnect to refresh balances.";
+  lastResult = undefined;
+  historyKey = "";
+  recentKey = "";
+  roundCache.clear();
+  set("wins", "—");
+  render();
+  updateHistory();
 }
-window.ethereum?.on?.("accountsChanged", invalidateWallet);
-window.ethereum?.on?.("chainChanged", invalidateWallet);
-window.ethereum?.on?.("disconnect", invalidateWallet);
+async function connect() {
+  if (connecting || busy) return;
+  connecting = true;
+  render();
+  try {
+    const config = await loadDeployment();
+    if (!config?.mine || config.ready === false) throw new Error("No test deployment is available yet.");
+    if (window.ethereum) await connectInjected(config);
+    else if (config.allowLocalMiner) await connectLocal(config);
+    else throw new Error("Open a browser wallet to connect.");
+    connectionVersion++;
+    state = null;
+    roundCache.clear();
+    historyKey = recentKey = "";
+    await refreshChain();
+  } catch (e) {
+    toast(e.shortMessage || e.message);
+  } finally {
+    connecting = false;
+    render();
+  }
+}
+function walletChanged() {
+  if (chain?.kind !== "wallet") return;
+  resetSession();
+  banner("Wallet changed. Reconnect to see your balances.");
+}
+for (const event of ["accountsChanged", "chainChanged", "disconnect"])
+  window.ethereum?.on?.(event, walletChanged);
+
+// Cache completed rounds only. Ongoing and partial settlements must never look final.
+let historyKey = "",
+  recentKey = "";
+let route = "mine",
+  arg = "";
+const roundCache = new Map();
+async function readRound(session, id) {
+  if (roundCache.has(id)) return roundCache.get(id);
+  const m = session.mine;
+  const [settled, voided, players, volume] = await Promise.all([
+    m.roundSettled(id),
+    m.roundVoided(id),
+    m.roundMinerCount(id),
+    m.roundDeployed(id),
+  ]);
+  if (!settled && !voided) throw Error("Round not final");
+  const [tile, hit] = settled
+    ? await Promise.all([m.winningTileOf(id), m.motherlodeHitOf(id)])
+    : [null, false];
+  const row = { id, voided, players, volume: usdc(volume), tile: tile === null ? null : Number(tile), hit };
+  if (session === chain) {
+    if (roundCache.size >= 100) roundCache.delete(roundCache.keys().next().value);
+    roundCache.set(id, row);
+  }
+  return row;
+}
+async function rounds(session, end, limit) {
+  return Promise.all(Array.from({ length: Math.min(end, limit) }, (_, i) => readRound(session, end - i)));
+}
+function updateRecent() {
+  if (route !== "mine" || !state) return;
+  const key = connectionVersion + "-" + state.latest;
+  if (key === recentKey) return;
+  recentKey = key;
+  const recent = $("wins");
+  if (!state.latest) {
+    recent.textContent = "—";
+    return;
+  }
+  rounds(chain, state.latest, 7)
+    .then((rows) => {
+      if (recentKey !== key) return;
+      recent.innerHTML = rows
+        .map(
+          (r) =>
+            '<a href="#explore/' +
+            r.id +
+            '" title="Round ' +
+            r.id +
+            (r.voided ? " · Refunded" : "") +
+            '">' +
+            (r.voided ? "—" : number(r.tile + 1)) +
+            "</a>",
+        )
+        .join("");
+    })
+    .catch(() => {
+      if (recentKey === key) {
+        recent.textContent = "Unavailable";
+        recentKey = "";
+      }
+    });
+}
+const cell = (name, v) => '<div class="row"><span>' + name + "</span><b>" + v + "</b></div>";
+async function updateHistory() {
+  if (route !== "explore") return;
+  const list = $("history"),
+    session = chain;
+  const end = state?.latest || 0;
+  const key = [connectionVersion, end, arg].join("-");
+  if (historyKey === key) return;
+  historyKey = key;
+  if (!state || !end) {
+    list.innerHTML =
+      '<div class="box empty">' +
+      (!state ? "Round history is unavailable while offline." : "No completed rounds yet.") +
+      "</div>";
+    return;
+  }
+  list.innerHTML = '<div class="empty" role="status">Loading rounds…</div>';
+  const detail = /^\d+$/.test(arg);
+  const id = Number(arg);
+  const page = /^page-\d+$/.test(arg) ? Number(arg.slice(5)) : 1;
+  const last = end - (page - 1) * 10;
+  if ((detail && (!id || id > end)) || last < 1 || page < 1) {
+    list.innerHTML =
+      '<div class="box empty">No completed round found. <a href="#explore">Latest rounds</a></div>';
+    return;
+  }
+  try {
+    let html;
+    if (detail) {
+      const m = session.mine;
+      const [r, totals, counts, mine, personal] = await Promise.all([
+        readRound(session, id),
+        m.getTileTotals(id),
+        m.getTileMinerCounts(id),
+        state.account ? m.getMinerTileDeploys(id, state.account) : null,
+        state.account ? m.minerRoundDeploy(id, state.account) : null,
+      ]);
+      const grid = totals
+        .map(
+          (amount, i) =>
+            '<div class="' +
+            (r.tile === i ? "victor" : "") +
+            '"><small>#' +
+            number(i + 1) +
+            "</small><b>" +
+            usdc(amount) +
+            "</b><small>" +
+            counts[i] +
+            (counts[i] === 1n ? " miner" : " miners") +
+            "</small>" +
+            (mine?.[i] ? "<small>You " + usdc(mine[i]) + "</small>" : "") +
+            "</div>",
+        )
+        .join("");
+      const win = r.voided
+        ? "Refunded"
+        : "#" + number(r.tile + 1) + (totals[r.tile] === 0n ? " · Empty" : "");
+      html =
+        '<a href="#explore/page-' +
+        (1 + Math.floor((end - id) / 10)) +
+        '">← All rounds</a><section class="box panel detail"><h2>Round #' +
+        id +
+        "</h2>" +
+        cell(r.voided ? "Status" : "Winning tile", win) +
+        cell("Total deployed", label(r.volume) + " USDC") +
+        cell("Miners", r.players) +
+        cell("Motherlode", r.voided ? "—" : r.hit ? (totals[r.tile] ? "Hit" : "Hit · Rolled over") : "Miss") +
+        (personal !== null ? cell("Your deployment", label(usdc(personal)) + " USDC") : "") +
+        '<p>USDC per tile</p><div class="mini">' +
+        grid +
+        '</div></section><div class="pagination">' +
+        (id > 1 ? '<a href="#explore/' + (id - 1) + '">← Previous round</a>' : "<span></span>") +
+        (id < end ? '<a href="#explore/' + (id + 1) + '">Next round →</a>' : "") +
+        "</div>";
+    } else {
+      const rows = await rounds(session, last, 10);
+      html =
+        '<div class="box"><div class="history-row"><span>Round</span><span>Winner</span><span>Miners</span><span>USDC</span></div>' +
+        rows
+          .map(
+            (r) =>
+              '<a class="history-row" href="#explore/' +
+              r.id +
+              '"><b>#' +
+              r.id +
+              "</b><span>" +
+              (r.voided ? "Refunded" : "#" + number(r.tile + 1) + (r.hit ? " ★" : "")) +
+              "</span><span>" +
+              r.players +
+              "</span><span>" +
+              label(r.volume) +
+              "</span><span>›</span></a>",
+          )
+          .join("") +
+        '</div><div class="pagination">' +
+        (page > 1 ? '<a href="#explore/page-' + (page - 1) + '">← Newer</a>' : "<span></span>") +
+        "<small>Page " +
+        page +
+        " of " +
+        Math.ceil(end / 10) +
+        "</small>" +
+        (last > 10 ? '<a href="#explore/page-' + (page + 1) + '">Older →</a>' : "<span></span>") +
+        "</div>";
+    }
+    if (key === historyKey && session === chain) list.innerHTML = html;
+  } catch {
+    if (key !== historyKey) return;
+    list.innerHTML = '<div class="box empty">Couldn’t load rounds.<button>Retry</button></div>';
+    list.querySelector("button").onclick = () => {
+      historyKey = "";
+      updateHistory();
+    };
+  }
+}
+$("lookup").onsubmit = (e) => {
+  e.preventDefault();
+  const value = e.target.querySelector("input").value.trim().replace(/^#/, "");
+  if (!/^\d+$/.test(value)) return toast("Enter a round number.");
+  location.hash = "explore/" + value;
+};
+function navigate() {
+  [route, arg = ""] = location.hash.slice(1).split("/");
+  if (!["mine", "stake", "explore", "prize", "about"].includes(route)) route = "mine";
+  for (const section of document.querySelectorAll("[data-page]"))
+    section.hidden = section.dataset.page !== route;
+  for (const link of document.querySelectorAll("nav a")) {
+    if (link.hash === "#" + route) {
+      link.setAttribute("aria-current", "page");
+      document.title = link.textContent + " · InkMine";
+    } else link.removeAttribute("aria-current");
+  }
+  $("motherPrize").classList.toggle("highlight", arg === "motherlode");
+  $("drawPrize").classList.toggle("highlight", arg === "quotron");
+  historyKey = "";
+  window.scrollTo(0, 0);
+  if (route === "about" && $("help-" + arg)) {
+    $("help-" + arg).open = true;
+    $("help-" + arg).scrollIntoView({ block: "center" });
+  }
+  if (route === "prize" && arg === "quotron") $("drawPrize").scrollIntoView({ block: "center" });
+  updateHistory();
+  updateRecent();
+}
+window.addEventListener("hashchange", navigate);
+navigate();
+render();
+const deployment = await loadDeployment();
+const local = deployment.environment === "local";
+set("footerNote", local ? "Local test assets" : "Ink Sepolia · Test assets");
+async function boot() {
+  if (!deployment.mine || deployment.ready === false) {
+    banner(local ? "Local mine offline. You can still select tiles." : "Ink Sepolia deployment pending.");
+    return;
+  }
+  try {
+    if (deployment.allowLocalMiner) await connectLocal(deployment);
+    else {
+      assertPlayableDeployment(deployment);
+      const provider = new E.JsonRpcProvider(deployment.rpcUrl);
+      if ((await provider.getNetwork()).chainId !== BigInt(deployment.chainId))
+        throw Error("Network mismatch");
+      const abi = await (await fetch("./abi/InkGridMine.json")).json();
+      if (chain || connecting) return;
+      chain = {
+        ethers: E,
+        provider,
+        mine: new E.Contract(deployment.mine, abi, provider),
+        vault: new E.Contract(
+          deployment.vault,
+          ["function quotronBalance() view returns(uint256)"],
+          provider,
+        ),
+        deployment,
+        kind: "reader",
+      };
+    }
+    await refreshChain();
+  } catch {
+    banner("Mine unavailable. Check the network and reconnect.");
+  }
+}
+boot();
+setInterval(() => {
+  if (!document.hidden)
+    refreshChain().catch(() => banner("Connection interrupted. Values may be out of date."));
+}, 3000);

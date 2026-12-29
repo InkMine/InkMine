@@ -119,6 +119,8 @@ Then open [http://127.0.0.1:8422](http://127.0.0.1:8422).
 
 `npm run dev` starts a local Anvil chain, deploys mocks, starts a local keeper, and serves the frontend. The playable page talks to that local chain. It is not a disconnected mock.
 
+The frontend has five bookmarkable views. `#mine` shows the board and claims, `#stake` manages GEM and USDC rewards, `#explore` lists finished rounds and supports direct links such as `#explore/42`, `#prize` shows Motherlode and the QUOTRON draw, and `#about` explains the rules. Explore reads the mine contract directly and shows only completed or refunded rounds. No historical indexer is required.
+
 The page auto-connects Anvil account #1 for local testing. Connect can also use an injected wallet on chain 31337. The Anvil key is public and only for this local chain. The local deploy funds that miner with mock USDC.
 
 A tester can:
