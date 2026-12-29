@@ -42,7 +42,11 @@ The 0.5% losing-tile slice is paid to stakers in **USDC**, pro rata to staked GE
 
 Each staking allocation streams to current stakers over 24 hours. If nobody is staked when a slice arrives, that USDC is held for later stakers. Early unstake forfeits only the portion that has not streamed yet. Already accrued USDC remains claimable.
 
-If a buy cannot run in the same settlement, the USDC stays in a pending bucket and anyone can call `executeBuys()` later. Player USDC refunds are never reduced to fund a buy.
+Vesting uses cumulative amount/time sums and binary search, so exiting does not scan all streams. Each contribution retains its own exact 24-hour duration. USDC is rounded down once after aggregating vested fractions (rather than separately per stream); all allocated USDC remains accounted for. Emptying the staking pool advances a ledger generation without deleting historical arrays.
+
+Buys run separately from settlement. If a buy cannot run, USDC stays in its pending bucket and anyone can call `executeBuys()` later. Each swap receives only its exact budget as allowance; the allowance is cleared afterwards. A self-call rolls back token movements on output or spend validation failure. Player refunds and staking balances are not swap budgets.
+
+Every output token needs a positive `setSwapBounds(token, minimumPerUsdc, validUntil)` quote from the keeper. Quotes expire within 30 minutes, and stale or absent quotes defer buys. Actual recipient balance changes determine rewards, not the adapter's claimed return value. The bundled keeper reads fixed rates **only for explicitly marked mock deployments**. Independent live-market quoting and a live DEX adapter are still required before mainnet use.
 
 ## Game token, motherlode, refining
 
@@ -90,7 +94,7 @@ Trust assumption: miners trust that the keeper committed before deploys, and tha
 
 ## Permissions
 
-- Owner can set keeper, protocol fee recipient, swap adapter, and round length between rounds.
+- Owner can set keeper and protocol fee recipient, and change round length between rounds. Adapter replacement is proposed with `setSwapAdapter`, then activated after a two-day delay with `activateSwapAdapter`.
 - Protocol fee recipient can claim only the accrued protocol fees: 1% of winning-tile deploys plus 1% of losing-tile deploys.
 - Owner and keeper **cannot** withdraw miners' USDC, mined rewards, the reserved reward pool, staked GEM, or staking USDC.
 
@@ -166,3 +170,18 @@ Contracts remain unaudited, and commit-reveal still trusts the keeper and the fu
 - Buybacks burn by sending purchased GEM to `0xdead`.
 - Ticket weights reset onto a new epoch when a jackpot draw opens.
 - Voided rounds refund USDC and do not change streaks.
+- Settlement and timeout refunds process at most 24 miners per batch. Anyone can continue with `processSettlement()`; another round cannot start during processing. GEM refining waits until all winner credits are posted, preserving one index across the settlement.
+- HKT purchases snapshot their round budgets and distribute at most 24 winner credits per call. The cursor never rescans paid history. Fresh budgets remain separate until the current allocation finishes.
+- Refining uses high-precision shares. Sub-share dust stays in the mining reserve; the final holder receives the remaining backed balance, leaving no orphaned refinement pool.
+
+## Keeper operations and recovery
+
+The keeper verifies the RPC chain against the deployment, allows only local / Ink Sepolia, and verifies its wallet role before signing. Its loop is serialized. It persists reveal state atomically under `.keeper/<chain>-<mine>.json` **before** committing; keep that directory private and backed up. `KEEPER_STATE_DIR` can place it on a durable volume. The directory is gitignored. Do not run two keepers against the same deployment; a process lock guards the state file.
+
+After restart, matching saved commitments are resumed. Missing round state waits for the timeout and full refund instead of attempting a reveal. The keeper resumes settlement/refund batches, expires overdue jackpot draws, and retries pending buys with a 30-second interval. Do not delete state during an active round.
+
+Frontend refreshes are read-only. Wallet account/network changes invalidate the session; reconnect explicitly. Approvals are for the requested amount, and a claim does not force an unrelated buy transaction.
+
+Static output directories are limited to `dist` and `dist-sepolia`; arbitrary paths and symlink outputs are rejected. `npm run build:static` works directly under Node, including Windows.
+
+See [HARDENING.md](HARDENING.md) for the implementation and validation checklist.

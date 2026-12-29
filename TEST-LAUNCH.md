@@ -53,7 +53,7 @@ npm run build:static
 # Ink Sepolia static output, using the undeployed template until a real deployment file exists
 INKMINE_ENV=ink-sepolia npm run build:static
 
-python3 -m http.server 8422 --directory dist
+python3 -m http.server 8422 --directory dist-sepolia
 ```
 
 `INKMINE_ENV=ink-sepolia` points the page at chain 763373, disables the Anvil miner key, and asks the tester to connect an injected wallet. Until contracts are deployed, the page stays offline and says the test deployment is not ready.

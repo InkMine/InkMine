@@ -24,3 +24,6 @@ frontend/deployments/ink-sepolia.plan.json
 dist/
 dist-sepolia/
 .anvil/
+
+# Durable keeper state (contains reveal secrets)
+.keeper/

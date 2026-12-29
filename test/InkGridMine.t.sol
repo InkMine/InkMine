@@ -12,6 +12,58 @@ import {MockUSDC} from "../src/mocks/MockUSDC.sol";
 import {MockSwapAdapter} from "../src/mocks/MockSwapAdapter.sol";
 import {InkGridConfig} from "../src/InkGridConfig.sol";
 
+// Test-only accounting harness. No helper entrypoints are part of the production ABI.
+contract MineHarness is InkGridMine {
+    constructor(
+        address t,
+        address h,
+        address q,
+        address u,
+        address v,
+        address a,
+        address p,
+        address k,
+        uint256 r,
+        uint256 timeout,
+        uint256 minimum
+    ) InkGridMine(t, h, q, u, v, a, p, k, r, timeout, minimum) {}
+
+    function settleAccounting(uint8 tile, bool hit) external {
+        _settle(tile, hit);
+    }
+
+    function creditForTest(address account, uint256 amount) external {
+        rewardPool -= amount;
+        _addUnrefined(account, amount);
+    }
+
+    function seedStreamForTest(uint256 amount) external {
+        totalUsdcLiabilities += amount;
+        _startStakeStream(amount);
+    }
+}
+
+contract DishonestAdapter {
+    uint256 public mode;
+
+    function setMode(uint256 value) external {
+        mode = value;
+    }
+
+    function drain(MockUSDC u, address from, uint256 amount) external {
+        u.transferFrom(from, address(this), amount);
+    }
+
+    function swapExactTokensForTokens(address tokenIn, uint256 amount, address, uint256, address)
+        external
+        returns (uint256)
+    {
+        if (mode == 1) MockUSDC(tokenIn).transferFrom(msg.sender, address(this), amount + 1);
+        else if (mode == 2) MockUSDC(tokenIn).transferFrom(msg.sender, address(this), amount);
+        return type(uint128).max;
+    }
+}
+
 contract InkGridMineTest is Test {
     using stdStorage for StdStorage;
 
@@ -46,7 +98,7 @@ contract InkGridMineTest is Test {
         swap = new MockSwapAdapter();
         vault = new PrizeVault(address(quotron));
 
-        mine = new InkGridMine(
+        mine = new MineHarness(
             address(token),
             address(hkt),
             address(quotron),
@@ -90,6 +142,11 @@ contract InkGridMineTest is Test {
         vm.prank(carol);
         token.approve(address(mine), type(uint256).max);
 
+        vm.startPrank(keeper);
+        mine.setSwapBounds(address(hkt), 1_000 ether, vm.getBlockTimestamp() + 30 minutes);
+        mine.setSwapBounds(address(quotron), 10 ether, vm.getBlockTimestamp() + 30 minutes);
+        mine.setSwapBounds(address(token), 2_000 ether, vm.getBlockTimestamp() + 30 minutes);
+        vm.stopPrank();
         _commit(secret);
         vm.prank(keeper);
         mine.commitJackpot(keccak256(abi.encode(jackpotSecret)));
@@ -333,7 +390,7 @@ contract InkGridMineTest is Test {
     }
 
     function test_motherlodePaysWinningTileProRata() public {
-        bytes32 hitSecret = _grindMotherlode(secret, true);
+        bytes32 hitSecret = keccak256("fixture-hit");
         _commit(hitSecret);
         uint8 win = _previewWinningTile(hitSecret);
 
@@ -341,7 +398,7 @@ contract InkGridMineTest is Test {
         mine.deploy(_tiles(win), 1 * USDC);
         vm.prank(bob);
         mine.deploy(_tiles(win), 1 * USDC);
-        _closeAndReveal(hitSecret);
+        MineHarness(payable(address(mine))).settleAccounting(win, true);
 
         assertTrue(mine.motherlodeHitOf(1));
         uint256 aliceU = mine.unrefinedOf(alice);
@@ -352,21 +409,21 @@ contract InkGridMineTest is Test {
     }
 
     function test_motherlodeHitPaysEightyPercentAndKeepsSeed() public {
-        bytes32 missSecret = _grindMotherlode(secret, false);
+        bytes32 missSecret = keccak256("fixture-miss");
         _commit(missSecret);
         uint8 win = _previewWinningTile(missSecret);
         vm.prank(alice);
         mine.deploy(_tiles(win), 1 * USDC);
-        _closeAndReveal(missSecret);
+        MineHarness(payable(address(mine))).settleAccounting(win, false);
         assertEq(mine.motherlodePot(), 0.2 ether);
 
-        bytes32 hitSecret = _grindMotherlode(keccak256("hit-2"), true);
+        bytes32 hitSecret = keccak256("fixture-hit");
         _commit(hitSecret);
         win = _previewWinningTile(hitSecret);
         vm.prank(alice);
         mine.deploy(_tiles(win), 1 * USDC);
         uint256 unrefinedBefore = mine.unrefinedOf(alice);
-        _closeAndReveal(hitSecret);
+        MineHarness(payable(address(mine))).settleAccounting(win, true);
 
         assertTrue(mine.motherlodeHitOf(2));
         uint256 potBeforePayout = 0.4 ether;
@@ -379,7 +436,7 @@ contract InkGridMineTest is Test {
         uint8 win = _previewWinningTile(secret);
         uint8 lose = win == 0 ? 1 : 0;
 
-        bytes32 missSecret = _grindMotherlode(secret, false);
+        bytes32 missSecret = keccak256("fixture-miss");
         _commit(missSecret);
         win = _previewWinningTile(missSecret);
         lose = win == 0 ? 1 : 0;
@@ -387,11 +444,11 @@ contract InkGridMineTest is Test {
         mine.deploy(_tiles(win), 1 * USDC);
         vm.prank(bob);
         mine.deploy(_tiles(lose), 10 * USDC);
-        _closeAndReveal(missSecret);
+        MineHarness(payable(address(mine))).settleAccounting(win, false);
         mine.executeBuys();
         assertEq(mine.motherlodeHktPot(), 50 ether);
 
-        bytes32 hitSecret = _grindMotherlode(keccak256("hkt-hit"), true);
+        bytes32 hitSecret = keccak256("fixture-hit");
         _commit(hitSecret);
         win = _previewWinningTile(hitSecret);
         lose = win == 0 ? 1 : 0;
@@ -399,7 +456,7 @@ contract InkGridMineTest is Test {
         mine.deploy(_tiles(win), 1 * USDC);
         vm.prank(bob);
         mine.deploy(_tiles(lose), 10 * USDC);
-        _closeAndReveal(hitSecret);
+        MineHarness(payable(address(mine))).settleAccounting(win, true);
 
         assertTrue(mine.motherlodeHitOf(2));
         assertEq(mine.motherlodeHktPot(), 10 ether);
@@ -410,13 +467,13 @@ contract InkGridMineTest is Test {
     }
 
     function test_motherlodeMissAccumulates() public {
-        bytes32 missSecret = _grindMotherlode(secret, false);
+        bytes32 missSecret = keccak256("fixture-miss");
         _commit(missSecret);
 
         uint8 win = _previewWinningTile(missSecret);
         vm.prank(alice);
         mine.deploy(_tiles(win), 1 * USDC);
-        _closeAndReveal(missSecret);
+        MineHarness(payable(address(mine))).settleAccounting(win, false);
 
         assertFalse(mine.motherlodeHitOf(1));
         assertEq(mine.motherlodePot(), 0.2 ether);
@@ -455,6 +512,7 @@ contract InkGridMineTest is Test {
         mine.reveal(secret);
 
         vm.roll(mine.endBlock() + 1);
+        vm.setBlockhash(mine.endBlock(), keccak256("InkMine fixture block"));
         vm.prank(keeper);
         vm.expectRevert(InkGridMine.BadSecret.selector);
         mine.reveal(keccak256("nope"));
@@ -832,6 +890,297 @@ contract InkGridMineTest is Test {
     // Helpers
     // -------------------------------------------------------------------------
 
+    function test_adapterHasNoStandingAllowanceAndRotationIsDelayed() public {
+        assertEq(usdc.allowance(address(mine), address(swap)), 0);
+        DishonestAdapter replacement = new DishonestAdapter();
+        mine.setSwapAdapter(address(replacement));
+        vm.expectRevert(InkGridMine.AdapterNotReady.selector);
+        mine.activateSwapAdapter();
+        vm.warp(vm.getBlockTimestamp() + 2 days);
+        mine.activateSwapAdapter();
+        assertEq(address(mine.swapAdapter()), address(replacement));
+        assertEq(usdc.allowance(address(mine), address(swap)), 0);
+        assertEq(usdc.allowance(address(mine), address(replacement)), 0);
+        vm.prank(alice);
+        mine.deploy(_tiles(0), USDC);
+        vm.expectRevert();
+        replacement.drain(usdc, address(mine), 1);
+        assertEq(usdc.balanceOf(address(mine)), USDC);
+    }
+
+    function test_swapLyingAndOverspendAreAtomicAndPreserveRefunds() public {
+        DishonestAdapter replacement = new DishonestAdapter();
+        mine.setSwapAdapter(address(replacement));
+        vm.warp(vm.getBlockTimestamp() + 2 days);
+        mine.activateSwapAdapter();
+        _freshBounds();
+        vm.prank(alice);
+        mine.deploy(_tiles(0), USDC);
+        vm.prank(bob);
+        mine.deploy(_tiles(1), USDC);
+        MineHarness(payable(address(mine))).settleAccounting(0, false);
+        uint256 balance = usdc.balanceOf(address(mine));
+        uint256 liabilities = mine.totalUsdcLiabilities();
+        for (uint256 mode; mode < 3; mode++) {
+            replacement.setMode(mode);
+            mine.executeBuys();
+            assertEq(usdc.balanceOf(address(mine)), balance);
+            assertEq(mine.totalUsdcLiabilities(), liabilities);
+            assertEq(usdc.allowance(address(mine), address(replacement)), 0);
+            assertEq(mine.hktClaimable(alice), 0);
+        }
+        vm.prank(alice);
+        mine.claimUsdc();
+        vm.prank(bob);
+        mine.claimUsdc();
+        assertEq(usdc.balanceOf(address(mine)), balance - 187 * USDC / 100);
+    }
+
+    function test_expiredOrUnmetBoundsKeepBudgetsPending() public {
+        vm.prank(alice);
+        mine.deploy(_tiles(0), USDC);
+        vm.prank(bob);
+        mine.deploy(_tiles(1), USDC);
+        MineHarness(payable(address(mine))).settleAccounting(0, false);
+        uint256 balance = usdc.balanceOf(address(mine));
+        vm.warp(vm.getBlockTimestamp() + 1801);
+        mine.executeBuys();
+        assertEq(usdc.balanceOf(address(mine)), balance);
+        _freshBounds();
+        vm.prank(keeper);
+        mine.setSwapBounds(address(hkt), 2000 ether, vm.getBlockTimestamp() + 1800);
+        mine.executeBuys();
+        assertEq(mine.pendingHktUsdc(), USDC / 100);
+        assertEq(mine.hktClaimable(alice), 0);
+        _freshBounds();
+        mine.executeBuys();
+        assertEq(mine.pendingHktUsdc(), 0);
+        assertEq(mine.hktClaimable(alice), 10 ether);
+        assertEq(usdc.allowance(address(mine), address(swap)), 0);
+    }
+
+    function test_largeRoundSettlementAndRewardsResumeWithoutDoubleCredit() public {
+        _manyMiners(100);
+        MineHarness(payable(address(mine))).settleAccounting(0, false);
+        assertTrue(mine.settling());
+        vm.expectRevert(InkGridMine.SettlementInProgress.selector);
+        mine.voidRound();
+        uint256 pool = mine.rewardPool();
+        mine.syncRewards();
+        assertEq(mine.rewardPool(), pool);
+        while (mine.settling()) {
+            uint256 beforePool = mine.rewardPool();
+            mine.syncRewards();
+            assertEq(mine.rewardPool(), beforePool);
+            mine.processSettlement();
+        }
+        assertTrue(mine.roundSettled(1));
+        assertEq(mine.protocolFeesAccrued(), USDC);
+        assertEq(mine.pendingSettlementGem(), 0);
+        assertEq(mine.totalUnrefined(), 1 ether);
+        for (uint256 i; i < 100; i++) {
+            address player = address(uint160(0x1000 + i));
+            assertEq(mine.usdcClaimable(player), i % 2 == 0 ? 99 * USDC / 100 : 88 * USDC / 100);
+        }
+        mine.processSettlement();
+        assertEq(mine.usdcClaimable(address(0x1000)), 99 * USDC / 100);
+        assertEq(mine.totalUsdcLiabilities(), usdc.balanceOf(address(mine)));
+    }
+
+    function test_largeTimeoutRefundResumesAndPaysExactlyOnce() public {
+        _manyMiners(100);
+        vm.roll(mine.endBlock() + TIMEOUT + 1);
+        mine.voidRound();
+        assertTrue(mine.refunding());
+        while (mine.refunding()) mine.processSettlement();
+        assertTrue(mine.roundVoided(1));
+        for (uint256 i; i < 100; i++) {
+            address player = address(uint160(0x1000 + i));
+            assertEq(mine.usdcClaimable(player), USDC);
+            vm.prank(player);
+            mine.claimUsdc();
+        }
+        assertEq(usdc.balanceOf(address(mine)), 0);
+        assertEq(mine.totalUsdcLiabilities(), 0);
+    }
+
+    function test_hktBacklogAllocationUsesBoundedCursor() public {
+        for (uint256 i; i < 70; i++) {
+            if (i > 0) _commit(secret);
+            vm.prank(alice);
+            mine.deploy(_tiles(0), USDC);
+            vm.prank(bob);
+            mine.deploy(_tiles(1), USDC);
+            MineHarness(payable(address(mine))).settleAccounting(0, false);
+        }
+        mine.executeBuys();
+        assertEq(mine.hktRoundCursor(), 24);
+        mine.executeBuys();
+        assertEq(mine.hktRoundCursor(), 48);
+        mine.executeBuys();
+        assertEq(mine.hktRoundCursor(), 70);
+        assertEq(mine.hktClaimable(alice), 700 ether);
+        assertFalse(mine.hktAllocationPending());
+        mine.executeBuys();
+        assertEq(mine.hktClaimable(alice), 700 ether);
+    }
+
+    function test_hktAllocationResumesWithinLargeWinningTile() public {
+        _manyMiners(100);
+        MineHarness(payable(address(mine))).settleAccounting(0, false);
+        while (mine.settling()) mine.processSettlement();
+        mine.executeBuys();
+        assertTrue(mine.hktAllocationPending());
+        mine.executeBuys();
+        assertTrue(mine.hktAllocationPending());
+        mine.executeBuys();
+        assertFalse(mine.hktAllocationPending());
+        for (uint256 i; i < 100; i++) {
+            assertEq(mine.hktClaimable(address(uint160(0x1000 + i))), i % 2 == 0 ? 10 ether : 0);
+        }
+    }
+
+    function test_voidedRoundsDoNotBreakStreak() public {
+        vm.prank(alice);
+        mine.deploy(_tiles(0), USDC);
+        MineHarness(payable(address(mine))).settleAccounting(0, false);
+        for (uint256 i; i < 4; i++) {
+            _commit(secret);
+            vm.prank(bob);
+            mine.deploy(_tiles(1), USDC);
+            vm.roll(mine.endBlock() + TIMEOUT + 1);
+            mine.voidRound();
+        }
+        _commit(secret);
+        vm.prank(alice);
+        mine.deploy(_tiles(0), USDC);
+        MineHarness(payable(address(mine))).settleAccounting(0, false);
+        assertEq(mine.streakOf(alice), 2);
+    }
+
+    function test_refiningSmallCreditsNeverCreateUnbackedClaims() public {
+        MineHarness h = MineHarness(payable(address(mine)));
+        h.creditForTest(alice, 9 ether);
+        h.creditForTest(bob, 1 ether);
+        vm.prank(alice);
+        mine.claimTokens();
+        h.creditForTest(carol, 1);
+        assertLe(mine.unrefinedOf(bob) + mine.unrefinedOf(carol), mine.totalUnrefined());
+        vm.prank(bob);
+        mine.claimTokens();
+        vm.prank(carol);
+        mine.claimTokens();
+        assertEq(mine.totalUnrefined(), 0);
+        assertEq(mine.totalUnrefinedShares(), 0);
+    }
+
+    function test_stakingFullDayColdStorageGasAndPrincipalIsolation() public {
+        vm.warp(1_800_000_000);
+        vm.prank(alice);
+        mine.stake(100 ether);
+        uint256 pool = mine.rewardPool();
+        mine.syncRewards();
+        assertEq(mine.rewardPool(), pool);
+        uint256 start = vm.getBlockTimestamp();
+        usdc.transfer(address(mine), 1440 * USDC);
+        for (uint256 i; i < 1440; i++) {
+            vm.warp(start + i * 60);
+            MineHarness(payable(address(mine))).seedStreamForTest(USDC);
+        }
+        vm.cool(address(mine));
+        uint256 before = gasleft();
+        vm.prank(alice);
+        mine.unstake(100 ether);
+        uint256 used = before - gasleft();
+        emit log_named_uint("1440-stream unstake gas", used);
+        assertLt(used, 500_000);
+        assertEq(mine.totalStaked(), 0);
+        assertEq(mine.stakeStreamCount(), 0);
+        assertEq(mine.stakingRewardsOutstanding() + mine.stakingHoldUsdc(), 1440 * USDC);
+    }
+
+    function test_tenThousandStreamsExitRemainsBounded() public {
+        vm.warp(1_800_000_000);
+        vm.prank(alice);
+        mine.stake(100 ether);
+        uint256 start = vm.getBlockTimestamp();
+        usdc.transfer(address(mine), 10000 * USDC);
+        for (uint256 i; i < 10000; i++) {
+            vm.warp(start + i);
+            MineHarness(payable(address(mine))).seedStreamForTest(USDC);
+        }
+        vm.cool(address(mine));
+        uint256 before = gasleft();
+        vm.prank(alice);
+        mine.unstake(100 ether);
+        uint256 used = before - gasleft();
+        emit log_named_uint("10000-stream unstake gas", used);
+        assertLt(used, 500_000);
+        assertEq(mine.stakingRewardsOutstanding() + mine.stakingHoldUsdc(), 10000 * USDC);
+    }
+
+    function test_stakingPrefixSumsMatchLinearVesting() public {
+        vm.prank(alice);
+        mine.stake(100 ether);
+        uint256 start = vm.getBlockTimestamp();
+        usdc.transfer(address(mine), 3 * USDC);
+        MineHarness h = MineHarness(payable(address(mine)));
+        h.seedStreamForTest(USDC);
+        vm.warp(start + 6 hours);
+        h.seedStreamForTest(2 * USDC);
+        vm.warp(start + 18 hours);
+        assertEq(mine.stakingRewardOf(alice), 175 * USDC / 100);
+        assertEq(mine.unstreamedStakingUsdc(), 125 * USDC / 100);
+        vm.warp(start + 24 hours);
+        assertEq(mine.stakingRewardOf(alice), 250 * USDC / 100);
+        assertEq(mine.stakeStreamCount(), 1);
+        vm.warp(start + 30 hours);
+        assertEq(mine.stakingRewardOf(alice), 3 * USDC);
+        assertEq(mine.stakeStreamCount(), 0);
+        vm.prank(alice);
+        mine.claimStakingRewards();
+        assertEq(mine.totalUsdcLiabilities(), 0);
+    }
+
+    function testFuzz_refineConservesCredits(uint96 a, uint96 b, uint96 c) public {
+        uint256 aa = bound(a, 1, 100 ether);
+        uint256 bb = bound(b, 1, 100 ether);
+        uint256 cc = bound(c, 1, 100 ether);
+        MineHarness h = MineHarness(payable(address(mine)));
+        uint256 before = token.balanceOf(alice) + token.balanceOf(bob) + token.balanceOf(carol);
+        h.creditForTest(alice, aa);
+        h.creditForTest(bob, bb);
+        vm.prank(alice);
+        mine.claimTokens();
+        h.creditForTest(carol, cc);
+        assertLe(mine.unrefinedOf(bob) + mine.unrefinedOf(carol), mine.totalUnrefined());
+        vm.prank(bob);
+        mine.claimTokens();
+        vm.prank(carol);
+        mine.claimTokens();
+        assertEq(token.balanceOf(alice) + token.balanceOf(bob) + token.balanceOf(carol) - before, aa + bb + cc);
+        assertEq(mine.totalUnrefined(), 0);
+    }
+
+    function _freshBounds() internal {
+        vm.startPrank(keeper);
+        mine.setSwapBounds(address(hkt), 1000 ether, vm.getBlockTimestamp() + 1800);
+        mine.setSwapBounds(address(quotron), 10 ether, vm.getBlockTimestamp() + 1800);
+        mine.setSwapBounds(address(token), 2000 ether, vm.getBlockTimestamp() + 1800);
+        vm.stopPrank();
+    }
+
+    function _manyMiners(uint256 n) internal {
+        for (uint256 i; i < n; i++) {
+            address player = address(uint160(0x1000 + i));
+            usdc.transfer(player, USDC);
+            vm.startPrank(player);
+            usdc.approve(address(mine), USDC);
+            mine.deploy(_tiles(uint8(i % 2)), USDC);
+            vm.stopPrank();
+        }
+    }
+
     function _commit(bytes32 s) internal {
         vm.prank(keeper);
         mine.commit(keccak256(abi.encode(s)));
@@ -862,26 +1211,14 @@ contract InkGridMineTest is Test {
     function _futureHash(uint256 end) internal returns (bytes32 hash) {
         uint256 current = vm.getBlockNumber();
         vm.roll(end + 1);
-        hash = blockhash(end);
+        hash = keccak256("InkMine fixture block");
+        vm.setBlockhash(end, hash);
         vm.roll(current);
     }
 
     function _previewWinningTile(bytes32 s) internal returns (uint8) {
         bytes32 futureHash = _futureHash(_predictedEnd());
         return uint8(uint256(keccak256(abi.encode(s, futureHash, mine.TILE_DOMAIN()))) % 25);
-    }
-
-    function _previewMotherlode(bytes32 s) internal returns (bool) {
-        bytes32 futureHash = _futureHash(_predictedEnd());
-        return uint256(keccak256(abi.encode(s, futureHash, mine.MOTHERLODE_DOMAIN()))) % 625 == 0;
-    }
-
-    function _grindMotherlode(bytes32 start, bool wantHit) internal returns (bytes32) {
-        for (uint256 i = 0; i < 40_000; i++) {
-            bytes32 candidate = i == 0 ? start : keccak256(abi.encode(start, i));
-            if (_previewMotherlode(candidate) == wantHit) return candidate;
-        }
-        revert("grind failed");
     }
 
     function _totalUnrefinedNow() internal view returns (uint256) {

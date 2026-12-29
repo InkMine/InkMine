@@ -23,7 +23,8 @@ let chain = null;
 let state = null;
 let busy = false;
 let toastTimer = 0;
-let lastBuyAttempt = 0;
+let refreshInFlight = false;
+let connectionVersion = 0;
 
 function $(id) {
   return document.getElementById(id);
@@ -57,9 +58,14 @@ function hexSize() {
 }
 
 function layout() {
-  const { w, h } = hexSize();
-  const stepX = w + 1;
-  const stepY = h * 0.75 + 1;
+  const preferred = hexSize();
+  const available = Math.max(200, honey.parentElement.clientWidth - 24);
+  const w = Math.min(preferred.w, available / 5.5 - 4);
+  const h = w * 1.1547;
+  honey.style.setProperty("--hex-w", w + "px");
+  honey.style.setProperty("--hex-h", h + "px");
+  const stepX = w + 4;
+  const stepY = h * 0.75 + 4;
   honey.style.width = `${stepX * 5 + stepX / 2}px`;
   honey.style.height = `${stepY * 4 + h}px`;
   [...honey.querySelectorAll(".hex")].forEach((el, i) => {
@@ -87,6 +93,7 @@ function renderBoard() {
   const miners = state?.miners || Array(25).fill(0);
   const mine = state?.mine || Array(25).fill(0);
   const winning = state?.winningIndex ?? -1;
+  const focusedTile = honey.contains(document.activeElement) ? [...honey.children].indexOf(document.activeElement) : -1;
   honey.innerHTML = "";
   for (let i = 0; i < 25; i++) {
     const b = document.createElement("button");
@@ -98,7 +105,7 @@ function renderBoard() {
     const label = String(i + 1).padStart(2, "0");
     const count = Number(miners[i] || 0);
     b.setAttribute("aria-pressed", selected.has(i) ? "true" : "false");
-    b.setAttribute("aria-label", `Tile ${label}`);
+    b.setAttribute("aria-label", `Tile ${label}, ${fmt(tiles[i] || 0, 3)} USDC, ${count} miners${winning === i ? ", winner" : ""}`);
     b.innerHTML = `<span class="skin"></span><span class="n">#${label}</span><span class="amt">${fmt(tiles[i] || 0, 3)}</span><span class="ppl">${count} miner${count === 1 ? "" : "s"}</span>`;
     b.addEventListener("click", () => {
       if (selected.has(i)) selected.delete(i);
@@ -109,9 +116,11 @@ function renderBoard() {
   }
   layout();
   updateSelection();
+  if (focusedTile >= 0) honey.children[focusedTile]?.focus({ preventScroll: true });
 }
 
 function render() {
+  $("connectBtn").disabled = busy;
   renderBoard();
   if (!state) {
     $("deploy").disabled = true;
@@ -140,7 +149,8 @@ function render() {
   $("gemBal").textContent = fmt(state.gemBal);
   $("stakedBal").textContent = fmt(state.stakedBal);
   $("stakeYield").textContent = `${fmt(state.stakeYield)} USDC`;
-  $("deploy").disabled = busy || !chain || state.canDeploy === false;
+  $("deploy").disabled = busy || !chain || state.canDeploy === false || !selected.size || !amount();
+  $("deploy").textContent = busy ? "Confirming…" : "Deploy USDC";
   const claimable = Number(state.usdcClaim) > 0 || Number(state.unrefined) > 0 || Number(state.hktClaim) > 0;
   $("claim").disabled = busy || !chain || !claimable;
   $("claim").textContent = claimable ? "Claim" : "Nothing to claim";
@@ -218,6 +228,7 @@ async function connectLocal(deployment) {
   const ethers = window.ethers;
   const abi = await (await fetch("./abi/InkGridMine.json")).json();
   const provider = new ethers.JsonRpcProvider(deployment.rpcUrl);
+  if ((await provider.getNetwork()).chainId !== LOCAL_CHAIN_ID) throw new Error("Local RPC chain mismatch");
   await provider.getBlockNumber();
   const wallet = new ethers.Wallet(ANVIL_KEY, provider);
   const mine = new ethers.Contract(deployment.mine, abi, wallet);
@@ -232,7 +243,7 @@ async function connectInjected(deployment) {
   if (!window.ethereum) throw new Error("No injected wallet");
   const ethers = window.ethers;
   const abi = await (await fetch("./abi/InkGridMine.json")).json();
-  const provider = new ethers.BrowserProvider(window.ethereum);
+  let provider = new ethers.BrowserProvider(window.ethereum);
   await provider.send("eth_requestAccounts", []);
   const expected = BigInt(deployment.chainId);
   const network = await provider.getNetwork();
@@ -260,7 +271,9 @@ async function connectInjected(deployment) {
       }
     }
   }
-  const signer = await (new ethers.BrowserProvider(window.ethereum)).getSigner();
+  provider = new ethers.BrowserProvider(window.ethereum);
+  if ((await provider.getNetwork()).chainId !== expected) throw new Error("Wallet network does not match deployment");
+  const signer = await provider.getSigner();
   const mine = new ethers.Contract(deployment.mine, abi, signer);
   const vault = new ethers.Contract(deployment.vault, ["function quotronBalance() view returns (uint256)"], provider);
   const usdc = new ethers.Contract(deployment.usdc, USDC_ABI, signer);
@@ -279,30 +292,15 @@ async function connectInjected(deployment) {
   };
 }
 
-async function maybeExecuteBuys(force = false) {
-  if (!chain) return;
-  const [hktUsdc, motherlodeHktUsdc, quotronUsdc, buybackUsdc] = await Promise.all([
-    chain.mine.pendingHktUsdc(),
-    chain.mine.pendingMotherlodeHktUsdc(),
-    chain.mine.pendingQuotronUsdc(),
-    chain.mine.pendingBuybackUsdc(),
-  ]);
-  if (hktUsdc + motherlodeHktUsdc + quotronUsdc + buybackUsdc === 0n) return;
-  if (!force && Date.now() - lastBuyAttempt < 4000) return;
-  lastBuyAttempt = Date.now();
-  try {
-    const tx = await chain.mine.executeBuys();
-    await tx.wait();
-  } catch (err) {
-    console.warn("buys deferred", err.shortMessage || err.message);
-  }
-}
-
 async function refreshChain() {
-  if (!chain || busy) return;
-  const { ethers, provider, wallet, mine, vault } = chain;
+  if (!chain || busy || refreshInFlight) return;
+  refreshInFlight = true;
+  const session = chain;
+  const version = connectionVersion;
+  try {
+  const { ethers, provider, wallet, mine, vault } = session;
   const account = chain.account || wallet.address || (await wallet.getAddress());
-  chain.account = account;
+  session.account = account;
   const [
     roundId, roundOpen, endBlock, rewardPool, motherlode, motherlodeHkt, usdcClaim, unrefined, hktClaim,
     jackpotOpen, lastWinner, block, roundBlocks, gemBal, stakedBal, stakeYield,
@@ -320,20 +318,13 @@ async function refreshChain() {
     mine.lastJackpotWinner(),
     provider.getBlockNumber(),
     mine.roundBlocks(),
-    chain.gem.balanceOf(account),
+    session.gem.balanceOf(account),
     mine.stakedOf(account),
     mine.stakingRewardOf(account),
   ]);
 
+  const processing = await mine.settling() || await mine.refunding();
   const settled = roundId === 0n ? false : await mine.roundSettled(roundId);
-  if (settled) {
-    busy = true;
-    try {
-      await maybeExecuteBuys();
-    } finally {
-      busy = false;
-    }
-  }
   const winning = settled ? Number(await mine.winningTileOf(roundId)) : -1;
   const motherHit = settled ? await mine.motherlodeHitOf(roundId) : false;
   const voided = roundId === 0n ? false : await mine.roundVoided(roundId);
@@ -361,13 +352,15 @@ async function refreshChain() {
   else if (voided) status = "Refunded";
   else if (settled) status = "Settled";
 
+  if (chain !== session || version !== connectionVersion) return;
+  if (processing) status = "Settling";
   state = {
-    mode: chain.deployment.environment === "ink-sepolia"
+    mode: session.deployment.environment === "ink-sepolia"
       ? "Ink Sepolia"
-      : chain.kind === "wallet" ? "wallet" : "local chain",
+      : session.kind === "wallet" ? "wallet" : "local chain",
     roundId: roundId === 0n ? "—" : roundId.toString(),
     status,
-    timer: awaiting || settled || voided ? "00:00" : formatTimer(blocksLeft, roundOpen, chain.deployment.blockTimeSeconds),
+    timer: awaiting || settled || voided ? "00:00" : formatTimer(blocksLeft, roundOpen, session.deployment.blockTimeSeconds),
     blocksLeft,
     roundBlocks: Number(roundBlocks),
     winningIndex: settled && !roundOpen ? winning : -1,
@@ -388,10 +381,11 @@ async function refreshChain() {
     jackpotOpen,
     jackpotWinner: lastWinner === ethers.ZeroAddress ? "" : lastWinner,
     account,
-    canDeploy: !awaiting,
+    canDeploy: !awaiting && !processing,
   };
   $("chainBanner").hidden = true;
   render();
+  } finally { refreshInFlight = false; }
 }
 
 async function deploy() {
@@ -407,7 +401,7 @@ async function deploy() {
     const account = chain.account || chain.wallet.address || (await chain.wallet.getAddress());
     const allowance = await chain.usdc.allowance(account, chain.deployment.mine);
     if (allowance < value) {
-      const approveTx = await chain.usdc.approve(chain.deployment.mine, chain.ethers.MaxUint256);
+      const approveTx = await chain.usdc.approve(chain.deployment.mine, value);
       await approveTx.wait();
     }
     const tx = await chain.mine.deploy(tiles, value);
@@ -428,7 +422,6 @@ async function claimAll() {
   render();
   try {
     const account = chain.account;
-    await maybeExecuteBuys(true);
     const [usdcAmt, gem, hkt] = await Promise.all([
       chain.mine.usdcClaimable(account),
       chain.mine.unrefinedOf(account),
@@ -482,12 +475,13 @@ async function ensureGemApproval(amount) {
 
 async function stakeGem() {
   if (!chain) return toast("Connect a wallet first");
-  const raw = stakeAmtInput.value.trim();
-  const amount = chain.ethers.parseEther(raw || "0");
-  if (amount <= 0n) return toast("Enter GEM to stake");
+  if (busy) return;
   busy = true;
   render();
   try {
+    const raw = stakeAmtInput.value.trim();
+    const amount = chain.ethers.parseEther(raw || "0");
+    if (amount <= 0n) throw new Error("Enter GEM to stake");
     await ensureGemApproval(amount);
     await (await chain.mine.stake(amount)).wait();
     toast("Staked");
@@ -501,12 +495,13 @@ async function stakeGem() {
 
 async function unstakeGem() {
   if (!chain) return toast("Connect a wallet first");
-  const raw = stakeAmtInput.value.trim();
-  const amount = chain.ethers.parseEther(raw || "0");
-  if (amount <= 0n) return toast("Enter GEM to unstake");
+  if (busy) return;
   busy = true;
   render();
   try {
+    const raw = stakeAmtInput.value.trim();
+    const amount = chain.ethers.parseEther(raw || "0");
+    if (amount <= 0n) throw new Error("Enter GEM to unstake");
     await (await chain.mine.unstake(amount)).wait();
     toast("Unstaked");
   } catch (err) {
@@ -537,7 +532,7 @@ $("claim").onclick = claimAll;
 $("stakeBtn").onclick = stakeGem;
 $("unstakeBtn").onclick = unstakeGem;
 $("claimYield").onclick = claimYield;
-amtInput.addEventListener("input", updateSelection);
+amtInput.addEventListener("input", render);
 window.addEventListener("resize", layout);
 
 $("connectBtn").onclick = async () => {
@@ -580,12 +575,15 @@ function showOffline(deployment) {
   $("chainBanner").hidden = false;
   $("modeBadge").textContent = "offline";
   state = null;
+  $("accountLine").textContent = "Connect wallet";
+  for (const id of ["usdcClaim", "unrefined", "hktClaim", "gemBal", "stakedBal"]) $(id).textContent = "—";
+  $("stakeYield").textContent = "— USDC";
   render();
   if (deployment?.environment === "ink-sepolia") {
     $("chainBanner").innerHTML = "Ink Sepolia contracts are not deployed yet. This static build is ready to point at a later approved test deployment.";
     $("footerNote").textContent = "Commit-reveal randomness. Ink Sepolia test package. Nothing here is a live Ink mainnet deployment.";
   } else {
-    $("chainBanner").innerHTML = "Local chain is not running. Start it with <code>npm run dev</code>.";
+    $("chainBanner").innerHTML = "The mine is offline. Connect when the test network is available.";
     $("footerNote").textContent = "Commit-reveal randomness. Local mock chain only. Nothing here is a live Ink deployment.";
   }
 }
@@ -597,10 +595,9 @@ if (deployment?.environment === "ink-sepolia") {
 if (deployment && deployment.ready !== false && deployment.mine) {
   try {
     if (deployment.allowLocalMiner) await connectLocal(deployment);
-    else if (window.ethereum) await connectInjected(deployment);
-    else throw new Error("Connect an injected wallet");
+    else throw new Error("Connect your wallet to start");
     await refreshChain();
-    setInterval(() => refreshChain().catch((err) => console.error(err)), 1000);
+
   } catch (err) {
     console.warn("chain unavailable", err);
     showOffline(deployment);
@@ -608,3 +605,21 @@ if (deployment && deployment.ready !== false && deployment.mine) {
 } else {
   showOffline(deployment);
 }
+
+// Refresh is read-only and also starts after a successful reconnect.
+setInterval(() => refreshChain().catch(error => {
+  console.warn("Refresh unavailable", error.shortMessage || error.message);
+  $("chainBanner").textContent = "Connection interrupted. Displayed balances may be out of date.";
+  $("chainBanner").hidden = false;
+}), 2000);
+function invalidateWallet() {
+  if (chain?.kind !== "wallet") return;
+  connectionVersion++;
+  chain = null;
+  selected.clear();
+  showOffline(deployment);
+  $("chainBanner").textContent = "Wallet account or network changed. Reconnect to refresh balances.";
+}
+window.ethereum?.on?.("accountsChanged", invalidateWallet);
+window.ethereum?.on?.("chainChanged", invalidateWallet);
+window.ethereum?.on?.("disconnect", invalidateWallet);

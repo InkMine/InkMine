@@ -1,0 +1,51 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import http from 'node:http';
+import { fileURLToPath } from 'node:url';
+const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
+function run(file,env={}) {
+ return new Promise((resolve,reject)=>{
+  const child=spawn(process.execPath,[file],{cwd:root,env:{...process.env,...env},windowsHide:true});
+  let output=''; child.stdout.on('data',d=>output+=d);child.stderr.on('data',d=>output+=d);
+  const timeout=setTimeout(()=>{child.kill();reject(new Error('Child timeout: '+output));},15000);
+  child.on('error',reject);child.on('close',code=>{clearTimeout(timeout);resolve({code,output});});
+ });
+}
+test('static builder rejects parent, root and arbitrary output paths before writing',async()=>{
+ for(const value of ['..','/','C:\\','frontend','dist/../frontend','../sentinel']) {
+  const result=await run('scripts/build-static.mjs',{INKMINE_DIST:value});
+  assert.notEqual(result.code,0); assert.match(result.output,/INKMINE_DIST must be/);
+ }
+ assert.match(await fs.readFile(path.join(root,'frontend/index.html'),'utf8'),/InkMine/);
+});
+test('static builder rejects an unsupported environment',async()=>{
+ const result=await run('scripts/build-static.mjs',{INKMINE_ENV:'mainnet'});
+ assert.notEqual(result.code,0);assert.match(result.output,/Unsupported environment/);
+});
+test('keeper refuses unsupported chain before requesting a key or signing',async()=>{
+ const dir=await fs.mkdtemp(path.join(root,'../runtime-test-'));
+ try {
+  const file=path.join(dir,'deployment.json');await fs.writeFile(file,JSON.stringify({chainId:57073}));
+  const result=await run('scripts/keeper.mjs',{DEPLOYMENT_FILE:file,KEEPER_KEY:''});
+  assert.notEqual(result.code,0);assert.match(result.output,/only supports local/);
+ } finally {await fs.rm(dir,{recursive:true,force:true});}
+});
+test('keeper verifies actual RPC chain and sends no transaction on mismatch',async()=>{
+ const methods=[];
+ const server=http.createServer(async(req,res)=>{
+  let body='';for await(const chunk of req)body+=chunk;
+  const parsed=JSON.parse(body);const response=call=>{methods.push(call.method);return {jsonrpc:'2.0',id:call.id,result:'0xdef1'};};
+  res.setHeader('content-type','application/json');res.end(JSON.stringify(Array.isArray(parsed)?parsed.map(response):response(parsed)));
+ });
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ const dir=await fs.mkdtemp(path.join(root,'../runtime-test-'));
+ try {
+  const file=path.join(dir,'deployment.json');await fs.writeFile(file,JSON.stringify({chainId:31337,rpcUrl:'http://127.0.0.1:'+server.address().port}));
+  const result=await run('scripts/keeper.mjs',{DEPLOYMENT_FILE:file,KEEPER_KEY:''});
+  assert.notEqual(result.code,0);assert.match(result.output,/RPC chain does not match/);
+  assert.ok(methods.includes('eth_chainId'));assert.ok(methods.every(m=>m==='eth_chainId'));
+ } finally {await fs.rm(dir,{recursive:true,force:true});await new Promise(resolve=>server.close(resolve));}
+});
