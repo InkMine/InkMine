@@ -1,0 +1,20 @@
+{
+  "name": "Gem",
+  "symbol": "GEM",
+  "totalSupply": "1000000",
+  "miningReserve": "900000",
+  "liquidity": "100000",
+  "supplyConfirmed": false,
+  "hookTaxBps": 300,
+  "splitBps": {
+    "autoBurn": 1667,
+    "deepenLps": 5000,
+    "hookToCreator": 3333
+  },
+  "baseFeeBps": 100,
+  "quoteToken": null,
+  "launcher": null,
+  "feeRecipient": null,
+  "owner": null,
+  "keeper": null
+}

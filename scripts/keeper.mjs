@@ -4,13 +4,17 @@ import { beaconTime, fetchProof } from "../frontend/quicknet.mjs";
 import { ethers } from "ethers";
 import fs from "node:fs";
 import path from "node:path";
+import { sepoliaProvider } from "./testnet-rpc.mjs";
 import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const deployment = JSON.parse(fs.readFileSync(process.env.DEPLOYMENT_FILE || path.join(root, "frontend/deployments/local.json"), "utf8"));
 const chainId = Number(deployment.chainId);
 if (![31337, 763373].includes(chainId)) throw new Error("Keeper only supports local and Ink Sepolia test deployments");
-const provider = new ethers.JsonRpcProvider(process.env.RPC_URL || deployment.rpcUrl);
+const url = process.env.RPC_URL || deployment.rpcUrl;
+const provider = chainId === 763373
+  ? sepoliaProvider(url, JSON.parse(fs.readFileSync(path.join(root,"config/networks.json"),"utf8")).inkSepolia)
+  : new ethers.JsonRpcProvider(url);
 const actual = await provider.getNetwork();
 if (actual.chainId !== BigInt(chainId)) throw new Error("RPC chain does not match deployment; refusing to sign");
 const pk = process.env.KEEPER_KEY || (chainId === 31337 ? "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80" : "");

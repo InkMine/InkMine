@@ -6,6 +6,8 @@ The token symbol changed from the earlier working symbol `INKGRID` to `GEM`. Nam
 
 The public test site uses mock assets. See [TEST-LAUNCH.md](TEST-LAUNCH.md) for deployments and [the original mine](https://inkmine.ink/?season=v1#mine) for V1 claims.
 
+See [the release rehearsal](MAINNET-READINESS.md) for the pinned Ink fork, unsigned Hookit preview, candidate swap adapter, production blockers and read-only checks. The public test deployment predates the candidate swap gas cap.
+
 ## Round schedule
 
 Each idle mine rolls forward every 60 seconds starting at creation or the last completed settlement or refund. Read `currentWindow()` for its ID, deadline and count of funded windows. `roundId()` identifies the most recently funded window. Empty windows require no transaction and have no emissions, proof, fees or streak effects. Explore indexes `playedRounds` so IDs may have gaps.
@@ -28,7 +30,7 @@ Anyone can call `run(expected, limit)` to process up to three due plans, oldest 
 
 ## Fee waterfall
 
-Players deploy **USDC**. Local and test stacks use mock USDC with 6 decimals. This repository does not document a canonical Ink mainnet USDC address, so none is wired here.
+Players deploy **USDC**. Local and test stacks use mock USDC with 6 decimals. The Ink address in `config/networks.json` is used for read-only checks and local fork tests.
 
 From every deployed USDC, percentages are of the original tile deploy:
 
@@ -62,7 +64,7 @@ Every output token needs a positive `setSwapBounds(token, minimumPerUsdc, validU
 
 ## Game token, motherlode, refining
 
-- GEM total supply is **1,000,000**. It is minted once. There is no later mint and no per-round mint.
+- The test and rehearsal supply is **1,000,000 GEM**. Production supply is unconfirmed. It is minted once. There is no later mint and no per-round mint.
 - Hookit requires the pool to keep at least 10% of supply, so at most 900,000 GEM can be reserved for the game. This package uses **900,000 GEM** as the mining reserve. That is an assumption of this local build. GEM is not launched here.
 - Rewards come from that reserved supply held by the mine. Owner and keeper cannot withdraw that pool.
 - Emission is clocked by cumulative GEM released from the reserve, not by calendar time. The first tranche releases **1.2 GEM per round**: **1 GEM** to winning-tile miners and an extra **0.2 GEM** into Motherlode.
@@ -73,12 +75,12 @@ Every output token needs a positive `setSwapBounds(token, minimumPerUsdc, validU
 
 ## External assets (documented, mocked locally)
 
-Live Ink **mainnet** addresses, **not used by tests, the local frontend, or the Ink Sepolia package**:
+Ink **mainnet** reference addresses for local fork tests and read-only checks. The Sepolia footer reads a mainnet HKT/USDC spot price. The test GEM quote uses the mock swap rate.
 
 - HKT: `0xcf010BA185Fd6ee6027b141e2C32614D673f8258`
 - QUOTRON: `0xfe858a0Dd13DB45Cc11E89902B44e139865e2012` (name `QUOTRONS`, symbol `QUOTRON`, 18 decimals, total supply 901)
 
-No canonical Ink USDC address is documented in this repository. Local, test, and Ink Sepolia stacks use mock USDC.
+- USDC: `0x2D270e6886d130D724215A266106e6832161EAEd` ([Circle](https://developers.circle.com/stablecoins/usdc-contract-addresses), 6 decimals).
 
 Ink Sepolia uses mock USDC, mock HKT, mock QUOTRON, and a mock swap. Mainnet spending is not connected.
 

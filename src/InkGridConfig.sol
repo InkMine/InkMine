@@ -17,8 +17,8 @@ library InkGridConfig {
     address internal constant HKT_INK = 0xcf010BA185Fd6ee6027b141e2C32614D673f8258;
     /// @dev Ink mainnet QUOTRON. Name QUOTRONS, symbol QUOTRON, 18 decimals, totalSupply 901e18.
     address internal constant QUOTRON_INK = 0xfe858a0Dd13DB45Cc11E89902B44e139865e2012;
-    /// @dev No canonical Ink USDC address is documented in this repository.
-    /// Local and test stacks use MockUSDC with 6 decimals. Mainnet wiring is out of scope here.
+    /// @dev Circle USDC for Ink fork rehearsals. Local and Ink Sepolia deployments use MockUSDC.
+    address internal constant USDC_INK = 0x2D270e6886d130D724215A266106e6832161EAEd;
 
     uint256 internal constant TILE_COUNT = 25;
 

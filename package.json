@@ -1,10 +1,13 @@
 {
   "name": "inkmine",
   "private": true,
-  "description": "Local InkMine fee-return mining game. Token: Gem (GEM). Players deploy USDC. Not deployed.",
+  "description": "InkMine on Ink Sepolia. Production integration checks are read-only.",
   "scripts": {
     "build": "forge build",
     "test": "forge test",
+    "test:js": "node --test test/runtime.test.mjs test/ledger.test.mjs test/readiness.test.mjs",
+    "test:ink-fork": "forge test --match-test testFork_ --isolate --fork-url https://rpc-qnd.inkonchain.com --fork-block-number 65079056 -vv",
+    "check:ink": "node scripts/check-ink.mjs",
     "dev": "bash scripts/dev.sh",
     "frontend": "python3 -m http.server 8422 --directory frontend",
     "build:static": "node scripts/build-static.mjs",

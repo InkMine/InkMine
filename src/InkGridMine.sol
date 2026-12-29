@@ -357,7 +357,9 @@ contract InkGridMine {
         if (!usdc.approve(address(swapAdapter), 0) || !usdc.approve(address(swapAdapter), amount)) {
             revert TransferFailed();
         }
-        swapAdapter.swapExactTokensForTokens{gas: 500_000}(address(usdc), amount, token, minimum, recipient);
+        // The HKT and GEM hooks and the QUOTRON venue may all run in a single route.
+        // Keep a finite per-buy cap. Any failure leaves the original USDC budget pending.
+        swapAdapter.swapExactTokensForTokens{gas: 1_500_000}(address(usdc), amount, token, minimum, recipient);
         if (!usdc.approve(address(swapAdapter), 0)) revert TransferFailed();
         received = IERC20Mine(token).balanceOf(recipient) - outputBefore;
         if (received < minimum || usdc.balanceOf(address(this)) != inputBefore - amount) revert InvalidSwap();
