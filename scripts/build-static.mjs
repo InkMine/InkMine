@@ -11,7 +11,7 @@ const out = path.join(root, name);
 if (fs.existsSync(out) && fs.lstatSync(out).isSymbolicLink()) throw new Error("Output must not be a symlink");
 fs.rmSync(out, { recursive: true, force: true });
 fs.mkdirSync(path.join(out, "deployments"), { recursive: true });
-for (const entry of ["index.html", "styles.css", "app.js", "quicknet.mjs", "assets", "vendor", "abi"]) fs.cpSync(path.join(root, "frontend", entry), path.join(out, entry), { recursive: true });
+for (const entry of ["index.html", "styles.css", "app.js", "quicknet.mjs", "ledger.mjs", "assets", "vendor", "abi"]) fs.cpSync(path.join(root, "frontend", entry), path.join(out, entry), { recursive: true });
 if (env === "local") {
  fs.copyFileSync(path.join(root,"frontend/anvil-local.mjs"),path.join(out,"anvil-local.mjs"));
  fs.copyFileSync(path.join(root, "frontend/config.json"), path.join(out, "config.json"));
@@ -37,8 +37,9 @@ if (env === "local") {
  fs.writeFileSync(path.join(out,"deployments/ink-sepolia.json"),JSON.stringify(manifest,null,2)+"\n");
  // Some static hosts serve .mjs as binary. Use a normal JS module for browsers.
  fs.renameSync(path.join(out,"quicknet.mjs"),path.join(out,"quicknet.js"));
+ fs.renameSync(path.join(out,"ledger.mjs"),path.join(out,"ledger.js"));
  const app = path.join(out,"app.js");
- const browser = fs.readFileSync(app,"utf8").replace('"./quicknet.mjs"','"./quicknet.js"');
+ const browser = fs.readFileSync(app,"utf8").replace('"./quicknet.mjs"','"./quicknet.js"').replace('"./ledger.mjs"','"./ledger.js"');
  if (/0x[0-9a-f]{64}/i.test(browser)) throw Error("Unexpected embedded key in the browser build");
  fs.writeFileSync(app,browser);
  fs.rmSync(path.join(out,"abi/.gitkeep"),{force:true});

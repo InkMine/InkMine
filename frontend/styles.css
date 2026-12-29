@@ -1430,3 +1430,201 @@ footer { flex-wrap:wrap; }
   .roundChoices button { min-width:29px; padding-inline:5px; }
   #autoRunning .row { flex-wrap:wrap; }
 }
+
+/* Mine identity and numerical instruments */
+@font-face{font-family:"Space Grotesk";src:url("./assets/spacegrotesk.woff2") format("woff2");font-weight:400 700;font-display:swap}
+@font-face{font-family:"IBM Plex Mono";src:url("./assets/ibmplexmono.woff2") format("woff2");font-weight:500;font-display:swap}
+:root{
+  --mono:"IBM Plex Mono",Consolas,monospace;
+  --bg:#0b0b10;--panel:#14141c;--line:#2b2b38;--muted:#aaa9bb;
+  --accent:#c6a6ff;
+  font-family:"Space Grotesk",system-ui,sans-serif;
+  -webkit-font-smoothing:antialiased;
+}
+.sprites{position:absolute;width:0;height:0;overflow:hidden}
+header {background:#101016}
+.brand {font-size:25px;letter-spacing:-1.45px;font-weight:700;gap:10px}
+.brand img {width:35px;height:35px;transition:transform .25s}
+.brand:hover img {transform:rotate(-8deg) translateY(-2px)}
+nav a {font-weight:500;letter-spacing:-.15px;transition:color .16s}
+nav a:hover svg {transform:translateY(-1px);color:var(--accent)}
+nav a svg {transition:transform .2s}
+nav a[aria-current]:after {box-shadow:0 0 10px #ba88ff88}
+.sub h1 {font-size:34px;font-weight:650;letter-spacing:-1.6px}
+.panel h2,.score h1 {font-weight:650;letter-spacing:-.65px}
+.panel h2 {font-size:19px}
+.row, .score span, .pools a, .emission {font-weight:500}
+#timer,.quotes b,.hex .value span,.hex.vacant .id,#autoRounds,#count,#drawCounter,
+#drawBal,#jackpotBal,#rewardValue,#prizeValue,.ledger a span b,.mini b,.recent #wins a {
+  font-family:var(--mono);font-weight:500;letter-spacing:-.045em;font-variant-numeric:tabular-nums;
+}
+.hex.vacant .id {font-size:clamp(11px,2.35cqw,16px);color:#d2ccde}
+.hex.vacant:not(.sel):not(.win) .gem {opacity:.54;filter:saturate(.7)}
+.hex.vacant:not(.sel):not(.win):after{background:linear-gradient(150deg,#282633,#191923 75%)}
+.hex.vacant:not(.sel):not(.win):before{background:conic-gradient(#423b54 0 60deg,#302e41 60deg 120deg,#1b1b26 120deg 180deg,#252331 180deg 240deg,#323143 240deg 300deg,#494158 300deg)}
+.hex:focus-visible {outline-offset:-5px}
+.hex.vacant:hover .gem,.hex.vacant:focus-visible .gem {transform:translateY(-2px) scale(1.34)}
+.hex .gem {transition:transform .22s ease-out,opacity .18s}
+.hex.sel .value img {animation:floatGem 3.1s ease-in-out infinite;animation-delay:calc(var(--seq) * -130ms)}
+.hex.sel .id {text-shadow:0 1px 3px #280a52}
+@keyframes floatGem{50%{transform:translateY(-2px) scale(1.24)}}
+.pools,.emission {background:linear-gradient(110deg,#191823,#14141b)}
+.pools a,.emission {transition:background-color .24s,box-shadow .24s}
+.pools img {transition:transform .28s ease}
+.pools a:hover img {transform:rotate(-7deg) scale(1.11)}
+.pools a:hover svg,.recent a:hover svg {transform:translate(2px,-2px)}
+.pools svg,.recent a svg {transition:transform .24s}
+.pools a:first-child {background:radial-gradient(ellipse at 8% 115%,#62309e3a,transparent 74%)}
+.payoutHint {font-size:11px;color:#b598db;margin-left:4px}
+.potSwap {display:grid;align-items:center;min-height:27px}
+.potSwap strong {grid-area:1/1;transition:opacity .2s,transform .2s}
+.potSwap .tokens {display:flex;gap:10px;flex-wrap:wrap;font-size:12px;opacity:0;transform:translateY(5px);color:#afacbe}
+.potSwap .tokens b {color:#ece6ff;font-family:var(--mono)}
+.motherLink:is(:hover,:focus-visible) .tokens {opacity:1;transform:none}
+.motherLink:is(:hover,:focus-visible) .cash {opacity:0;transform:translateY(-5px)}
+.pools .track,.track {height:6px}
+.track i {background:linear-gradient(90deg,#498276,#8ff1cf)}
+.pools a:nth-child(2) strong b {color:#e0fff3}
+.histogram i {transition:transform .22s;transform-origin:bottom}
+.emission:hover i {transform:scaleY(1.18)}
+.roundIntro {display:flex;align-items:center;gap:12px}
+.minerMark {width:49px;height:49px;stroke:none;color:#d0b3fc;flex:none;overflow:visible;filter:drop-shadow(0 3px 7px #9d5bf747)}
+.minerMark .tool {fill:#f4ecff;transform-origin:49px 62px;transition:transform .3s}
+.roundIntro:hover .tool,.settling .tool,.celebrate .tool {animation:dig .88s ease-in-out infinite}
+@keyframes dig{0%,100%{transform:rotate(-5deg)}34%{transform:rotate(-24deg)}60%{transform:rotate(20deg)}}
+.field {position:relative;background-image:radial-gradient(ellipse at center,#3f246633,transparent 70%),radial-gradient(#6e638629 .8px,transparent 1px)}
+.clock {width:72px}
+.clock b {font-size:16px}
+#lockLine:not([hidden]){display:flex;align-items:center;gap:8px;position:absolute;top:48%;left:50%;z-index:3;transform:translate(-50%,-50%);padding:11px 17px;border-radius:8px;background:#171321f7;border:1px solid #75589b;box-shadow:0 12px 44px #090311b0;color:#eee4ff;font-size:13px;white-space:nowrap;pointer-events:none}
+#lockLine i {width:13px;height:13px;border:2px solid #63467c;border-top-color:#e4caff;border-radius:50%;animation:orbit 1s linear infinite}
+.settling .clock path:first-child{stroke:#9076ba;stroke-dasharray:5 8;animation:tracing 1s linear infinite}
+.settling #honey {filter:saturate(.75);opacity:.75}
+#honey {transition:filter .25s,opacity .25s}
+@keyframes tracing{to{stroke-dashoffset:-26}}
+@keyframes orbit{to{transform:rotate(360deg)}}
+.hex.sweep{animation:shine .55s var(--delay) both}
+.hex.landed{animation:land 1.9s ease-out .48s;z-index:2}
+@keyframes land {0%,70%{background:#ffe897}15%{filter:brightness(1.9);transform:translateY(-5px) scale(1.05)}60%{filter:brightness(1.45)}}
+.primary:not(:disabled){background:linear-gradient(110deg,#d1b3ff,#b994fd);box-shadow:inset 0 1px #e6d7ff}
+.primary:not(:disabled):hover{transform:translateY(-1px);box-shadow:0 6px 18px #a879ff22}
+#reveal:not([hidden]){display:flex;align-items:center;gap:16px;position:fixed;bottom:28px;left:50%;transform:translateX(-50%);z-index:12;width:min(410px,calc(100% - 28px));padding:18px 20px;background:linear-gradient(115deg,#292039,#161620 85%);border:1px solid #74589e;border-radius:14px;box-shadow:0 16px 55px #000b}
+#reveal.celebrate {animation:rise .36s cubic-bezier(.2,.9,.35,1.2)}
+#reveal small,#reveal strong,#reveal a {display:block}
+#reveal small {color:#c7b8de}
+#reveal strong {font-size:18px;letter-spacing:-.6px;margin:2px 0}
+#reveal a {font-size:12px}
+#reveal button {margin-left:auto;align-self:flex-start;font-size:21px;padding:0 4px;border:none;background:none;color:#cac3da}
+#reveal .minerMark {width:65px;height:65px}
+@keyframes rise{from{translate:0 18px;opacity:0}}
+.burst {position:absolute;top:44%;left:56px;pointer-events:none}
+.burst i {position:absolute;width:5px;height:8px;background:#dfb2ff;clip-path:polygon(50% 0,100% 50%,50% 100%,0 50%);opacity:0;animation:shards 1.15s ease-out forwards}
+.burst i:nth-child(3n){background:#ffdd8e}
+.burst i:nth-child(3n+1){background:#7dfbcc}
+@keyframes shards {10%{opacity:1}65%{opacity:.9}100%{transform:translate(var(--dx),var(--dy)) rotate(170deg);opacity:0}}
+#motherHelp {display:block;margin:0 0 18px;line-height:1.55}
+.drawStage {display:flex;align-items:center;gap:14px;min-height:76px;margin:0 0 20px;background:#0d151a;border:1px solid #28373b;border-radius:10px;padding:11px 14px}
+.drawStage strong,.drawStage small {display:block}
+.drawStage strong {font-size:15px;color:#c9fbe9;overflow-wrap:anywhere}
+.drawStage button {font-size:12px;margin-left:auto;color:#9be9d3;border-color:#35524d;background:#192826;padding:6px 9px}
+.drawOrbit {display:grid;place-items:center;position:relative;width:50px;height:50px;flex:none;border-radius:50%;border:1px dashed #4e706b}
+.drawOrbit img {width:28px;height:28px;border-radius:7px}
+.drawOrbit i {position:absolute;width:6px;height:6px;background:#90e9cb;box-shadow:0 0 10px #64dbb482;top:-3px;border-radius:50%;transform-origin:3px 27px}
+.drawOrbit i:nth-child(3){rotate:120deg}
+.drawOrbit i:nth-child(4){rotate:240deg}
+.drawStage:is(.drawing,.counting) i {animation:orbit 5s linear infinite}
+.drawStage.drawing i {animation-duration:.85s}
+.drawStage.drawing img {animation:pop 1.1s ease infinite}
+.drawStage.paid .drawOrbit {animation:prize .9s ease}
+@keyframes prize{40%{transform:scale(1.15) rotate(-8deg);box-shadow:0 0 25px #72eabd99}70%{transform:scale(1.03) rotate(5deg)}}
+.quotes,.quotes>a,.quotes>span {display:flex;align-items:center;gap:7px}
+.quotes {gap:18px;margin-left:auto}
+.quotes>a,.quotes>span {color:#cfcdd9;white-space:nowrap;font-size:13px}
+.quotes img {width:18px;height:18px;border-radius:50%}
+.quotes b {color:#fff}
+.quotes small {font-size:11px;color:#a4a0b6}
+.quotes>a:hover b {color:#d0b5ff}
+footer>a {margin-left:0}
+
+[data-page=explore].sub {max-width:1160px}
+.subhead,.sub .ledgerNote {font-size:13px;color:var(--muted)}
+.ledger {overflow:hidden}
+.ledger .history-row {display:grid;grid-template-columns:.76fr 1fr 1.25fr 1.2fr 1.2fr .72fr 1.8fr;gap:12px;padding:18px 22px;align-items:center;font-size:14px;transition:background-color .18s}
+.ledger .history-row.headings {background:#1d1d27;color:#bcb9cc;font-weight:500;font-size:13px}
+.ledger .history-row span {display:flex;align-items:center;gap:6px;justify-content:flex-end;min-width:0;text-align:right;overflow-wrap:anywhere}
+.ledger .history-row span:nth-child(-n+2){justify-content:flex-start;text-align:left}
+.ledger .history-row img {width:16px;height:16px;border-radius:50%}
+.ledger a.history-row span:first-child b {color:#caa8ff}
+.ledger a.history-row span:nth-child(2) b{font-size:13px;padding:4px 9px;color:#e1caff;background:#2d243c;border-radius:6px}
+.ledger a.history-row span:last-child b{font-size:12px;color:#ada9bc;letter-spacing:-.03em}
+.ledger a.history-row:hover {background:#211c2d}
+.ledger a.history-row:hover span:first-child b {color:white}
+.ledger a.history-row:hover span:nth-child(2) b{background:#493160}
+#history .detail{margin-top:18px}
+@media(max-width:1060px) {
+  .ledger .history-row {gap:7px;padding:16px 14px;font-size:13px}
+  .ledger .history-row.headings {font-size:12px}
+  .ledger .history-row img{display:none}
+  footer .quotes {margin-left:0}
+  .payoutHint {display:none}
+}
+@media(max-width:870px){
+  .clock{width:57px}.clock b{font-size:13px}
+  .roundIntro{gap:6px}.roundIntro .minerMark{width:36px;height:36px}
+  #reveal:not([hidden]) {bottom:calc(86px + env(safe-area-inset-bottom))}
+  .quotes {order:-1;flex-basis:100%;justify-content:space-between;gap:8px;flex-wrap:wrap;border-bottom:1px solid var(--line);padding-bottom:14px}
+  .quotes>a,.quotes>span{margin:0;font-size:12px;gap:5px}
+  .quotes small {font-size:10px}
+  footer {gap:12px}
+  .ledger .history-row {font-size:12px;gap:6px}
+}
+@media(max-width:740px) {
+  .ledger .history-row.headings {display:none}
+  .ledger a.history-row {position:relative;grid-template-columns:repeat(3,minmax(0,1fr));grid-template-areas:"round winner miners" "dep hkt gem" "time time time";gap:14px 10px;padding:16px}
+  .ledger a.history-row:nth-child(2) {border-top:0}
+  .ledger a.history-row span {display:grid;text-align:left;justify-content:start;gap:5px}
+  .ledger a.history-row span:before {content:attr(data-key);color:#a6a3b6;font-size:11px;font-weight:500}
+  .ledger a.history-row span:nth-child(1){grid-area:round}
+  .ledger a.history-row span:nth-child(2){grid-area:winner}
+  .ledger a.history-row span:nth-child(3){grid-area:dep}
+  .ledger a.history-row span:nth-child(4){grid-area:hkt}
+  .ledger a.history-row span:nth-child(5){grid-area:gem}
+  .ledger a.history-row span:nth-child(6){grid-area:miners}
+  .ledger a.history-row span:nth-child(7){grid-area:time;display:flex;gap:10px;border-top:1px dashed #302d3b;padding-top:10px}
+  .ledger a.history-row span:nth-child(7):after{content:"↗";margin-left:auto;color:var(--accent)}
+  .ledger a.history-row span:nth-child(2) b{font-size:12px;padding:0;background:none;color:#ddbdff}
+  .ledger a.history-row span b {font-size:13px}
+  .ledger .history-row span:nth-child(4){text-align:left}
+}
+@media(max-width:620px){
+  .brand{font-size:21px;gap:7px}
+  .brand img{width:30px;height:30px}
+  .roundIntro .minerMark{width:26px;height:30px}
+  .roundIntro{gap:4px}
+  .roundIntro h1 {font-size:13px;white-space:nowrap}
+  .roundIntro #roundStatus{font-size:10px}
+  .potSwap{min-height:28px}
+  .potSwap .tokens {gap:0;line-height:1.25;flex-direction:column;font-size:10px}
+  .pools strong {font-size:13px}
+  .pools .cash small{font-size:9px}
+  .sub h1{font-size:26px}
+  .history-row {font-size:12px}
+  .heading input{width:90px}
+  #reveal .minerMark{width:46px;height:46px}
+  #reveal strong{font-size:15px}
+  .sub .prize-value {font-size:25px}
+  #lockLine:not([hidden]) {font-size:11px}
+  #drawCounter{font-size:12px}
+  .drawStage{gap:9px;padding:8px}
+  .drawStage button {padding:5px}
+}
+@media(max-width:390px){
+  .roundIntro .minerMark{display:none}
+  .clock{width:49px}.clock b{font-size:11px}
+  .quotes{gap:4px}
+  .quotes img {width:15px;height:15px}
+  .quotes>a,.quotes>span {gap:4px;font-size:11px}
+  .pools .cash b{font-size:12px}
+}
+@media(prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}
+}

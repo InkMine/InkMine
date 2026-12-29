@@ -6,9 +6,22 @@
     <meta name="color-scheme" content="dark" />
     <title>Mine · InkMine</title>
     <link rel="icon" href="./assets/favicon.png" />
-    <link rel="stylesheet" href="./styles.css?v=3" />
+    <link rel="preload" href="./assets/spacegrotesk.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="./assets/ibmplexmono.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="stylesheet" href="./styles.css?v=4" />
   </head>
   <body>
+    <svg class="sprites" aria-hidden="true" width="0" height="0">
+      <defs>
+        <g id="pitMiner">
+          <path d="M20 43Q10 41 18 32Q22 28 22 20Q22 16 29 15L39 13L46 5Q52 0 57 6L73 27L65 39Q44 30 20 40Z" fill="currentColor"/>
+          <ellipse cx="29" cy="25" rx="5" ry="7" fill="#241534"/><ellipse cx="29" cy="25" rx="3" ry="5" fill="#fff4bf"/>
+          <path d="M26 42L30 41Q31 55 37 54Q55 53 70 39L78 30Q82 46 74 57Q61 71 65 90Q65 97 60 96Q55 95 57 83C60 63 46 62 49 80Q51 88 45 87Q41 87 43 78C46 66 38 65 37 74Q35 80 32 77Q30 75 32 70Q34 64 30 57Q25 50 26 42" fill="currentColor"/>
+          <path d="M10 61L23 70L34 87ZM7 73L18 78L30 90ZM74 74L96 56L82 79L69 92ZM78 85L94 77L86 88L71 95Z" fill="#a67dff"/>
+        </g>
+        <path id="axe" d="M56 5Q70 4 82 12L85 10L90 14L88 17Q97 27 96 37Q91 24 85 21L54 64Q49 70 45 63Q48 65 51 61L81 18Q72 9 56 5Z"/>
+      </defs>
+    </svg>
     <header>
       <div class="top">
         <a class="brand" href="#mine"><img src="./assets/inkmine-icon.png" alt="" />InkMine</a>
@@ -52,15 +65,16 @@
       <section data-page="mine">
         <div class="mine-layout">
           <div class="pools box">
-            <a href="#prize/motherlode"
-              ><img src="./assets/gem-icon.png" alt="" />
-              <div>
-                Motherlode<strong
-                  ><b id="motherlode">—</b> GEM <small>+ <b id="motherlodeHkt">—</b> HKT</small></strong
-                >
+            <a href="#prize/motherlode" class="motherLink" aria-describedby="motherHelp">
+              <img src="./assets/gem-icon.png" alt="" />
+              <div>Motherlode <span class="payoutHint">80% reward</span>
+                <div class="potSwap">
+                  <strong class="cash"><b id="rewardValue">—</b> <small>test USDC</small></strong>
+                  <strong class="tokens"><span><b id="motherlodeHkt">—</b> HKT</span><span><b id="motherlode">—</b> GEM</span></strong>
+                </div>
               </div>
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 18 18 6M7 6h11v11" /></svg
-            ></a>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 18 18 6M7 6h11v11"/></svg>
+            </a>
             <a href="#prize/quotron"
               ><img src="./assets/quotron-icon.png" alt="" />
               <div>
@@ -81,9 +95,9 @@
           ></a>
           <div class="arena">
             <div class="score">
-              <div>
-                <h1 id="roundLabel">Round —</h1>
-                <span id="roundStatus">Offline</span>
+              <div class="roundIntro">
+                <svg class="minerMark" viewBox="0 0 100 100" aria-hidden="true"><use href="#pitMiner"/><use class="tool" href="#axe"/></svg>
+                <div><h1 id="roundLabel">Round —</h1><span id="roundStatus">Offline</span></div>
               </div>
               <div class="volume">
                 <strong><img src="./assets/usdc.svg" alt="" /><b id="volume">—</b></strong
@@ -100,7 +114,7 @@
                 <b id="timer">--:--</b>
               </div>
             </div>
-            <div class="field"><div id="honey" aria-label="Choose mining tiles"></div></div>
+            <div class="field"><div id="lockLine" role="status" hidden><i></i><span id="lockText">Confirming round</span></div><div id="honey" aria-label="Choose mining tiles"></div></div>
             <div class="board-tools">
               <button id="random">
                 <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -236,7 +250,7 @@
       </section>
       <section data-page="explore" hidden class="sub">
         <div class="heading">
-          <h1>Explore</h1>
+          <div><h1>Explore</h1><span class="subhead">Settled rounds &amp; refunds</span></div>
           <form id="lookup">
             <input type="text" inputmode="numeric" aria-label="Round number" placeholder="Round #" /><button>
               Go
@@ -244,16 +258,18 @@
           </form>
         </div>
         <div id="history"></div>
+        <p class="ledgerNote">Winner is the drawn tile. Earnings include Motherlode payouts. Time is shown in your local time zone.</p>
       </section>
       <section data-page="prize" hidden class="sub">
         <h1>Prize</h1>
         <div class="duo">
           <article id="motherPrize" class="box panel">
             <h2><img src="./assets/gem-icon.png" alt="" /> Motherlode</h2>
-            <div class="prize-value"><b id="potGem">—</b> GEM</div>
-            <div class="bonus">+ <b id="potHkt">—</b> HKT</div>
+            <div class="prize-value"><b id="prizeValue">—</b> <small>test USDC reward</small></div>
+            <div class="bonus"><b id="potHkt">—</b> HKT &nbsp;+&nbsp; <b id="potGem">—</b> GEM in pool</div>
+            <small id="motherHelp">Estimated payout at the test swap rates, based on 80% of the current balances.</small>
             <div class="row"><span>Chance per round</span><b id="odds">—</b></div>
-            <div class="row"><span>Current round</span><b id="motherResult">—</b></div>
+            <div class="row"><span>Last result</span><b id="motherResult">—</b></div>
             <p>
               On a hit, miners on the winning tile share 80% of each pool by USDC deployed. The other 20%
               rolls over. An empty winning tile keeps both pools intact.
@@ -271,6 +287,11 @@
             <h2><img src="./assets/quotron-icon.png" alt="" /> QUOTRON draw</h2>
             <div class="prize-value"><b id="drawBal">—</b> <small>QUOTRON in vault</small></div>
             <div class="track"><i id="prizeFill"></i></div>
+            <div id="drawStage" class="drawStage">
+              <div class="drawOrbit" aria-hidden="true"><img src="./assets/quotron-icon.png" alt=""/><i></i><i></i><i></i></div>
+              <div><small id="drawPhase">QUOTRON</small><strong id="drawCounter">—</strong></div>
+              <button id="replayDraw" hidden>Replay</button>
+            </div>
             <div class="row"><span>Draw status</span><b id="drawStatus">—</b></div>
             <div class="row"><span>Draw</span><b id="epoch">—</b></div>
             <div class="row"><span>Entered / total Power</span><b id="entered">—</b></div>
@@ -390,13 +411,23 @@
       </section>
     </main>
     <footer>
-      <span id="modeBadge">Offline</span><span id="footerNote">Test assets only</span
-      ><span id="archives" hidden>
+      <span id="modeBadge">Offline</span><span id="footerNote">Test assets only</span>
+      <div class="quotes" aria-label="Token prices">
+        <a id="hktQuote" href="https://www.hookit.fun/docs" target="_blank" rel="noopener"><img src="./assets/hkt-icon.png" alt=""/>HKT <b id="hktPrice">—</b><small id="hktSource">Ink</small></a>
+        <span id="gemQuote"><img src="./assets/gem-icon.png" alt=""/>GEM <b id="gemPrice">—</b><small>Test USDC</small></span>
+      </div>
+      <span id="archives" hidden>
         <label for="seasons">Test history</label>
         <select id="seasons" aria-label="Test season"></select>
         <button id="resetSeason" hidden>Reset test</button>
       </span><a href="#about">How to play</a>
     </footer>
+    <aside id="reveal" aria-live="polite" hidden>
+      <div class="burst" aria-hidden="true"></div>
+      <svg class="minerMark" viewBox="0 0 100 100" aria-hidden="true"><use href="#pitMiner"/><use class="tool" href="#axe"/></svg>
+      <div><small id="resultType"></small><strong id="resultValue"></strong><a id="resultLink" href="#explore">View round ↗</a></div>
+      <button id="dismissResult" aria-label="Dismiss result">×</button>
+    </aside>
     <dialog id="autoDialog" aria-labelledby="autoTitle">
       <h2 id="autoTitle">Start AutoMiner?</h2>
       <p id="autoSummary"></p>
@@ -413,6 +444,6 @@
     </dialog>
     <p id="toast" role="status" hidden></p>
     <script src="./vendor/ethers.umd.min.js"></script>
-    <script type="module" src="./app.js?v=3"></script>
+    <script type="module" src="./app.js?v=4"></script>
   </body>
 </html>
