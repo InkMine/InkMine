@@ -170,6 +170,82 @@ function share(a, b) {
   if (!b || !a) return "0%";
   return label(Number((a * 1000000n) / b) / 10000, 4) + "%";
 }
+const AUTO_ABI = [
+  "function plan(address) view returns(uint8[] tiles,uint256 cost,uint256 last,uint256 remaining,uint256 total)",
+  "function start(uint256,uint8[],uint256,uint256)",
+  "function stop()",
+];
+let autoMode = false;
+const roundsInput = $("autoRounds");
+function planRounds() {
+  if (!autoMode) return 1;
+  const n = Number(roundsInput.value);
+  return /^\d+$/.test(roundsInput.value) && n >= 2 && n <= 100 ? n : 0;
+}
+const money = value => usdc(value).replace(/\.0$/, "");
+const tileNames = values => values.map(i=>"#"+number(Number(i)+1)).join(" · ");
+function renderPlan(s, cost, pending) {
+  const plan = s?.plan;
+  const running = !!plan?.remaining;
+  if (running || s?.archive) autoMode = false;
+  const rounds = planRounds();
+  $("mineMode").hidden = !!s?.archive;
+  $("manualMode").disabled = pending;
+  $("autoMode").disabled = pending || running;
+  $("autoMode").setAttribute("aria-pressed", String(autoMode));
+  $("manualMode").setAttribute("aria-pressed", String(!autoMode));
+  $("autoSetup").hidden = !autoMode;
+  roundsInput.disabled = pending;
+  $("autoError").hidden = !autoMode || !!rounds;
+  roundsInput.setAttribute("aria-invalid", String(!rounds));
+  for (const b of document.querySelectorAll("[data-rounds]")) {
+    b.disabled = pending;
+    b.setAttribute("aria-pressed", String(Number(b.dataset.rounds) === rounds));
+  }
+  set("autoCost", money(cost) + " USDC");
+  set("totalName", autoMode ? "Plan budget" : "Total");
+  set("total", rounds ? money(cost * BigInt(rounds)) : "—");
+  $("autoRunning").hidden = !running;
+  if (running) {
+    const played = plan.total - plan.remaining;
+    set("autoStatus", s.archive ? "AutoMiner · Archived" : "AutoMiner · Running");
+    set("autoProgress", played + " / " + plan.total + " rounds");
+    $("autoMeter").max = Number(plan.total);
+    $("autoMeter").value = Number(played);
+    set("autoPosition", money(plan.cost) + " USDC per round · Last #" + plan.last);
+    set("autoTileList", tileNames(plan.tiles));
+    set("autoRemaining", money(plan.cost * plan.remaining) + " USDC left");
+    $("stopAuto").disabled = pending;
+  }
+  return rounds;
+}
+$("autoMode").onclick = () => { autoMode = true; render(); };
+$("manualMode").onclick = () => { autoMode = false; render(); };
+roundsInput.oninput = render;
+roundsInput.onfocus = () => roundsInput.select();
+for (const b of document.querySelectorAll("[data-rounds]"))
+  b.onclick = () => { roundsInput.value = b.dataset.rounds; render(); };
+$("stopAuto").onclick = () => {
+  if (!state?.plan?.remaining || stale || busy) return;
+  transact(session => session.auto.stop(), "Stopped · Unspent USDC returned to your wallet");
+};
+function reviewAuto() {
+  if (!autoMode || !state?.account || !state.canDeploy || !planRounds() || !selected.size || busy || stale) return;
+  const session = chain, id = state.roundId, periods = planRounds();
+  const cost = perTile() * BigInt(selected.size);
+  const dialog = $("autoDialog");
+  set("autoSummary", money(cost * BigInt(periods)) + " USDC · " + periods + " rounds starting at #" + id);
+  set("autoDetail", money(perTile()) + " USDC per tile · " + tileNames([...selected].sort((a,b)=>a-b)));
+  dialog.returnValue = "";
+  dialog.onclose = () => {
+    if (dialog.returnValue !== "start" || session !== chain || !autoMode || busy || stale) return;
+    if (state.roundId !== id || !clock || clock.end <= performance.now())
+      return toast("Round changed. Review the plan again.");
+    deploy();
+  };
+  dialog.showModal();
+}
+
 function render() {
   const s = state;
   renderBoard();
@@ -192,7 +268,6 @@ function render() {
   set("count", selected.size);
   $("all").setAttribute("aria-pressed",String(selected.size === 25));
   set("all", selected.size === 25 ? "Deselect all" : "Select all");
-  set("total", usdc(total).replace(/\.0$/, ""));
   set("usdcBalance", logged ? label(usdc(s.balance)) : "—");
   set("modeBadge", s?.mode || "Offline");
   set("accountLine", logged ? shortAddr(s.account) : "Connect wallet");
@@ -264,20 +339,22 @@ function render() {
   });
   $("amtMax").disabled = !logged || pending;
   $("stakeAmtMax").disabled = !logged || pending;
-  const insufficient = logged && total > s.balance;
+  const periods = renderPlan(s,total,pending);
+  const insufficient = logged && total * BigInt(periods) > s.balance;
+  const alreadyRan = autoMode && logged && s.plan?.last > 0n && s.plan.last === BigInt(s.roundId);
   set(
     "deploy",
     pending
       ? "Please wait…"
       : !logged
         ? "Connect wallet"
-        : !s.canDeploy
+        : !s.canDeploy || alreadyRan
           ? "Waiting for next round"
           : insufficient
             ? "Insufficient USDC"
-            : "Deploy USDC",
+            : autoMode ? "Start AutoMiner" : "Deploy USDC",
   );
-  $("deploy").disabled = pending || (logged && (!s.canDeploy || !total || insufficient));
+  $("deploy").disabled = pending || (logged && (!s.canDeploy || !total || !periods || alreadyRan || insufficient));
   $("claim").disabled =
     pending || !logged || s.processing || ![s.usdcClaim, s.unrefined, s.hktClaim].some((n) => Number(n) > 0);
   set("stakeBtn", logged ? "Stake" : "Connect wallet");
@@ -325,11 +402,30 @@ let publicRPC, stale = false, lastGood = 0, failures = 0, clock, boundary = "";
 const readRPC = (d) => {
   if (!publicRPC) {
     const req = new E.FetchRequest(d.rpcUrl);
-    req.timeout = 8000;
+    req.timeout = 5000;
     publicRPC = new E.JsonRpcProvider(req, Number(d.chainId), { staticNetwork: true });
   }
   return publicRPC;
 };
+
+// Only read requests may fail over. All signatures stay with the injected wallet.
+async function publicRead(d, read) {
+  const current = readRPC(d);
+  try { return await read(current); }
+  catch (error) {
+    if (Number(d.chainId) !== 763373 || error.code === "CALL_EXCEPTION") throw error;
+    if (current !== publicRPC) return read(publicRPC);
+    const secondary = "https://rpc-qnd-sepolia.inkonchain.com";
+    const url = current._getConnection().url.startsWith(secondary) ? d.rpcUrl : secondary;
+    const req = new E.FetchRequest(url);
+    req.timeout = 5000;
+    const other = new E.JsonRpcProvider(req, 763373, {staticNetwork:true});
+    if (BigInt(await other.send("eth_chainId", [])) !== INK_SEPOLIA_CHAIN_ID) throw Error("Wrong test network");
+    const value = await read(other);
+    publicRPC = other;
+    return value;
+  }
+}
 
 async function batch(session, calls) {
   if (!calls.length) return [];
@@ -338,8 +434,9 @@ async function batch(session, calls) {
   const mc = new E.Contract("0xcA11bde05977b3631167028862bE2a173976CA11",
     ["function aggregate3((address target,bool allowFailure,bytes callData)[] calls) payable returns ((bool success,bytes returnData)[])"],
     readRPC(session.deployment));
-  const results = await mc.aggregate3.staticCall(calls.map(([c, method, ...args]) =>
-    [c.target, false, c.interface.encodeFunctionData(method, args)]));
+  const data = calls.map(([c, method, ...args]) =>
+    [c.target, false, c.interface.encodeFunctionData(method, args)]);
+  const results = await publicRead(session.deployment, rpc=>mc.connect(rpc).aggregate3.staticCall(data));
   return results.map((r,i) => {
     const [c, method] = calls[i];
     const decoded = c.interface.decodeFunctionResult(method, r.returnData);
@@ -349,21 +446,26 @@ async function batch(session, calls) {
 
 async function chooseSeason(d) {
   if (!d.ready || !d.registry) return d;
+  const network = await publicRead(d,rpc=>rpc.send("eth_chainId",[]));
+  if (BigInt(network) !== INK_SEPOLIA_CHAIN_ID) throw Error("Wrong test network");
   const rpc = readRPC(d);
-  if (BigInt(await rpc.send("eth_chainId", [])) !== INK_SEPOLIA_CHAIN_ID) throw Error("Wrong test network");
   const registry = new E.Contract(d.registry, registryABI, rpc);
+  const v2 = new E.Contract("0x76cc80A2143597Db8719CFF4359B79cD41a43Ee8",registryABI,rpc);
   const ctx = {deployment:d};
-  const [latest, operator] = await batch(ctx, [[registry,"season"],[registry,"operator"]]);
+  const [latest, operator, oldCount] = await batch(ctx, [[registry,"season"],[registry,"operator"],[v2,"season"]]);
   const requested = query.get("season");
   const legacy = requested === "v1";
+  const previous = /^v2-\d+$/.test(requested) ? Number(requested.slice(3)) : 0;
+  const isV2 = previous > 0 && previous <= Number(oldCount);
   const index = Number(requested);
-  const season = Number.isSafeInteger(index) && index > 0 && index <= Number(latest) ? index : Number(latest);
-  const archive = legacy || season !== Number(latest);
+  const season = isV2 ? previous : Number.isSafeInteger(index) && index > 0 && index <= Number(latest) ? index : Number(latest);
+  const archive = legacy || isV2 || season !== Number(latest);
   const menu = $("seasons");
   menu.replaceChildren(new Option("Live · Season " + latest, ""));
   for (let i = Number(latest)-1; i > 0; i--) menu.add(new Option("Season " + i, i));
+  for (let i = Number(oldCount); i > 0; i--) menu.add(new Option("V2 · Season " + i, "v2-" + i));
   menu.add(new Option("Original V1", "v1"));
-  menu.value = legacy ? "v1" : archive ? String(season) : "";
+  menu.value = legacy ? "v1" : isV2 ? "v2-" + previous : archive ? String(season) : "";
   menu.onchange = () => location.assign((menu.value ? "?season=" + menu.value : "./") + "#mine");
   $("archives").hidden = false;
   $("archiveNote").hidden = !archive;
@@ -374,11 +476,13 @@ async function chooseSeason(d) {
     if (old.mine.toLowerCase() !== "0x4400c5c045909dbf49f1c573b13491732bbbdd41") throw Error("Wrong V1");
     return {...old, legacy, archive};
   }
-  const mine = await registry.mines(season);
+  const source = isV2 ? v2 : registry;
+  const [mine] = await batch(ctx,[[source,"mines",season]]);
   const fields = {usdc:"usdc",gameToken:"gameToken",hkt:"hkt",quotron:"quotron",vault:"prizeVault",swap:"swapAdapter",verifier:"verifier"};
+  if (!isV2) fields.autoMiner = "autoMiner";
   const contract = new E.Contract(mine,Object.values(fields).map(m=>"function "+m+"() view returns(address)"),rpc);
   const values = await batch(ctx,Object.values(fields).map(m=>[contract,m]));
-  return {...d,...Object.fromEntries(Object.keys(fields).map((key,i)=>[key,values[i]])),mine,season,operator,archive};
+  return {...d,registry:source.target,autoMiner:null,...Object.fromEntries(Object.keys(fields).map((key,i)=>[key,values[i]])),mine,season,operator,archive};
 }
 
 function calibrate(session, id, deadline, now, received, duration, active, processing) {
@@ -481,7 +585,7 @@ async function connectLocal(deployment) {
     throw new Error("Connect an injected wallet for this network");
   }
   const ethers = window.ethers;
-  const abi = await (await fetch("./abi/InkGridMine.json?v=2")).json();
+  const abi = await (await fetch("./abi/InkGridMine.json?v=3")).json();
   const provider = new ethers.JsonRpcProvider(deployment.rpcUrl);
   if ((await provider.getNetwork()).chainId !== LOCAL_CHAIN_ID) throw new Error("Local RPC chain mismatch");
   await provider.getBlockNumber();
@@ -496,6 +600,7 @@ async function connectLocal(deployment) {
   );
   const usdc = new ethers.Contract(deployment.usdc, USDC_ABI, wallet);
   const gem = new ethers.Contract(deployment.gameToken, GEM_ABI, wallet);
+  deployment.autoMiner = await mine.autoMiner();
   chain = { ethers, provider, wallet, mine, vault, usdc, gem, deployment, kind: "local miner" };
 }
 
@@ -503,7 +608,7 @@ async function connectInjected(deployment) {
   assertPlayableDeployment(deployment);
   if (!window.ethereum) throw new Error("No injected wallet");
   const ethers = window.ethers;
-  const abi = await (await fetch("./abi/InkGridMine.json?v=2")).json();
+  const abi = await (await fetch("./abi/InkGridMine.json?v=3")).json();
   let provider = new ethers.BrowserProvider(window.ethereum);
   await provider.send("eth_requestAccounts", []);
   const expected = BigInt(deployment.chainId);
@@ -539,6 +644,7 @@ async function connectInjected(deployment) {
     throw new Error("Wallet network does not match deployment");
   const signer = await provider.getSigner();
   const mine = new ethers.Contract(deployment.mine, abi, signer);
+  if (expected === LOCAL_CHAIN_ID) deployment.autoMiner = await mine.autoMiner();
   const vault = new ethers.Contract(
     deployment.vault,
     ["function quotronBalance() view returns (uint256)"],
@@ -602,7 +708,12 @@ async function refreshChain() {
       if (d.mock) calls.push([session.usdc,"faucetUsed",account]);
       if (showBoard) calls.push([mine,"getMinerTileDeploys",roundId,account],[mine,"minerRoundDeploy",roundId,account]);
     }
+    if (hasWallet && d.autoMiner) {
+      session.auto ??= new E.Contract(d.autoMiner,AUTO_ABI,wallet);
+      calls.push([session.auto,"plan",account]);
+    }
     const values = await batch(session, calls);
+    const plan = session.auto ? values.pop() : null;
     const totalWeight = values.shift();
     const [totals,counts,players=0n,volume=0n] = showBoard ? values.splice(0,4) : [];
     const [settled,winning,motherHit] = showResult ? values.splice(0,3) : [];
@@ -623,7 +734,7 @@ async function refreshChain() {
     state = {
       mode: session.deployment.environment === "ink-sepolia" ? "Ink Sepolia" : "Anvil",
       roundId: displayId ? displayId.toString() : "—",
-      status, active:roundOpen, archive:d.archive, lastPlayed:Number(roundId),
+      plan, status, active:roundOpen, archive:d.archive, lastPlayed:Number(roundId),
       operator: !!(d.registry && !d.archive && hasWallet && account.toLowerCase() === d.operator.toLowerCase()),
       resetReady: !roundOpen && !jackpotOpen && !processing && !buys && !allocating,
       winningIndex: settled ? Number(winning) : -1,
@@ -745,20 +856,30 @@ async function deploy() {
     const session = chain, expected = BigInt(state.roundId);
     if (!state.canDeploy || stale || !clock || clock.end <= performance.now()) throw Error("Wait for the new round");
     const tiles = [...selected].sort((a, b) => a - b);
-    const value = chain.ethers.parseUnits(per, USDC_DECIMALS) * BigInt(tiles.length);
+    const periods = planRounds(), automatic = autoMode;
+    const unit = chain.ethers.parseUnits(per, USDC_DECIMALS);
+    const value = unit * BigInt(tiles.length) * BigInt(periods);
+    if (!periods || value > state.balance || (automatic && (!session.auto || state.plan?.remaining)))
+      throw Error("Review your budget and active plan");
+    const spender = automatic ? session.auto.target : session.deployment.mine;
     const account = chain.account || chain.wallet.address || (await chain.wallet.getAddress());
-    const allowance = await session.usdc.allowance(account, session.deployment.mine);
+    const allowance = await session.usdc.allowance(account, spender);
     if (chain !== session) throw Error("Wallet changed");
     if (allowance !== value) {
-      const approveTx = await session.usdc.approve(session.deployment.mine, value);
+      const approveTx = await session.usdc.approve(spender, value);
       await approveTx.wait();
     }
     if (session !== chain || !clock || clock.end <= performance.now() || expected !== BigInt(state.roundId))
       throw Error("Round changed. Check the board before deploying again.");
-    const tx = await session.mine.deployForRound(expected, tiles, value);
+    const tx = automatic
+      ? await session.auto.start(expected, tiles, unit, periods)
+      : await session.mine.deployForRound(expected, tiles, value);
     await tx.wait();
-    selected.clear();
-    toast("Deployed");
+    if (session === chain) {
+      selected.clear();
+      autoMode = false;
+      toast(automatic ? "AutoMiner started · First round entered" : "Deployed");
+    }
   } catch (err) {
     toast(err.shortMessage || err.message);
   } finally {
@@ -900,7 +1021,7 @@ $("random").onclick = () => {
 };
 $("random").title = "Shuffle your selection, or pick five tiles";
 $("amtMax").onclick = () => {
-  amtInput.value = usdc(state.balance / BigInt(selected.size || 1));
+  amtInput.value = usdc(state.balance / BigInt(selected.size || 1) / BigInt(planRounds() || 1));
   render();
 };
 $("stakeAmtMax").onclick = () => {
@@ -915,7 +1036,7 @@ for (const b of document.querySelectorAll("[data-amount]"))
     amtInput.value = b.dataset.amount;
     render();
   };
-$("deploy").onclick = () => (state?.account ? deploy() : connect());
+$("deploy").onclick = () => (state?.account ? autoMode ? reviewAuto() : deploy() : connect());
 $("claim").onclick = claimAll;
 $("stakeBtn").onclick = () => (state?.account ? stakeGem() : connect());
 $("unstakeBtn").onclick = unstakeGem;
@@ -1240,7 +1361,7 @@ async function boot() {
       const provider = readRPC(deployment);
       if ((await provider.getNetwork()).chainId !== BigInt(deployment.chainId))
         throw Error("Network mismatch");
-      const abi = await (await fetch("./abi/InkGridMine.json?v=2")).json();
+      const abi = await (await fetch("./abi/InkGridMine.json?v=3")).json();
       if (chain || connecting) return;
       chain = {
         ethers: E,
