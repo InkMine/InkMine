@@ -64,7 +64,7 @@ library InkGridConfig {
     uint256 internal constant EMISSION_T7_RATE = 0.21357421875 ether;
     uint256 internal constant EMISSION_T8_RATE = 0.1601806640625 ether;
 
-    uint256 internal constant DEFAULT_ROUND_BLOCKS = 30; // ~60s if blocks are ~2s
+    uint256 internal constant DEFAULT_ROUND_BLOCKS = 60; // One second per block on Ink.
     uint256 internal constant DEFAULT_REVEAL_TIMEOUT = 256;
     uint256 internal constant STREAK_CAP = 100;
     uint256 internal constant STREAK_SKIP_KEEP = 2; // skipping up to 2 rounds keeps the streak

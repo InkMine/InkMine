@@ -60,6 +60,26 @@ async function serviceBuys(allocating) {
 const registry = deployment.registry && new ethers.Contract(deployment.registry,
   ["function season() view returns(uint256)", "function mines(uint256) view returns(address)"], provider);
 let currentSeason = 0n;
+let auto;
+async function attachAuto(target) {
+  if (chainId !== 31337 && !deployment.autoMiner) return; // Archived registries
+  const candidate = new ethers.Contract(await target.autoMiner(), [
+    "function mine() view returns(address)", "function due() view returns(uint256,uint256)",
+    "function run(uint256,uint256)"
+  ],wallet);
+  if (await candidate.mine() !== ethers.getAddress(target.target)) throw Error("AutoMiner mine mismatch");
+  auto = candidate;
+}
+if (!registry) await attachAuto(mine);
+
+async function serviceAuto() {
+  if (!auto) return false;
+  const [id] = await auto.due();
+  if (id === 0n) return false;
+  await send(auto.run(id,3));
+  console.log("AutoMiner batch confirmed in round",id.toString());
+  return true;
+}
 async function followSeason() {
   if (!registry) return;
   const latest = await registry.season();
@@ -69,6 +89,7 @@ async function followSeason() {
       ethers.getAddress(await next.owner()) !== ethers.getAddress(deployment.registry)) throw Error("Season mismatch");
   const [hkt,quotron,gameToken] = await Promise.all([next.hkt(),next.quotron(),next.gameToken()]);
   Object.assign(deployment,{hkt,quotron,gameToken});
+  await attachAuto(next);
   mine = next;
   nextBuys = 0;
   wallet.reset();
@@ -101,9 +122,12 @@ async function tick() {
   // Independent work queues. A deferred proof must never prevent refunds, draws or swaps.
   if (processing) await attempt(() => send(mine.processSettlement()));
   else if (round) await attempt(() => resolve(round, now, false));
+  // A successful settlement may have just opened a new window.
+  let ran = false;
+  await attempt(async () => { ran = await serviceAuto(); });
   if (draw) await attempt(() => resolve(draw, now, true));
   if (allocating || buys) await attempt(() => serviceBuys(allocating));
-  if (processing || allocating) return 1000;
+  if (processing || allocating || ran) return 1000;
   const next = Math.min(...[round, draw].filter(Boolean).map(beaconTime));
   return Math.min(10000, Math.max(2000, (next - now) * 1000));
 }

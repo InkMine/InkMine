@@ -6,7 +6,7 @@
     <meta name="color-scheme" content="dark" />
     <title>Mine · InkMine</title>
     <link rel="icon" href="./assets/favicon.png" />
-    <link rel="stylesheet" href="./styles.css?v=2" />
+    <link rel="stylesheet" href="./styles.css?v=3" />
   </head>
   <body>
     <header>
@@ -47,7 +47,7 @@
       </div>
     </header>
     <main>
-      <div id="archiveNote" hidden>Archived test season · Claims and unstaking are available. <a href="./">Back to live mine ↗</a></div>
+      <div id="archiveNote" hidden>Archived test season · You can claim, unstake and stop old plans. <a href="./">Back to live mine ↗</a></div>
       <div id="chainBanner" role="status" hidden></div>
       <section data-page="mine">
         <div class="mine-layout">
@@ -125,6 +125,19 @@
                     <path d="M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 11v6m0-10v.5" /></svg
                 ></a>
               </h2>
+              <section id="autoRunning" aria-label="Active AutoMiner plan" hidden>
+                <div class="row"><b id="autoStatus">AutoMiner</b><span id="autoProgress"></span></div>
+                <progress id="autoMeter" value="0" max="1" aria-label="Rounds entered"></progress>
+                <div id="autoPosition"></div>
+                <div id="autoTileList"></div>
+                <div class="row"><span id="autoRemaining"></span><button id="stopAuto">Stop &amp; refund</button></div>
+              </section>
+              <div id="mineMode" role="group" aria-label="Mining mode">
+                <button id="manualMode" aria-pressed="true">Manual</button>
+                <button id="autoMode" aria-pressed="false">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11a9 9 0 0 1 15-6l3 3m0-5v5h-5M21 13a9 9 0 0 1-15 6l-3-3m0 5v-5h5"/></svg>AutoMiner
+                </button>
+              </div>
               <div class="row">
                 <label for="amt">Per tile</label><span>Balance <b id="usdcBalance">—</b></span>
               </div>
@@ -149,8 +162,19 @@
                 <span>Tiles <button id="all">Select all</button></span><button id="minus" aria-label="Remove a tile">−</button><b id="count">0</b
                 ><button id="plus" aria-label="Add a tile">+</button>
               </div>
+              <div id="autoSetup" hidden>
+                <div class="row"><label for="autoRounds">Rounds</label>
+                  <div class="roundChoices">
+                    <button data-rounds="5">5</button><button data-rounds="10">10</button><button data-rounds="25">25</button>
+                    <input id="autoRounds" inputmode="numeric" aria-label="Custom round count" value="10" maxlength="3" autocomplete="off"/>
+                  </div>
+                </div>
+                <small id="autoError" role="status" hidden>Enter 2 to 100 whole rounds.</small>
+                <div class="row"><span>Per round</span><b id="autoCost">0 USDC</b></div>
+                <small>Same tiles each round, even with this tab closed. Stop to refund unused USDC.</small>
+              </div>
               <div class="row total">
-                <span>Total</span
+                <span id="totalName">Total</span
                 ><strong><img src="./assets/usdc.svg" alt="" /><b id="total">—</b> USDC</strong>
               </div>
               <button id="deploy" class="primary">Connect wallet</button>
@@ -286,9 +310,13 @@
               <p>Connect a wallet on Ink Sepolia. Keep test ETH for gas and use <b>Get 100 test USDC</b> on <a href="#mine">Mine</a>. All tokens here are test assets.</p>
               <ol><li>Select one or more tiles. The input amount applies to <b>each</b> tile. Selecting three at 2 USDC costs 6 USDC.</li>
               <li>Check the total. Approve the required USDC if prompted, then confirm Deploy. Only a confirmed Deploy enters the round.</li>
-              <li>A new window opens every 30 seconds on an idle board. Joining halfway through leaves only the remaining time. Empty windows cost no gas, issue no GEM and do not count toward streaks or Explore history. After a played round, the next window starts when settlement finishes.</li>
+              <li>A new window opens every 60 seconds on an idle board. Joining halfway through leaves only the remaining time. Empty windows cost no gas, issue no GEM and do not count toward streaks or Explore history. After a played round, the next window starts when settlement finishes.</li>
               <li>Open <a href="#explore">Explore</a> for the result, then claim your balances on Mine. Network fees are separate.</li></ol>
               <div class="example"><b>Two miners on tile 07</b><p>You deployed 2 USDC. Another miner put in 6. If 07 wins, your 25% share earns 0.25 GEM from a 1 GEM miner reward, plus your share of HKT. Your USDC return on tile 07 is 1.98.</p></div>
+              <h3>AutoMiner</h3>
+              <p>Choose tiles and the USDC per tile, then set 2–100 rounds. For example, three tiles at 0.5 USDC for ten rounds require 15 USDC up front. The first entry must land in the displayed round. Later entries use the same tiles and amount. Manual entries are separate.</p>
+              <p>The keeper can run the plan while you are offline. Each successful entry counts once. Missed windows cost nothing and do not count. A voided entry counts as played and its USDC becomes claimable under Rewards. Rewards and Power go to your wallet under the usual rules.</p>
+              <p>Stop &amp; refund returns unused USDC when your transaction confirms. A completed entry stays in its round. After a test reset, select the old season in Test history to recover any unused budget.</p>
             </article>
             <article id="help-fees">
               <h2>02 &nbsp; Where the USDC goes</h2>
@@ -369,15 +397,22 @@
         <button id="resetSeason" hidden>Reset test</button>
       </span><a href="#about">How to play</a>
     </footer>
+    <dialog id="autoDialog" aria-labelledby="autoTitle">
+      <h2 id="autoTitle">Start AutoMiner?</h2>
+      <p id="autoSummary"></p>
+      <p id="autoDetail"></p>
+      <p>The full budget goes into the AutoMiner contract. The first entry is immediate. The keeper enters later rounds without further signatures. Stop to recover any unspent balance.</p>
+      <form method="dialog" class="actions"><button value="cancel">Cancel</button><button value="start" class="primary">Confirm plan</button></form>
+    </dialog>
     <dialog id="resetDialog" aria-labelledby="resetTitle">
       <h2 id="resetTitle">Start a fresh test season?</h2>
-      <p>Everyone will switch to a new mine, faucet and test tokens. Balances, Power, prizes and approvals start over. Old positions stay in Test history for claims and unstaking.</p>
+      <p>Everyone will switch to a new mine, faucet and test tokens. Balances, Power, prizes and approvals start over. Old positions stay in Test history for claims, unstaking and unused AutoMiner refunds.</p>
       <p>Finish any active round, draw or swap first. This spends Ink Sepolia test ETH.</p>
       <form method="dialog" class="actions"><button value="cancel">Cancel</button>
         <button value="reset" class="primary">Start new season</button></form>
     </dialog>
     <p id="toast" role="status" hidden></p>
     <script src="./vendor/ethers.umd.min.js"></script>
-    <script type="module" src="./app.js?v=2"></script>
+    <script type="module" src="./app.js?v=3"></script>
   </body>
 </html>

@@ -125,6 +125,19 @@
   },
   {
     "type": "function",
+    "name": "autoMiner",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "address",
+        "internalType": "contract AutoMiner"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
     "name": "availablePower",
     "inputs": [
       {

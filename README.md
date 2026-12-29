@@ -8,9 +8,15 @@ The public test site uses mock assets. See [TEST-LAUNCH.md](TEST-LAUNCH.md) for 
 
 ## Round schedule
 
-Each idle mine rolls forward every 30 seconds starting at creation or the last completed settlement or refund. Read `currentWindow()` for its ID, deadline and count of funded windows. `roundId()` identifies the most recently funded window. Empty windows require no transaction and have no emissions, proof, fees or streak effects. Explore indexes `playedRounds` so IDs may have gaps.
+Each idle mine rolls forward every 60 seconds starting at creation or the last completed settlement or refund. Read `currentWindow()` for its ID, deadline and count of funded windows. `roundId()` identifies the most recently funded window. Empty windows require no transaction and have no emissions, proof, fees or streak effects. Explore indexes `playedRounds` so IDs may have gaps.
 
 Submit `deployForRound(id,tiles,amount)` with the displayed ID to reject transactions mined after the window changes. The zero ID explicitly opts into the window at inclusion. The web client always sends the displayed positive ID. Once funded, the mine waits for proof or refund before opening another window.
+
+## AutoMiner
+
+On Mine, select **AutoMiner**, choose tiles, enter USDC per tile and set 2–100 rounds. The displayed budget is the exact amount approved to the current mine's AutoMiner contract. Starting consumes one entry immediately in the selected window. Every later entry uses the same tiles and amount. The mine credits the player's address directly for refunds, rewards and Power. Manual deployments remain separate.
+
+Anyone can call `run(expected, limit)` to process up to three due plans, oldest first. The included keeper checks `due()` and services the queue even when players close their browsers. Skipped windows cost nothing. A voided round counts as an entry and its full amount goes to the player's normal USDC claim. Stopping refunds the unused budget to the caller, including after a test season is retired. Each wallet can have one active plan per mine.
 
 ## Rules
 
@@ -131,10 +137,9 @@ A tester can:
 
 ## What is not deployed
 
-- No Ink mainnet or testnet deployment
+- No Ink mainnet deployment
 - No live USDC, HKT, QUOTRON, or DEX calls
 - No token launch, mint, buy, or trade
-- No autominer
 - Contracts are unaudited
 
 ## Test-launch package

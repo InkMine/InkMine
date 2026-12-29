@@ -47,9 +47,9 @@ else
   fi
 fi
 
-echo "Dry-running DeployInkSepoliaV2 against $RPC_URL (chain ${CHAIN_ID}). No transactions will be broadcast."
-forge script script/DeployInkSepoliaV2.s.sol:DeployInkSepoliaV2 --rpc-url "$RPC_URL"
+echo "Dry-running DeployInkSepoliaV3 against $RPC_URL (chain ${CHAIN_ID}). No transactions will be broadcast."
+forge script script/DeployInkSepoliaV3.s.sol:DeployInkSepoliaV3 --rpc-url "$RPC_URL"
 
 echo
-echo "Wrote frontend/deployments/ink-sepolia-v2.plan.json from the simulation."
+echo "Wrote frontend/deployments/ink-sepolia-v3.plan.json from the simulation."
 echo "This is not a live deployment. A later approved broadcast also needs INK_SEPOLIA_BROADCAST_APPROVED=true."

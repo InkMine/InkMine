@@ -4,9 +4,11 @@ The [test site](https://inkmine.ink) runs on Ink Sepolia with mock assets. Broad
 
 ## Resetting a test season
 
-The season registry is [0x76cc80A2143597Db8719CFF4359B79cD41a43Ee8](https://explorer-sepolia.inkonchain.com/address/0x76cc80A2143597Db8719CFF4359B79cD41a43Ee8). The first mine is [0xE07916D060AABeF0e546beBd470D53AFbBcBab96](https://explorer-sepolia.inkonchain.com/address/0xE07916D060AABeF0e546beBd470D53AFbBcBab96).
+The season registry is [0xaa50dB5eF53b8D41cF1D5fFcb557DD2C5719Cc4D](https://explorer-sepolia.inkonchain.com/address/0xaa50dB5eF53b8D41cF1D5fFcb557DD2C5719Cc4D). The first mine is [0xdE84d4Ce8F322eAeF0fC4E1416Fd498751d4aBD9](https://explorer-sepolia.inkonchain.com/address/0xdE84d4Ce8F322eAeF0fC4E1416Fd498751d4aBD9).
 
-Connect the registry operator wallet. Choose **Reset test** next to **Test history** in the footer, confirm the dialog and sign on Ink Sepolia. This starts new contracts for everyone and costs test ETH. The transaction checks the expected season. Active rounds, prize draws, queued purchases and allocations must finish first. Previously credited rewards and stakes stay on the old contracts. Use **Test history** to claim or unstake. Power does not transfer. The original V1 contract remains independent.
+Connect the registry operator wallet. Choose **Reset test** next to **Test history** in the footer, confirm the dialog and sign on Ink Sepolia. This starts new contracts for everyone and costs test ETH. The transaction checks the expected season. Active rounds, prize draws, queued purchases and allocations must finish first. Previously credited rewards and stakes stay on the old contracts. Use **Test history** to claim or unstake. Power does not transfer. [V1](https://inkmine.ink/?season=v1#mine) and [V2](https://inkmine.ink/?season=v2-1#mine) remain independent. After a reset, use Stop & refund in the archived season to retrieve any unspent AutoMiner budget.
+
+Each V3 season has 60-second entry windows and its own AutoMiner. The initial [AutoMiner](https://explorer-sepolia.inkonchain.com/address/0xaDBC8A11B5D3ce717020B33529c98c99622CF8BD) accepts mock USDC only. The keeper pays test gas for automated batches. Check the current mine's `autoMiner()` address after every reset.
 
 For the current mine, read `mines(season())` from the registry. The site and relayer follow it automatically. Do not rerun the deployment script to reset.
 
@@ -41,7 +43,7 @@ Use Node 22+, Foundry and Solidity 0.8.28. Install the locked JavaScript depende
 1. Copy .env.example to .env if it does not already exist. Set INK_SEPOLIA_RPC_URL (HTTPS) and INK_SEPOLIA_DEPLOYER_KEY locally. A separate KEEPER_KEY can be set for a second funded test account. ADMIN is the protocol fee recipient. The deployer owns the mine. Never paste secret values into a chat or a web form.
 2. Run `npm run check:sepolia`. This checks chain 763373, balances and Quicknet reachability, then simulates on the RPC fork. Confirm sufficient funds for the estimate. No broadcast.
 3. For an approved test launch only, temporarily set INK_SEPOLIA_BROADCAST_APPROVED=true and run `npm run deploy:sepolia`. Clear the flag immediately afterward. Check deployment receipts before retrying any interrupted run. Do not redeploy a partially broadcast stack.
-4. The Foundry script only writes an unready plan. After confirmation the launcher validates the live contracts, vault, swap inventory, reward reserve and a real Quicknet proof before generating frontend/deployments/ink-sepolia-v2.json and dist-sepolia. Use `npm run verify:sepolia` to repeat that step with the original plan. Never overwrite it with another simulation before verification.
+4. The Foundry script only writes an unready plan. After confirmation the launcher validates the live contracts, vault, swap inventory, reward reserve and a real Quicknet proof before generating frontend/deployments/ink-sepolia-v3.json and dist-sepolia. Use `npm run verify:sepolia` to repeat that step with the original plan. Never overwrite it with another simulation before verification.
 5. Run `npm run keeper:sepolia` on a persistent host. Publish only dist-sepolia. No key or private RPC endpoint belongs in the public site. Each test wallet can claim 100 mock USDC once and needs separate test ETH for gas.
 
 The public relay and Explore verification use the drand Quicknet HTTP API. Anyone can submit a proof. Test the manual button, timeout refunds, split Power entries and staking before inviting players. There is no mainnet path.

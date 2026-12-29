@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.28;
 
+import {AutoMiner} from "./AutoMiner.sol";
 import {InkGridConfig} from "./InkGridConfig.sol";
 import {ISwapAdapter} from "./interfaces/ISwapAdapter.sol";
 import {QuicknetVerifier} from "./drand/QuicknetVerifier.sol";
@@ -34,6 +35,7 @@ contract InkGridMine {
     IERC20Mine public immutable quotron;
     IERC20Mine public immutable usdc;
     PrizeVault public immutable prizeVault;
+    AutoMiner public immutable autoMiner;
 
     address public owner;
     address public keeper;
@@ -277,6 +279,7 @@ contract InkGridMine {
         hkt = IERC20Mine(hkt_);
         quotron = IERC20Mine(quotron_);
         usdc = IERC20Mine(usdc_);
+        autoMiner = new AutoMiner(usdc_);
         prizeVault = PrizeVault(prizeVault_);
         swapAdapter = ISwapAdapter(swapAdapter_);
         protocolFeeRecipient = protocolFeeRecipient_;
@@ -429,10 +432,11 @@ contract InkGridMine {
         if (!usdc.transferFrom(msg.sender, address(this), amount)) revert TransferFailed();
         if (usdc.balanceOf(address(this)) != beforeBal + amount) revert TransferFailed();
 
+        address player = msg.sender == address(autoMiner) ? autoMiner.executing() : msg.sender;
         uint256 id = roundId;
-        if (!joinedRound[id][msg.sender]) {
-            joinedRound[id][msg.sender] = true;
-            roundMiners[id].push(msg.sender);
+        if (!joinedRound[id][player]) {
+            joinedRound[id][player] = true;
+            roundMiners[id].push(player);
         }
 
         for (uint256 i = 0; i < n; i++) {
@@ -441,18 +445,18 @@ contract InkGridMine {
             for (uint256 j = 0; j < i; j++) {
                 if (tiles[j] == tile) revert BadTiles();
             }
-            if (minerTileDeploy[id][msg.sender][tile] == 0) {
-                tileMiners[id][tile].push(msg.sender);
-                minerTilesCovered[id][msg.sender] += 1;
+            if (minerTileDeploy[id][player][tile] == 0) {
+                tileMiners[id][tile].push(player);
+                minerTilesCovered[id][player] += 1;
             }
-            minerTileDeploy[id][msg.sender][tile] += amountPerTile;
+            minerTileDeploy[id][player][tile] += amountPerTile;
             tileDeployed[id][tile] += amountPerTile;
         }
 
-        minerRoundDeploy[id][msg.sender] += amount;
+        minerRoundDeploy[id][player] += amount;
         roundDeployed[id] += amount;
         totalUsdcLiabilities += amount;
-        emit Deployed(id, msg.sender, amountPerTile, tiles);
+        emit Deployed(id, player, amountPerTile, tiles);
     }
 
     function resolve(bytes calldata proof) external nonReentrant {

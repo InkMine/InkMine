@@ -34,15 +34,15 @@ contract TestSeasons {
     mapping(uint256 => InkGridMine) public mines;
     event Started(uint256 indexed season, address indexed mine);
 
-    constructor(bytes memory code, address admin_, address keeper_, uint256 seconds_) {
+    constructor(address first_, address second_, address admin_, address keeper_) {
         require(block.chainid == InkGridConfig.INK_SEPOLIA_CHAIN_ID || block.chainid == 31337, "Test only");
         operator = msg.sender;
         admin = admin_;
         keeper = keeper_;
-        duration = seconds_;
-        uint256 half = code.length / 2;
-        first = address(new MineCodePart(code, 0, half));
-        second = address(new MineCodePart(code, half, code.length - half));
+        duration = InkGridConfig.DEFAULT_ROUND_BLOCKS;
+        require(first_.code.length > 1 && second_.code.length > 1, "Missing mine code");
+        first = first_;
+        second = second_;
     }
 
     function _part(address source) private view returns (bytes memory data) {
@@ -86,5 +86,17 @@ contract TestSeasons {
         swap.setRate(address(token), 2_000 ether);
         mines[++season] = mine;
         emit Started(season, address(mine));
+    }
+}
+
+// Split the mine template before constructing the registry to stay below
+// EIP-3860's initcode limit, including constructor arguments.
+library SeasonSetup {
+    function deploy(address admin, address keeper) internal returns (TestSeasons) {
+        bytes memory code = type(InkGridMine).creationCode;
+        uint256 half = code.length / 2;
+        address first = address(new MineCodePart(code, 0, half));
+        address second = address(new MineCodePart(code, half, code.length - half));
+        return new TestSeasons(first, second, admin, keeper);
     }
 }

@@ -4,13 +4,13 @@ pragma solidity ^0.8.28;
 import {Script, console} from "forge-std/Script.sol";
 import {VmSafe} from "forge-std/Vm.sol";
 import {InkGridMine} from "../src/InkGridMine.sol";
-import {TestSeasons} from "../src/mocks/TestSeasons.sol";
+import {TestSeasons, SeasonSetup} from "../src/mocks/TestSeasons.sol";
 import {InkGridConfig} from "../src/InkGridConfig.sol";
 
 /// @notice Ink Sepolia test-launch deployment. Uses mock USDC, mock HKT, mock QUOTRON, and a mock swap.
 /// Does not touch Ink mainnet HKT/QUOTRON and does not spend mainnet assets.
 /// Broadcasting this script requires explicit approval. Dry-run it without --broadcast.
-contract DeployInkSepoliaV2 is Script {
+contract DeployInkSepoliaV3 is Script {
     error MainnetDisabled();
     error WrongChain(uint256 chainId);
     error MissingPrivateKey();
@@ -34,11 +34,10 @@ contract DeployInkSepoliaV2 is Script {
         address deployer = vm.addr(pk);
         address keeper = vm.envOr("KEEPER", deployer);
         address admin = vm.envOr("ADMIN", deployer);
-        uint256 roundBlocks = vm.envOr("ROUND_BLOCKS", uint256(30));
 
         vm.startBroadcast(pk);
 
-        TestSeasons registry = new TestSeasons(type(InkGridMine).creationCode, admin, keeper, roundBlocks);
+        TestSeasons registry = SeasonSetup.deploy(admin, keeper);
         InkGridMine mine = registry.reset(0);
         vm.stopBroadcast();
 
@@ -53,6 +52,7 @@ contract DeployInkSepoliaV2 is Script {
         bytes memory proof = hex"8d2c8bbc37170dbacc5e280a21d4e195cff5f32a19fd6a58633fa4e4670478b5fb39bc13dd8f8c4372c5a76191198ac5";
         require(mine.verifier().verify(proof, 20791007) == sha256(proof), "Quicknet preflight failed");
         require(mine.prizeVault().mine() == address(mine) && mine.rewardPool() == InkGridConfig.GAME_MINING_RESERVE, "setup");
+        require(mine.roundBlocks() == 60 && address(mine.autoMiner().mine()) == address(mine), "AutoMiner setup");
         string memory json = _deploymentJson(
             address(mine),
             address(token),
@@ -67,7 +67,7 @@ contract DeployInkSepoliaV2 is Script {
         );
         // Foundry executes this before receipts arrive. Only a post-deployment RPC check
         // may mark addresses ready in the public frontend.
-        vm.writeFile("frontend/deployments/ink-sepolia-v2.plan.json", json);
+        vm.writeFile("frontend/deployments/ink-sepolia-v3.plan.json", json);
 
         console.log("network Ink Sepolia");
         console.log("chainId", InkGridConfig.INK_SEPOLIA_CHAIN_ID);

@@ -40,7 +40,7 @@ contract DeployLocal is Script {
             address(swap),
             admin,
             keeper,
-            20,
+            InkGridConfig.DEFAULT_ROUND_BLOCKS,
             InkGridConfig.DEFAULT_REVEAL_TIMEOUT,
             0
         );

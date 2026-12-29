@@ -3,6 +3,7 @@ pragma solidity ^0.8.28;
 
 import {Test} from "forge-std/Test.sol";
 import {StdStorage, stdStorage} from "forge-std/StdStorage.sol";
+import {AutoMiner} from "../src/AutoMiner.sol";
 import {InkGridMine} from "../src/InkGridMine.sol";
 import {InkGridToken} from "../src/token/InkGridToken.sol";
 import {PrizeVault} from "../src/PrizeVault.sol";
@@ -493,6 +494,115 @@ contract InkGridMineTest is Test {
         mine.claimTokens();
         assertEq(token.balanceOf(alice), aliceGemBefore + aliceU - fee);
         assertApproxEqAbs(mine.unrefinedOf(bob), bobBefore + fee, 3);
+    }
+
+    function _startPlan(address player, uint8 tile, uint256 rounds) internal {
+        AutoMiner bot = mine.autoMiner();
+        (uint256 id,,) = mine.currentWindow();
+        vm.startPrank(player);
+        usdc.approve(address(bot), rounds * USDC);
+        bot.start(id, _tiles(tile), USDC, rounds);
+        vm.stopPrank();
+    }
+
+    function test_autoCreditsWalletAndFinishesWithoutExtraSpend() public {
+        AutoMiner bot = mine.autoMiner();
+        _startPlan(alice, _previewWinningTile(secret), 3);
+        assertEq(usdc.balanceOf(alice), 997 * USDC);
+        assertEq(bot.reserved(), 2 * USDC);
+        assertEq(mine.minerRoundDeploy(1, alice), USDC);
+        assertEq(mine.minerRoundDeploy(1, address(bot)), 0);
+        vm.expectRevert(AutoMiner.InvalidWindow.selector);
+        bot.run(1, 1);
+        _closeAndReveal(secret);
+        assertEq(mine.unrefinedOf(alice), 1 ether);
+        assertGt(mine.availablePower(alice), 0);
+        vm.warp(vm.getBlockTimestamp() + ROUND_BLOCKS * 3);
+        (uint256 id,) = bot.due();
+        assertEq(id, 5);
+        vm.expectRevert(AutoMiner.InvalidWindow.selector);
+        bot.run(2, 1);
+        vm.prank(bob);
+        bot.run(id, 3);
+        assertEq(mine.minerRoundDeploy(5, alice), USDC);
+        assertEq(bot.reserved(), USDC);
+        _closeAndReveal(secret);
+        bot.run(6, 1);
+        assertEq(bot.head(), address(0));
+        assertEq(bot.reserved(), 0);
+        assertEq(usdc.balanceOf(address(bot)), 0);
+        assertEq(usdc.balanceOf(alice), 997 * USDC);
+        _closeAndReveal(secret);
+        vm.expectRevert(AutoMiner.InvalidWindow.selector);
+        bot.run(7, 1);
+    }
+
+    function test_autoQueueCancellationAndManualOverlap() public {
+        AutoMiner bot = mine.autoMiner();
+        _startPlan(alice, 2, 2);
+        _startPlan(bob, 3, 5);
+        _startPlan(carol, 4, 3);
+        vm.prank(alice);
+        mine.deployForRound(1, _tiles(2), USDC);
+        assertEq(mine.minerTileDeploy(1, alice, 2), 2 * USDC);
+        assertEq(mine.roundMinerCount(1), 3);
+        vm.prank(bob);
+        bot.stop();
+        assertEq(usdc.balanceOf(bob), 999 * USDC);
+        assertEq(bot.reserved(), 3 * USDC);
+        _closeAndReveal(secret);
+        bot.run(2, 1);
+        assertEq(bot.head(), carol);
+        bot.run(2, 3);
+        assertEq(mine.roundDeployed(2), 2 * USDC);
+        assertEq(mine.minerRoundDeploy(2, bob), 0);
+        vm.expectRevert(AutoMiner.InvalidPlan.selector);
+        bot.stop();
+        vm.prank(carol);
+        bot.stop();
+        assertEq(bot.reserved(), 0);
+        assertEq(bot.head(), address(0));
+        assertEq(usdc.balanceOf(carol), 998 * USDC);
+        vm.prank(carol);
+        vm.expectRevert(AutoMiner.InvalidWindow.selector);
+        bot.start(2, _tiles(4), USDC, 2);
+    }
+
+    function test_autoRejectsBadPlanAndStaleApprovalAtomically() public {
+        AutoMiner bot = mine.autoMiner();
+        vm.startPrank(alice);
+        usdc.approve(address(bot), 10 * USDC);
+        uint8[] memory duplicate = new uint8[](2);
+        vm.expectRevert(InkGridMine.BadTiles.selector);
+        bot.start(1, duplicate, USDC, 2);
+        vm.expectRevert(AutoMiner.InvalidPlan.selector);
+        bot.start(1, _tiles(0), USDC, 101);
+        vm.warp(vm.getBlockTimestamp() + ROUND_BLOCKS);
+        vm.expectRevert(InkGridMine.RoundClosed.selector);
+        bot.start(1, _tiles(0), USDC, 2);
+        assertEq(bot.reserved(), 0);
+        assertEq(usdc.balanceOf(alice), 1000 * USDC);
+        assertEq(usdc.allowance(alice,address(bot)), 10 * USDC);
+        vm.stopPrank();
+    }
+
+    function test_autoAllTilesThreePlans() public {
+        AutoMiner bot = mine.autoMiner();
+        uint8[] memory tiles = new uint8[](25);
+        for (uint8 i; i < 25; i++) tiles[i] = i;
+        address[3] memory users = [alice, bob, carol];
+        for (uint256 i; i < users.length; i++) {
+            vm.startPrank(users[i]);
+            usdc.approve(address(bot), 50 * USDC);
+            bot.start(1, tiles, USDC, 2);
+            vm.stopPrank();
+        }
+        _closeAndReveal(secret);
+        uint256 before = gasleft();
+        bot.run(2, 3);
+        assertLt(before - gasleft(), 12_000_000);
+        assertEq(mine.roundDeployed(2), 75 * USDC);
+        assertEq(bot.reserved(), 0);
     }
 
     function test_emptyWindowsCostNothingAndDoNotBreakStreak() public {

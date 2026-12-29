@@ -8,7 +8,7 @@ import { fetchProof } from "../frontend/quicknet.mjs";
 if (fs.existsSync(".env")) process.loadEnvFile(".env");
 const env = process.env;
 const mode = process.argv[2];
-const base = "frontend/deployments/ink-sepolia-v2";
+const base = "frontend/deployments/ink-sepolia-v3";
 const read = file => JSON.parse(fs.readFileSync(file, "utf8"));
 const rpc = env.INK_SEPOLIA_RPC_URL;
 const key = env.INK_SEPOLIA_DEPLOYER_KEY;
@@ -34,6 +34,10 @@ async function verify(d) {
   const registry = new ethers.Contract(d.registry, ["function mines(uint256) view returns(address)", "function operator() view returns(address)"],provider);
   requireThat(await registry.mines(1) === ethers.getAddress(d.mine) && await m.owner() === ethers.getAddress(d.registry), "Season registry mismatch.");
   requireThat((await m.currentWindow())[0] > 0n, "Missing round clock.");
+  const autoMiner = await m.autoMiner();
+  const auto = new ethers.Contract(autoMiner, ["function mine() view returns(address)", "function usdc() view returns(address)"],provider);
+  requireThat(await m.roundBlocks()===60n && await auto.mine()===ethers.getAddress(d.mine) &&
+    await auto.usdc()===ethers.getAddress(d.usdc), "AutoMiner or clock mismatch.");
   const addr = await m.verifier();
   const v = new ethers.Contract(addr, ["function verify(bytes,uint64) view returns(bytes32)"], provider);
   const proof = await fetchProof(20791007);
@@ -51,7 +55,7 @@ async function verify(d) {
   requireThat(await m.rewardPool() + await m.gemReleased() === ethers.parseEther("900000"), "Check the mining reserve.");
   const usdc = new ethers.Contract(d.usdc, ["function decimals() view returns(uint8)"], provider);
   requireThat(await usdc.decimals() === 6n, "Wrong test currency.");
-  const ready = {...d, ready:true, verifier:addr, randomness:"drand-quicknet"};
+  const ready = {...d, autoMiner, ready:true, verifier:addr, randomness:"drand-quicknet"};
   fs.writeFileSync(base+".json", JSON.stringify(ready,null,2)+"\n");
   run(process.execPath,["scripts/build-static.mjs"],{INKMINE_ENV:"ink-sepolia",INKMINE_DIST:"dist-sepolia"});
   console.log("Verified test mine", d.mine, "and built dist-sepolia.");
@@ -73,6 +77,7 @@ async function main() {
     env.DEPLOYMENT_FILE = path.resolve(base+".json");
     await provider.destroy();
     provider = undefined;
+    step = "keeper startup";
     await import("./keeper.mjs");
     return;
   }
@@ -91,10 +96,10 @@ async function main() {
   const bundled = "../validation-tools/node_modules/@foundry-rs/forge-win32-amd64/bin/forge.exe";
   const forge = env.FORGE_BIN || (fs.existsSync(bundled) ? bundled : "forge");
   const solc = env.SOLC_BIN || (fs.existsSync("../validation-tools/solc-0.8.28.exe") ? "../validation-tools/solc-0.8.28.exe" : "");
-  const args = ["script","script/DeployInkSepoliaV2.s.sol:DeployInkSepoliaV2","--rpc-url","ink_sepolia"];
+  const args = ["script","script/DeployInkSepoliaV3.s.sol:DeployInkSepoliaV3","--rpc-url","ink_sepolia"];
   if (solc) args.push("--use",solc);
   const settings = {PRIVATE_KEY:account.privateKey, KEEPER:keeper, ADMIN:admin, INK_SEPOLIA_DRY_RUN:"false"};
-  requireThat(!fs.existsSync(base+".json") && !fs.existsSync("broadcast/DeployInkSepoliaV2.s.sol/763373/run-latest.json"),"Existing deployment or receipts detected. Inspect them before redeploying.");
+  requireThat(!fs.existsSync(base+".json") && !fs.existsSync("broadcast/DeployInkSepoliaV3.s.sol/763373/run-latest.json"),"Existing deployment or receipts detected. Inspect them before redeploying.");
   step = "Foundry fork simulation";
   run(forge,args,{...settings,INK_SEPOLIA_BROADCAST_APPROVED:"false"});
   const plan = read(base+".plan.json");
@@ -109,5 +114,9 @@ async function main() {
 try { await main(); }
 catch (err) {
   console.error("Stopped during", step, err?.stack?.includes("at fail ") ? err.message : "Check the configuration and connectivity.");
+  if (step === "keeper startup") {
+    const frame = String(err.stack || "").match(/keeper\.mjs:\d+:\d+/)?.[0];
+    console.error("Keeper check:", /^[A-Z_]+$/.test(err.code) ? err.code : err.name, frame || "initialization");
+  }
   process.exitCode=1;
 } finally { await provider?.destroy(); }
