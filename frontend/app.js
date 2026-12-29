@@ -21,17 +21,23 @@ function fmt(n, digits = 4) {
 function renderGrid(tiles, winning) {
   const grid = $("grid");
   grid.innerHTML = "";
-  for (let i = 0; i < 25; i++) {
-    const btn = document.createElement("button");
-    btn.className = `tile ${selected.has(i) ? "picked" : ""} ${winning === i ? "won" : ""}`;
-    btn.type = "button";
-    btn.innerHTML = `<div class="hex"><span class="tile-id">#${String(i).padStart(2, "0")}</span><span class="tile-amt">${fmt(tiles[i] || 0, 3)} <small>ETH</small></span></div>`;
-    btn.onclick = () => {
-      if (selected.has(i)) selected.delete(i);
-      else selected.add(i);
-      render();
-    };
-    grid.appendChild(btn);
+  for (let row = 0; row < 5; row++) {
+    const rowEl = document.createElement("div");
+    rowEl.className = `hex-row${row % 2 === 1 ? " offset" : ""}`;
+    for (let col = 0; col < 5; col++) {
+      const i = row * 5 + col;
+      const btn = document.createElement("button");
+      btn.className = `tile ${selected.has(i) ? "picked" : ""} ${winning === i ? "won" : ""}`;
+      btn.type = "button";
+      btn.innerHTML = `<div class="hex"><span class="tile-id">#${String(i).padStart(2, "0")}</span><span class="tile-amt">${fmt(tiles[i] || 0, 3)} <small>ETH</small></span></div>`;
+      btn.onclick = () => {
+        if (selected.has(i)) selected.delete(i);
+        else selected.add(i);
+        render();
+      };
+      rowEl.appendChild(btn);
+    }
+    grid.appendChild(rowEl);
   }
 }
 
