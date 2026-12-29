@@ -2,7 +2,7 @@
 
 This package is ready for a later Ink Sepolia test launch. It does **not** deploy, broadcast, publish a site, or touch DNS.
 
-Product: **InkMine**. Token: **Gem** / **GEM**.
+Product: **InkMine**. Token: **Gem** / **GEM**. Players deploy mock USDC in this package.
 
 ## Networks
 
@@ -18,7 +18,8 @@ Official Ink network details: [docs.inkonchain.com/general/network-information](
 
 | Asset | Local | Ink Sepolia package | Ink mainnet |
 |---|---|---|---|
-| GEM | Local fixed-supply Gem | Test Gem deployed with the mine after approval | Not launched |
+| GEM | Local fixed-supply Gem, 1,000,000 supply, 900,000 mining reserve | Test Gem deployed with the mine after approval | Not launched |
+| USDC | Mock USDC, 6 decimals | Mock USDC, 6 decimals | No canonical Ink USDC address is documented in this repo |
 | HKT | Mock HKT | Mock HKT | `0xcf010BA185Fd6ee6027b141e2C32614D673f8258` unused |
 | QUOTRON | Mock QUOTRON | Mock QUOTRON | `0xfe858a0Dd13DB45Cc11E89902B44e139865e2012` unused |
 | Swap | Mock swap | Mock swap | No live adapter |
@@ -62,4 +63,4 @@ python3 -m http.server 8422 --directory dist
 - Broadcast a deployment to Ink Sepolia
 - Host the static frontend on a public test site
 - Publish the Origin draft repository
-- Any mainnet deployment, token launch, or live HKT/QUOTRON/swap wiring
+- Any mainnet deployment, token launch, or live USDC/HKT/QUOTRON/swap wiring

@@ -7,6 +7,7 @@ import {InkGridToken} from "../src/token/InkGridToken.sol";
 import {PrizeVault} from "../src/PrizeVault.sol";
 import {MockHKT} from "../src/mocks/MockHKT.sol";
 import {MockQUOTRON} from "../src/mocks/MockQUOTRON.sol";
+import {MockUSDC} from "../src/mocks/MockUSDC.sol";
 import {MockSwapAdapter} from "../src/mocks/MockSwapAdapter.sol";
 import {InkGridConfig} from "../src/InkGridConfig.sol";
 
@@ -17,12 +18,14 @@ contract DeployLocal is Script {
         address deployer = vm.addr(pk);
         address keeper = vm.envOr("KEEPER", deployer);
         address admin = vm.envOr("ADMIN", deployer);
+        address localMiner = 0x70997970C51812dc3A010C7d01b50e0d17dc79C8;
 
         vm.startBroadcast(pk);
 
-        InkGridToken token = new InkGridToken(1_000_000 ether, deployer);
+        InkGridToken token = new InkGridToken(InkGridConfig.GEM_TOTAL_SUPPLY, deployer);
         MockHKT hkt = new MockHKT(10_000_000 ether, deployer);
         MockQUOTRON quotron = new MockQUOTRON(1_000 ether, deployer);
+        MockUSDC usdc = new MockUSDC(10_000_000 * InkGridConfig.USDC_UNIT, deployer);
         MockSwapAdapter swap = new MockSwapAdapter();
         PrizeVault vault = new PrizeVault(address(quotron));
 
@@ -30,6 +33,7 @@ contract DeployLocal is Script {
             address(token),
             address(hkt),
             address(quotron),
+            address(usdc),
             address(vault),
             address(swap),
             admin,
@@ -40,11 +44,13 @@ contract DeployLocal is Script {
         );
         vault.setMine(address(mine));
 
-        token.transfer(address(mine), 600_000 ether);
+        token.transfer(address(mine), InkGridConfig.GAME_MINING_RESERVE);
         mine.syncRewards();
-        token.transfer(address(swap), 200_000 ether);
+        token.transfer(address(swap), 99_000 ether);
+        token.transfer(localMiner, 1_000 ether);
         hkt.transfer(address(swap), 5_000_000 ether);
         quotron.transfer(address(swap), 500 ether);
+        usdc.transfer(localMiner, 1_000_000 * InkGridConfig.USDC_UNIT);
 
         swap.setRate(address(hkt), 1_000 ether);
         swap.setRate(address(quotron), 100 ether);
@@ -76,6 +82,9 @@ contract DeployLocal is Script {
             '  "gameToken": "',
             vm.toString(address(token)),
             '",\n',
+            '  "usdc": "',
+            vm.toString(address(usdc)),
+            '",\n',
             '  "hkt": "',
             vm.toString(address(hkt)),
             '",\n',
@@ -97,6 +106,7 @@ contract DeployLocal is Script {
             '  "mock": true,\n',
             '  "assets": {\n',
             '    "gameToken": "local Gem (GEM)",\n',
+            '    "usdc": "mock USDC, 6 decimals",\n',
             '    "hkt": "mock",\n',
             '    "quotron": "mock",\n',
             '    "swap": "mock"\n',
@@ -108,6 +118,7 @@ contract DeployLocal is Script {
 
         console.log("mine", address(mine));
         console.log("token", address(token));
+        console.log("usdc", address(usdc));
         console.log("hkt", address(hkt));
         console.log("quotron", address(quotron));
         console.log("vault", address(vault));

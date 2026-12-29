@@ -10,37 +10,49 @@ This repository is a **local playable build** plus a **test-launch package** for
 
 - 25 tiles. One winning tile per round, uniform 1/25, independent of stake.
 - About 60 seconds per round, configured as a block count (`roundBlocks`, default 20 locally).
-- Deploy native ETH on one or more tiles. One deploy puts the same amount on each selected tile.
+- Deploy USDC on one or more tiles. One deploy puts the same amount on each selected tile.
 - All 25 tiles use the same split rule. On the winning tile, the round GEM reward, motherlode payout, and HKT reward are shared pro-rata by each miner's deploy on that tile.
-- ETH settlement is fee-return, not losers-pay-winners. ETH refunds stay per miner.
+- USDC settlement is fee-return, not losers-pay-winners. USDC refunds stay per miner.
 
 ## Fee waterfall
 
-From every deployed ETH:
+Players deploy **USDC**. Local and test stacks use mock USDC with 6 decimals. This repository does not document a canonical Ink mainnet USDC address, so none is wired here.
 
-1. **1% admin fee** — developer revenue. The recipient can claim this slice only.
-2. Remainder is settled by tile:
-   - **Winning tile:** miners get **99%** of their deploy on that tile back.
-   - **Losing tile:** miners get **89.1%** back. After the 1% admin, 10% of the remainder is protocol fee (**9.9%** of the losing deploy).
+From every deployed USDC, percentages are of the original tile deploy:
 
-The losing-tile protocol fee is split as:
+- **Winning tile:** miners get **99%** back. The remaining **1%** is the protocol fee.
+- **Losing tile:** miners get **88%** back. The remaining **12%** is split as:
 
 | Slice of losing deploy | Destination |
 |---|---|
-| 1.0% | Buy HKT for that round's winning-tile miners |
-| 1.0% | Buy QUOTRON for the grand prize vault |
-| ~7.9% | Buy back GEM (sent to `0xdead` in this v1) |
+| 8% | Buy back GEM and send it to `0xdead` |
+| 1% | Buy HKT for that round's winning-tile miners |
+| 1% | Buy QUOTRON for the grand prize vault |
+| 1% | Protocol |
+| 0.5% | Buy HKT and add that HKT to Motherlode |
+| 0.5% | Streamed as USDC to GEM stakers over 24 hours |
 
-There is **no second developer cut** from the protocol fee.
+Protocol fees are only the 1% slices listed above. Rounding dust from the losing-tile split stays in the staking slice so the refund remains the 88% floor.
 
-If a buy cannot run in the same settlement, the ETH stays in a pending bucket and anyone can call `executeBuys()` later. Player ETH refunds are never reduced to fund a buy.
+## Staking
+
+Users stake GEM. There is no lock, cooldown, or unstake fee. Unstake any time.
+
+The 0.5% losing-tile slice is paid to stakers in **USDC**, pro rata to staked GEM. SatRush converts that slice into cbBTC before streaming; this package keeps USDC because the existing swap path is only for HKT, QUOTRON, and GEM buybacks, and a required conversion is not already in the contracts.
+
+Each staking allocation streams to current stakers over 24 hours. If nobody is staked when a slice arrives, that USDC is held for later stakers. Early unstake forfeits only the portion that has not streamed yet. Already accrued USDC remains claimable.
+
+If a buy cannot run in the same settlement, the USDC stays in a pending bucket and anyone can call `executeBuys()` later. Player USDC refunds are never reduced to fund a buy.
 
 ## Game token, motherlode, refining
 
-- GEM is minted once. There is no later mint.
-- Rewards come from a reserved supply held by the mine. Owner and keeper cannot withdraw that pool.
-- Each round pays `remainingRewardPool / 60000` to the winning tile.
-- Motherlode receives `roundReward / 5` each round and hits with probability 1/500, paying the accumulated GEM pot to winning-tile miners.
+- GEM total supply is **1,000,000**. It is minted once. There is no later mint and no per-round mint.
+- Hookit requires the pool to keep at least 10% of supply, so at most 900,000 GEM can be reserved for the game. This package uses **900,000 GEM** as the mining reserve. That is an assumption of this local build. GEM is not launched here.
+- Rewards come from that reserved supply held by the mine. Owner and keeper cannot withdraw that pool.
+- Emission is clocked by cumulative GEM released from the reserve, not by calendar time. The first tranche releases **1.2 GEM per round**: **1 GEM** to winning-tile miners and an extra **0.2 GEM** into Motherlode.
+- Later tranches follow SatRush stepwise decay: each of the next seven tranches uses 75% of the previous rate, with the same round-length growth factor `0.95/0.75`. After eight tranches the total rate floors at **0.12 GEM per round** until the 900,000 reserve is exhausted. The 1 : 0.2 miner/Motherlode split stays in place at every rate. There is no SatRush $150 price guard.
+- If the winning tile has no miners, this build keeps the previous undistributed-reward rule: that round's miner GEM stays in the reserve, Motherlode still receives its GEM add, and the winning-tile HKT USDC slice carries to the next round with winners.
+- Motherlode hits with probability **1/625**. On a hit, **80%** of the GEM pot and **80%** of the HKT pot are paid to winning-tile miners, split by their share of that tile. The remaining **20%** seeds the next pot.
 - Mined GEM is unrefined. Claiming charges 10%, redistributed to remaining unrefined balances.
 
 ## External assets (documented, mocked locally)
@@ -50,7 +62,9 @@ Live Ink **mainnet** addresses, **not used by tests, the local frontend, or the 
 - HKT: `0xcf010BA185Fd6ee6027b141e2C32614D673f8258`
 - QUOTRON: `0xfe858a0Dd13DB45Cc11E89902B44e139865e2012` (name `QUOTRONS`, symbol `QUOTRON`, 18 decimals, total supply 901)
 
-Ink Sepolia uses mock HKT, mock QUOTRON, and a mock swap. Mainnet spending is not connected.
+No canonical Ink USDC address is documented in this repository. Local, test, and Ink Sepolia stacks use mock USDC.
+
+Ink Sepolia uses mock USDC, mock HKT, mock QUOTRON, and a mock swap. Mainnet spending is not connected.
 
 QUOTRON is a plain ERC-20. The jackpot unit is 1 QUOTRON (`1e18`).
 
@@ -68,17 +82,17 @@ This is **commit-reveal, not VRF**.
 
 1. Keeper commits `hash(secret)` before the round opens.
 2. After close, `winningTile = hash(secret, blockhash(endBlock)) % 25`.
-3. Motherlode uses the same reveal with a separate domain: `% 500 == 0`.
+3. Motherlode uses the same reveal with a separate domain: `% 625 == 0`.
 4. The QUOTRON jackpot uses a separate commit-reveal draw, not tied to the tile result.
-5. If the secret is not revealed within the timeout (default 256 blocks), anyone can void the round: full ETH refund, no emission.
+5. If the secret is not revealed within the timeout (default 256 blocks), anyone can void the round: full USDC refund, no emission.
 
 Trust assumption: miners trust that the keeper committed before deploys, and that the future block hash is not known at deploy time. A colluding keeper and block producer can bias the draw. Upgrade path would be a VRF if one is available.
 
 ## Permissions
 
-- Owner can set keeper, admin fee recipient, swap adapter, and round length between rounds.
-- Admin fee recipient can claim only the accrued 1% admin fees.
-- Owner and keeper **cannot** withdraw miners' ETH, mined rewards, or the reserved reward pool.
+- Owner can set keeper, protocol fee recipient, swap adapter, and round length between rounds.
+- Protocol fee recipient can claim only the accrued protocol fees: 1% of winning-tile deploys plus 1% of losing-tile deploys.
+- Owner and keeper **cannot** withdraw miners' USDC, mined rewards, the reserved reward pool, staked GEM, or staking USDC.
 
 ## Run tests
 
@@ -88,7 +102,7 @@ Needs [Foundry](https://getfoundry.sh) and Node 20+.
 forge test
 ```
 
-Tests cover refunds, fee split accounting, emission, winning-tile pro-rata rewards, motherlode, refining, commit-reveal, timeout refund, HKT reward accounting, QUOTRON jackpot fill/draw, GEM name/symbol, and tile miner views. They use mock HKT, mock QUOTRON, a mock swap, and a local GEM token. They do not call mainnet.
+Tests cover refunds, fee split accounting, USDC accounting, emission tranches, winning-tile pro-rata rewards, motherlode 1/625 and 80/20, staking slice streaming and unstake, refining, commit-reveal, timeout refund, HKT reward accounting, QUOTRON jackpot fill/draw, GEM name/symbol, and tile miner views. They use mock USDC, mock HKT, mock QUOTRON, a mock swap, and a local GEM token. They do not call mainnet.
 
 ## Run the frontend locally
 
@@ -101,21 +115,22 @@ Then open [http://127.0.0.1:8422](http://127.0.0.1:8422).
 
 `npm run dev` starts a local Anvil chain, deploys mocks, starts a local keeper, and serves the frontend. The playable page talks to that local chain. It is not a disconnected mock.
 
-The page auto-connects Anvil account #1 for local testing. Connect can also use an injected wallet on chain 31337. The Anvil key is public and only for this local chain.
+The page auto-connects Anvil account #1 for local testing. Connect can also use an injected wallet on chain 31337. The Anvil key is public and only for this local chain. The local deploy funds that miner with mock USDC.
 
 A tester can:
 
 1. Connect (automatic on the local page).
-2. Select tiles, set ETH per tile, and Deploy.
+2. Select tiles, set USDC per tile, and Deploy. The page approves mock USDC if needed.
 3. Wait for the round to close and the keeper to reveal.
-4. Claim ETH refund, GEM, and HKT from the Rewards panel.
+4. Claim USDC refund, GEM, and HKT from the Rewards panel.
+5. Open Stake, stake claimed GEM, and claim streamed USDC yield.
 
 ## What is not deployed
 
 - No Ink mainnet or testnet deployment
-- No live HKT, QUOTRON, or DEX calls
+- No live USDC, HKT, QUOTRON, or DEX calls
 - No token launch, mint, buy, or trade
-- No autominer, staking, or owner treasury beyond the 1% admin fee
+- No autominer
 - Contracts are unaudited
 
 ## Test-launch package
@@ -136,7 +151,7 @@ The package can be dry-run and statically built. These steps still need explicit
 - Broadcast contracts to Ink Sepolia
 - Host the static frontend on a public test site
 - Publish the Origin draft repository
-- Any Ink mainnet deployment, GEM launch, or live HKT/QUOTRON/swap wiring
+- Any Ink mainnet deployment, GEM launch, or live USDC/HKT/QUOTRON/swap wiring
 - Keeper operations on a public testnet, which need a non-Anvil keeper key
 
 Contracts remain unaudited, and commit-reveal still trusts the keeper and the future block hash.
@@ -144,10 +159,10 @@ Contracts remain unaudited, and commit-reveal still trusts the keeper and the fu
 ## Design choices in this v1
 
 - Round opens on the first deploy after a keeper commitment.
-- ETH refunds, HKT, and admin fees use pull claims.
-- Winning-tile GEM, motherlode, and HKT rewards are shared pro-rata. ETH refunds stay individual.
-- If the winning tile is empty, that round's tile emission stays in the pool and the HKT ETH slice carries to the next round with winners.
+- USDC refunds, HKT, and protocol fees use pull claims.
+- Winning-tile GEM, motherlode, and HKT rewards are shared pro-rata. USDC refunds stay individual.
+- If the winning tile is empty, that round's miner GEM stays in the pool and the HKT USDC slice carries to the next round with winners.
 - If nobody is left with unrefined tokens, the last claimer receives the 10% instead of leaving it stuck.
 - Buybacks burn by sending purchased GEM to `0xdead`.
 - Ticket weights reset onto a new epoch when a jackpot draw opens.
-- Voided rounds refund ETH and do not change streaks.
+- Voided rounds refund USDC and do not change streaks.

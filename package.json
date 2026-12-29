@@ -1,7 +1,7 @@
 {
   "name": "inkmine",
   "private": true,
-  "description": "Local InkMine fee-return mining game. Token: Gem (GEM). Not deployed.",
+  "description": "Local InkMine fee-return mining game. Token: Gem (GEM). Players deploy USDC. Not deployed.",
   "scripts": {
     "build": "forge build",
     "test": "forge test",

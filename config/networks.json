@@ -9,6 +9,7 @@
     "allowLocalMiner": true,
     "assets": {
       "gameToken": "local Gem (GEM)",
+      "usdc": "mock USDC, 6 decimals",
       "hkt": "mock",
       "quotron": "mock",
       "swap": "mock"
@@ -26,6 +27,7 @@
     "allowLocalMiner": false,
     "assets": {
       "gameToken": "test Gem (GEM), deployed with the mine after approval",
+      "usdc": "mock USDC, 6 decimals",
       "hkt": "mock",
       "quotron": "mock",
       "swap": "mock"

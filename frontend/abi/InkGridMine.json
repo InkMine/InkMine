@@ -18,6 +18,11 @@
         "internalType": "address"
       },
       {
+        "name": "usdc_",
+        "type": "address",
+        "internalType": "address"
+      },
+      {
         "name": "prizeVault_",
         "type": "address",
         "internalType": "address"
@@ -28,7 +33,7 @@
         "internalType": "address"
       },
       {
-        "name": "adminFeeRecipient_",
+        "name": "protocolFeeRecipient_",
         "type": "address",
         "internalType": "address"
       },
@@ -139,20 +144,7 @@
   },
   {
     "type": "function",
-    "name": "adminFeeRecipient",
-    "inputs": [],
-    "outputs": [
-      {
-        "name": "",
-        "type": "address",
-        "internalType": "address"
-      }
-    ],
-    "stateMutability": "view"
-  },
-  {
-    "type": "function",
-    "name": "adminFeesAccrued",
+    "name": "carriedHktUsdc",
     "inputs": [],
     "outputs": [
       {
@@ -162,33 +154,6 @@
       }
     ],
     "stateMutability": "view"
-  },
-  {
-    "type": "function",
-    "name": "carriedHktEth",
-    "inputs": [],
-    "outputs": [
-      {
-        "name": "",
-        "type": "uint256",
-        "internalType": "uint256"
-      }
-    ],
-    "stateMutability": "view"
-  },
-  {
-    "type": "function",
-    "name": "claimAdminFees",
-    "inputs": [],
-    "outputs": [],
-    "stateMutability": "nonpayable"
-  },
-  {
-    "type": "function",
-    "name": "claimEth",
-    "inputs": [],
-    "outputs": [],
-    "stateMutability": "nonpayable"
   },
   {
     "type": "function",
@@ -199,7 +164,28 @@
   },
   {
     "type": "function",
+    "name": "claimProtocolFees",
+    "inputs": [],
+    "outputs": [],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
+    "name": "claimStakingRewards",
+    "inputs": [],
+    "outputs": [],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
     "name": "claimTokens",
+    "inputs": [],
+    "outputs": [],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
+    "name": "claimUsdc",
     "inputs": [],
     "outputs": [],
     "stateMutability": "nonpayable"
@@ -232,16 +218,76 @@
   },
   {
     "type": "function",
+    "name": "currentEmissionRate",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "currentRoundEmission",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "total",
+        "type": "uint256",
+        "internalType": "uint256"
+      },
+      {
+        "name": "minerShare",
+        "type": "uint256",
+        "internalType": "uint256"
+      },
+      {
+        "name": "motherlodeShare",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
     "name": "deploy",
     "inputs": [
       {
         "name": "tiles",
         "type": "uint8[]",
         "internalType": "uint8[]"
+      },
+      {
+        "name": "amount",
+        "type": "uint256",
+        "internalType": "uint256"
       }
     ],
     "outputs": [],
-    "stateMutability": "payable"
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
+    "name": "emissionRateAt",
+    "inputs": [
+      {
+        "name": "released",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "stateMutability": "pure"
   },
   {
     "type": "function",
@@ -277,25 +323,6 @@
   },
   {
     "type": "function",
-    "name": "ethClaimable",
-    "inputs": [
-      {
-        "name": "",
-        "type": "address",
-        "internalType": "address"
-      }
-    ],
-    "outputs": [
-      {
-        "name": "",
-        "type": "uint256",
-        "internalType": "uint256"
-      }
-    ],
-    "stateMutability": "view"
-  },
-  {
-    "type": "function",
     "name": "executeBuys",
     "inputs": [],
     "outputs": [],
@@ -310,6 +337,19 @@
         "name": "",
         "type": "address",
         "internalType": "contract IERC20Mine"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "gemReleased",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint256",
+        "internalType": "uint256"
       }
     ],
     "stateMutability": "view"
@@ -570,6 +610,19 @@
   },
   {
     "type": "function",
+    "name": "lastStakingUpdate",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
     "name": "minDeployPerTile",
     "inputs": [],
     "outputs": [
@@ -679,6 +732,19 @@
   },
   {
     "type": "function",
+    "name": "motherlodeHktPot",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
     "name": "motherlodePot",
     "inputs": [],
     "outputs": [
@@ -705,7 +771,7 @@
   },
   {
     "type": "function",
-    "name": "pendingBuybackEth",
+    "name": "pendingBuybackUsdc",
     "inputs": [],
     "outputs": [
       {
@@ -718,7 +784,7 @@
   },
   {
     "type": "function",
-    "name": "pendingHktEth",
+    "name": "pendingHktUsdc",
     "inputs": [],
     "outputs": [
       {
@@ -731,7 +797,20 @@
   },
   {
     "type": "function",
-    "name": "pendingQuotronEth",
+    "name": "pendingMotherlodeHktUsdc",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "pendingQuotronUsdc",
     "inputs": [],
     "outputs": [
       {
@@ -751,6 +830,32 @@
         "name": "",
         "type": "address",
         "internalType": "contract PrizeVault"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "protocolFeeRecipient",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "address",
+        "internalType": "address"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "protocolFeesAccrued",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint256",
+        "internalType": "uint256"
       }
     ],
     "stateMutability": "view"
@@ -810,6 +915,19 @@
   {
     "type": "function",
     "name": "revealTimeout",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "rewardPerTokenStored",
     "inputs": [],
     "outputs": [
       {
@@ -886,7 +1004,7 @@
   },
   {
     "type": "function",
-    "name": "roundHktEth",
+    "name": "roundHktUsdc",
     "inputs": [
       {
         "name": "",
@@ -988,10 +1106,10 @@
   },
   {
     "type": "function",
-    "name": "setAdminFeeRecipient",
+    "name": "setKeeper",
     "inputs": [
       {
-        "name": "recipient_",
+        "name": "keeper_",
         "type": "address",
         "internalType": "address"
       }
@@ -1001,10 +1119,10 @@
   },
   {
     "type": "function",
-    "name": "setKeeper",
+    "name": "setProtocolFeeRecipient",
     "inputs": [
       {
-        "name": "keeper_",
+        "name": "recipient_",
         "type": "address",
         "internalType": "address"
       }
@@ -1037,6 +1155,115 @@
     ],
     "outputs": [],
     "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
+    "name": "stake",
+    "inputs": [
+      {
+        "name": "amount",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "outputs": [],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
+    "name": "stakeStreamCount",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "stakedOf",
+    "inputs": [
+      {
+        "name": "",
+        "type": "address",
+        "internalType": "address"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "stakingHoldUsdc",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "stakingRewardOf",
+    "inputs": [
+      {
+        "name": "account",
+        "type": "address",
+        "internalType": "address"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "stakingRewards",
+    "inputs": [
+      {
+        "name": "",
+        "type": "address",
+        "internalType": "address"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "stakingRewardsOutstanding",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "stateMutability": "view"
   },
   {
     "type": "function",
@@ -1086,6 +1313,13 @@
   {
     "type": "function",
     "name": "syncRewards",
+    "inputs": [],
+    "outputs": [],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
+    "name": "syncStaking",
     "inputs": [],
     "outputs": [],
     "stateMutability": "nonpayable"
@@ -1215,7 +1449,7 @@
   },
   {
     "type": "function",
-    "name": "totalEthLiabilities",
+    "name": "totalStaked",
     "inputs": [],
     "outputs": [
       {
@@ -1242,6 +1476,19 @@
   {
     "type": "function",
     "name": "totalUnrefinedShares",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "totalUsdcLiabilities",
     "inputs": [],
     "outputs": [
       {
@@ -1305,6 +1552,83 @@
   },
   {
     "type": "function",
+    "name": "unstake",
+    "inputs": [
+      {
+        "name": "amount",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "outputs": [],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "function",
+    "name": "unstreamedStakingUsdc",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "remaining",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "usdc",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "address",
+        "internalType": "contract IERC20Mine"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "usdcClaimable",
+    "inputs": [
+      {
+        "name": "",
+        "type": "address",
+        "internalType": "address"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "userRewardPerTokenPaid",
+    "inputs": [
+      {
+        "name": "",
+        "type": "address",
+        "internalType": "address"
+      }
+    ],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint256",
+        "internalType": "uint256"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
     "name": "voidJackpotDraw",
     "inputs": [],
     "outputs": [],
@@ -1338,38 +1662,6 @@
   },
   {
     "type": "event",
-    "name": "AdminFeeRecipientUpdated",
-    "inputs": [
-      {
-        "name": "recipient",
-        "type": "address",
-        "indexed": true,
-        "internalType": "address"
-      }
-    ],
-    "anonymous": false
-  },
-  {
-    "type": "event",
-    "name": "AdminFeesClaimed",
-    "inputs": [
-      {
-        "name": "recipient",
-        "type": "address",
-        "indexed": true,
-        "internalType": "address"
-      },
-      {
-        "name": "amount",
-        "type": "uint256",
-        "indexed": false,
-        "internalType": "uint256"
-      }
-    ],
-    "anonymous": false
-  },
-  {
-    "type": "event",
     "name": "BuyDeferred",
     "inputs": [
       {
@@ -1379,7 +1671,7 @@
         "internalType": "bytes32"
       },
       {
-        "name": "ethAmount",
+        "name": "usdcAmount",
         "type": "uint256",
         "indexed": false,
         "internalType": "uint256"
@@ -1392,7 +1684,7 @@
     "name": "BuybackExecuted",
     "inputs": [
       {
-        "name": "ethSpent",
+        "name": "usdcSpent",
         "type": "uint256",
         "indexed": false,
         "internalType": "uint256"
@@ -1439,29 +1731,10 @@
   },
   {
     "type": "event",
-    "name": "EthClaimed",
-    "inputs": [
-      {
-        "name": "miner",
-        "type": "address",
-        "indexed": true,
-        "internalType": "address"
-      },
-      {
-        "name": "amount",
-        "type": "uint256",
-        "indexed": false,
-        "internalType": "uint256"
-      }
-    ],
-    "anonymous": false
-  },
-  {
-    "type": "event",
     "name": "HktBought",
     "inputs": [
       {
-        "name": "ethSpent",
+        "name": "usdcSpent",
         "type": "uint256",
         "indexed": false,
         "internalType": "uint256"
@@ -1585,10 +1858,61 @@
   },
   {
     "type": "event",
+    "name": "MotherlodeHktBought",
+    "inputs": [
+      {
+        "name": "usdcSpent",
+        "type": "uint256",
+        "indexed": false,
+        "internalType": "uint256"
+      },
+      {
+        "name": "hktBought",
+        "type": "uint256",
+        "indexed": false,
+        "internalType": "uint256"
+      }
+    ],
+    "anonymous": false
+  },
+  {
+    "type": "event",
+    "name": "ProtocolFeeRecipientUpdated",
+    "inputs": [
+      {
+        "name": "recipient",
+        "type": "address",
+        "indexed": true,
+        "internalType": "address"
+      }
+    ],
+    "anonymous": false
+  },
+  {
+    "type": "event",
+    "name": "ProtocolFeesClaimed",
+    "inputs": [
+      {
+        "name": "recipient",
+        "type": "address",
+        "indexed": true,
+        "internalType": "address"
+      },
+      {
+        "name": "amount",
+        "type": "uint256",
+        "indexed": false,
+        "internalType": "uint256"
+      }
+    ],
+    "anonymous": false
+  },
+  {
+    "type": "event",
     "name": "QuotronBought",
     "inputs": [
       {
-        "name": "ethSpent",
+        "name": "usdcSpent",
         "type": "uint256",
         "indexed": false,
         "internalType": "uint256"
@@ -1694,7 +2018,7 @@
         "internalType": "uint256"
       },
       {
-        "name": "adminFee",
+        "name": "motherlodeHktPaid",
         "type": "uint256",
         "indexed": false,
         "internalType": "uint256"
@@ -1716,6 +2040,82 @@
         "name": "roundId",
         "type": "uint256",
         "indexed": true,
+        "internalType": "uint256"
+      }
+    ],
+    "anonymous": false
+  },
+  {
+    "type": "event",
+    "name": "StakeStreamStarted",
+    "inputs": [
+      {
+        "name": "amount",
+        "type": "uint256",
+        "indexed": false,
+        "internalType": "uint256"
+      },
+      {
+        "name": "start",
+        "type": "uint256",
+        "indexed": false,
+        "internalType": "uint256"
+      }
+    ],
+    "anonymous": false
+  },
+  {
+    "type": "event",
+    "name": "Staked",
+    "inputs": [
+      {
+        "name": "account",
+        "type": "address",
+        "indexed": true,
+        "internalType": "address"
+      },
+      {
+        "name": "amount",
+        "type": "uint256",
+        "indexed": false,
+        "internalType": "uint256"
+      }
+    ],
+    "anonymous": false
+  },
+  {
+    "type": "event",
+    "name": "StakingHoldAccrued",
+    "inputs": [
+      {
+        "name": "amount",
+        "type": "uint256",
+        "indexed": false,
+        "internalType": "uint256"
+      },
+      {
+        "name": "totalHeld",
+        "type": "uint256",
+        "indexed": false,
+        "internalType": "uint256"
+      }
+    ],
+    "anonymous": false
+  },
+  {
+    "type": "event",
+    "name": "StakingRewardClaimed",
+    "inputs": [
+      {
+        "name": "account",
+        "type": "address",
+        "indexed": true,
+        "internalType": "address"
+      },
+      {
+        "name": "amount",
+        "type": "uint256",
+        "indexed": false,
         "internalType": "uint256"
       }
     ],
@@ -1779,6 +2179,44 @@
     "anonymous": false
   },
   {
+    "type": "event",
+    "name": "Unstaked",
+    "inputs": [
+      {
+        "name": "account",
+        "type": "address",
+        "indexed": true,
+        "internalType": "address"
+      },
+      {
+        "name": "amount",
+        "type": "uint256",
+        "indexed": false,
+        "internalType": "uint256"
+      }
+    ],
+    "anonymous": false
+  },
+  {
+    "type": "event",
+    "name": "UsdcClaimed",
+    "inputs": [
+      {
+        "name": "miner",
+        "type": "address",
+        "indexed": true,
+        "internalType": "address"
+      },
+      {
+        "name": "amount",
+        "type": "uint256",
+        "indexed": false,
+        "internalType": "uint256"
+      }
+    ],
+    "anonymous": false
+  },
+  {
     "type": "error",
     "name": "BadSecret",
     "inputs": []
@@ -1810,17 +2248,17 @@
   },
   {
     "type": "error",
-    "name": "NotAdmin",
-    "inputs": []
-  },
-  {
-    "type": "error",
     "name": "NotKeeper",
     "inputs": []
   },
   {
     "type": "error",
     "name": "NotOwner",
+    "inputs": []
+  },
+  {
+    "type": "error",
+    "name": "NotProtocol",
     "inputs": []
   },
   {

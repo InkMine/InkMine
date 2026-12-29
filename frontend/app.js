@@ -2,6 +2,15 @@ const ANVIL_KEY = "0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b7
 const LOCAL_CHAIN_ID = 31337n;
 const INK_SEPOLIA_CHAIN_ID = 763373n;
 const INK_MAINNET_CHAIN_ID = 57073n;
+const USDC_DECIMALS = 6;
+const USDC_ABI = [
+  "function approve(address spender, uint256 amount) returns (bool)",
+  "function allowance(address owner, address spender) view returns (uint256)",
+  "function balanceOf(address account) view returns (uint256)",
+  "function decimals() view returns (uint8)",
+];
+const GEM_ABI = USDC_ABI;
+const stakeAmtInput = document.getElementById("stakeAmt");
 const selected = new Set();
 
 const honey = document.getElementById("honey");
@@ -70,7 +79,7 @@ function updateSelection() {
   const n = selected.size;
   const total = n * amount();
   countEl.textContent = String(n);
-  selection.textContent = `Selected ${n} tile${n === 1 ? "" : "s"} · ${total ? fmt(total, 4) : "0"} ETH`;
+  selection.textContent = `Selected ${n} tile${n === 1 ? "" : "s"} · ${total ? fmt(total, 4) : "0"} USDC`;
 }
 
 function renderBoard() {
@@ -108,6 +117,9 @@ function render() {
     $("deploy").disabled = true;
     $("claim").disabled = true;
     $("claim").textContent = "Nothing to claim";
+    $("stakeBtn").disabled = true;
+    $("unstakeBtn").disabled = true;
+    $("claimYield").disabled = true;
     return;
   }
   $("modeBadge").textContent = state.mode;
@@ -116,18 +128,25 @@ function render() {
   $("timer").textContent = state.timer;
   $("roundStatus").textContent = state.status;
   $("motherlode").innerHTML = `${fmt(state.motherlode, 4)} <small>GEM</small>`;
+  $("motherlodeHkt").innerHTML = `${fmt(state.motherlodeHkt, 4)} <small>HKT</small>`;
   $("motherlodeHit").textContent = state.motherlodeHit;
   $("jackpotBal").textContent = fmt(state.jackpotBal, 4);
   const pct = Math.min(100, Number(state.jackpotBal) * 100);
   $("jackpotFill").style.width = `${pct}%`;
   $("jackpotPct").textContent = `${Math.round(pct)}%`;
-  $("ethClaim").textContent = fmt(state.ethClaim);
+  $("usdcClaim").textContent = fmt(state.usdcClaim);
   $("unrefined").textContent = fmt(state.unrefined);
   $("hktClaim").textContent = fmt(state.hktClaim);
+  $("gemBal").textContent = fmt(state.gemBal);
+  $("stakedBal").textContent = fmt(state.stakedBal);
+  $("stakeYield").textContent = `${fmt(state.stakeYield)} USDC`;
   $("deploy").disabled = busy || !chain || state.canDeploy === false;
-  const claimable = Number(state.ethClaim) > 0 || Number(state.unrefined) > 0 || Number(state.hktClaim) > 0;
+  const claimable = Number(state.usdcClaim) > 0 || Number(state.unrefined) > 0 || Number(state.hktClaim) > 0;
   $("claim").disabled = busy || !chain || !claimable;
   $("claim").textContent = claimable ? "Claim" : "Nothing to claim";
+  $("stakeBtn").disabled = busy || !chain;
+  $("unstakeBtn").disabled = busy || !chain || Number(state.stakedBal) <= 0;
+  $("claimYield").disabled = busy || !chain || Number(state.stakeYield) <= 0;
 }
 
 async function loadDeployment() {
@@ -203,7 +222,9 @@ async function connectLocal(deployment) {
   const wallet = new ethers.Wallet(ANVIL_KEY, provider);
   const mine = new ethers.Contract(deployment.mine, abi, wallet);
   const vault = new ethers.Contract(deployment.vault, ["function quotronBalance() view returns (uint256)"], provider);
-  chain = { ethers, provider, wallet, mine, vault, deployment, kind: "local miner" };
+  const usdc = new ethers.Contract(deployment.usdc, USDC_ABI, wallet);
+  const gem = new ethers.Contract(deployment.gameToken, GEM_ABI, wallet);
+  chain = { ethers, provider, wallet, mine, vault, usdc, gem, deployment, kind: "local miner" };
 }
 
 async function connectInjected(deployment) {
@@ -242,12 +263,16 @@ async function connectInjected(deployment) {
   const signer = await (new ethers.BrowserProvider(window.ethereum)).getSigner();
   const mine = new ethers.Contract(deployment.mine, abi, signer);
   const vault = new ethers.Contract(deployment.vault, ["function quotronBalance() view returns (uint256)"], provider);
+  const usdc = new ethers.Contract(deployment.usdc, USDC_ABI, signer);
+  const gem = new ethers.Contract(deployment.gameToken, GEM_ABI, signer);
   chain = {
     ethers,
     provider,
     wallet: signer,
     mine,
     vault,
+    usdc,
+    gem,
     deployment,
     kind: "wallet",
     account: await signer.getAddress(),
@@ -256,12 +281,13 @@ async function connectInjected(deployment) {
 
 async function maybeExecuteBuys(force = false) {
   if (!chain) return;
-  const [hktEth, quotronEth, buybackEth] = await Promise.all([
-    chain.mine.pendingHktEth(),
-    chain.mine.pendingQuotronEth(),
-    chain.mine.pendingBuybackEth(),
+  const [hktUsdc, motherlodeHktUsdc, quotronUsdc, buybackUsdc] = await Promise.all([
+    chain.mine.pendingHktUsdc(),
+    chain.mine.pendingMotherlodeHktUsdc(),
+    chain.mine.pendingQuotronUsdc(),
+    chain.mine.pendingBuybackUsdc(),
   ]);
-  if (hktEth + quotronEth + buybackEth === 0n) return;
+  if (hktUsdc + motherlodeHktUsdc + quotronUsdc + buybackUsdc === 0n) return;
   if (!force && Date.now() - lastBuyAttempt < 4000) return;
   lastBuyAttempt = Date.now();
   try {
@@ -278,21 +304,25 @@ async function refreshChain() {
   const account = chain.account || wallet.address || (await wallet.getAddress());
   chain.account = account;
   const [
-    roundId, roundOpen, endBlock, rewardPool, motherlode, ethClaim, unrefined, hktClaim,
-    jackpotOpen, lastWinner, block, roundBlocks,
+    roundId, roundOpen, endBlock, rewardPool, motherlode, motherlodeHkt, usdcClaim, unrefined, hktClaim,
+    jackpotOpen, lastWinner, block, roundBlocks, gemBal, stakedBal, stakeYield,
   ] = await Promise.all([
     mine.roundId(),
     mine.roundOpen(),
     mine.endBlock(),
     mine.rewardPool(),
     mine.motherlodePot(),
-    mine.ethClaimable(account),
+    mine.motherlodeHktPot(),
+    mine.usdcClaimable(account),
     mine.unrefinedOf(account),
     mine.hktClaimable(account),
     mine.jackpotDrawOpen(),
     mine.lastJackpotWinner(),
     provider.getBlockNumber(),
     mine.roundBlocks(),
+    chain.gem.balanceOf(account),
+    mine.stakedOf(account),
+    mine.stakingRewardOf(account),
   ]);
 
   const settled = roundId === 0n ? false : await mine.roundSettled(roundId);
@@ -317,9 +347,9 @@ async function refreshChain() {
       mine.getTileMinerCounts(roundId),
       mine.getMinerTileDeploys(roundId, account),
     ]);
-    tiles = totals.map((v) => Number(ethers.formatEther(v)));
+    tiles = totals.map((v) => Number(ethers.formatUnits(v, USDC_DECIMALS)));
     miners = counts.map((v) => Number(v));
-    mineAmt = mineDeploys.map((v) => Number(ethers.formatEther(v)));
+    mineAmt = mineDeploys.map((v) => Number(ethers.formatUnits(v, USDC_DECIMALS)));
   }
 
   const jackpotBal = Number(ethers.formatEther(await vault.quotronBalance()));
@@ -344,11 +374,15 @@ async function refreshChain() {
     tiles,
     miners,
     mine: mineAmt,
-    ethClaim: ethers.formatEther(ethClaim),
+    usdcClaim: ethers.formatUnits(usdcClaim, USDC_DECIMALS),
     unrefined: ethers.formatEther(unrefined),
     hktClaim: ethers.formatEther(hktClaim),
+    gemBal: ethers.formatEther(gemBal),
+    stakedBal: ethers.formatEther(stakedBal),
+    stakeYield: ethers.formatUnits(stakeYield, USDC_DECIMALS),
     rewardPool: ethers.formatEther(rewardPool),
     motherlode: ethers.formatEther(motherlode),
+    motherlodeHkt: ethers.formatEther(motherlodeHkt),
     motherlodeHit: settled ? (motherHit ? "hit" : "miss") : "—",
     jackpotBal,
     jackpotOpen,
@@ -364,13 +398,19 @@ async function deploy() {
   if (!chain) return toast("Connect a wallet first");
   const per = amtInput.value.trim();
   if (selected.size === 0) return toast("Pick at least one tile");
-  if (!amount()) return toast("Enter ETH per tile");
+  if (!amount()) return toast("Enter USDC per tile");
   busy = true;
   render();
   try {
     const tiles = [...selected].sort((a, b) => a - b);
-    const value = chain.ethers.parseEther(per) * BigInt(tiles.length);
-    const tx = await chain.mine.deploy(tiles, { value });
+    const value = chain.ethers.parseUnits(per, USDC_DECIMALS) * BigInt(tiles.length);
+    const account = chain.account || chain.wallet.address || (await chain.wallet.getAddress());
+    const allowance = await chain.usdc.allowance(account, chain.deployment.mine);
+    if (allowance < value) {
+      const approveTx = await chain.usdc.approve(chain.deployment.mine, chain.ethers.MaxUint256);
+      await approveTx.wait();
+    }
+    const tx = await chain.mine.deploy(tiles, value);
     await tx.wait();
     selected.clear();
     toast("Deployed");
@@ -389,14 +429,14 @@ async function claimAll() {
   try {
     const account = chain.account;
     await maybeExecuteBuys(true);
-    const [eth, gem, hkt] = await Promise.all([
-      chain.mine.ethClaimable(account),
+    const [usdcAmt, gem, hkt] = await Promise.all([
+      chain.mine.usdcClaimable(account),
       chain.mine.unrefinedOf(account),
       chain.mine.hktClaimable(account),
     ]);
     let claimed = 0;
-    if (eth > 0n) {
-      await (await chain.mine.claimEth()).wait();
+    if (usdcAmt > 0n) {
+      await (await chain.mine.claimUsdc()).wait();
       claimed += 1;
     }
     if (gem > 0n) {
@@ -431,8 +471,72 @@ $("minus").onclick = () => {
   if (ids.length) selected.delete(ids[0]);
   render();
 };
+async function ensureGemApproval(amount) {
+  const account = chain.account || chain.wallet.address || (await chain.wallet.getAddress());
+  const allowance = await chain.gem.allowance(account, chain.deployment.mine);
+  if (allowance < amount) {
+    const approveTx = await chain.gem.approve(chain.deployment.mine, chain.ethers.MaxUint256);
+    await approveTx.wait();
+  }
+}
+
+async function stakeGem() {
+  if (!chain) return toast("Connect a wallet first");
+  const raw = stakeAmtInput.value.trim();
+  const amount = chain.ethers.parseEther(raw || "0");
+  if (amount <= 0n) return toast("Enter GEM to stake");
+  busy = true;
+  render();
+  try {
+    await ensureGemApproval(amount);
+    await (await chain.mine.stake(amount)).wait();
+    toast("Staked");
+  } catch (err) {
+    toast(err.shortMessage || err.message);
+  } finally {
+    busy = false;
+    await refreshChain().catch((err) => console.error(err));
+  }
+}
+
+async function unstakeGem() {
+  if (!chain) return toast("Connect a wallet first");
+  const raw = stakeAmtInput.value.trim();
+  const amount = chain.ethers.parseEther(raw || "0");
+  if (amount <= 0n) return toast("Enter GEM to unstake");
+  busy = true;
+  render();
+  try {
+    await (await chain.mine.unstake(amount)).wait();
+    toast("Unstaked");
+  } catch (err) {
+    toast(err.shortMessage || err.message);
+  } finally {
+    busy = false;
+    await refreshChain().catch((err) => console.error(err));
+  }
+}
+
+async function claimYield() {
+  if (!chain) return toast("Connect a wallet first");
+  busy = true;
+  render();
+  try {
+    await (await chain.mine.claimStakingRewards()).wait();
+    toast("Yield claimed");
+  } catch (err) {
+    toast(err.shortMessage || err.message);
+  } finally {
+    busy = false;
+    await refreshChain().catch((err) => console.error(err));
+  }
+}
+
 $("deploy").onclick = deploy;
 $("claim").onclick = claimAll;
+$("stakeBtn").onclick = stakeGem;
+$("unstakeBtn").onclick = unstakeGem;
+$("claimYield").onclick = claimYield;
 amtInput.addEventListener("input", updateSelection);
 window.addEventListener("resize", layout);
 

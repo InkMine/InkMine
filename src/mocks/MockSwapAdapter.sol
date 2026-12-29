@@ -5,12 +5,14 @@ import {ISwapAdapter} from "../interfaces/ISwapAdapter.sol";
 
 interface IERC20Like {
     function transfer(address to, uint256 amount) external returns (bool);
+    function transferFrom(address from, address to, uint256 amount) external returns (bool);
     function balanceOf(address account) external view returns (uint256);
 }
 
-/// @notice Local mock swap. Fixed rates, optional forced failure. Never talks to a live pool.
+/// @notice Local mock swap. Fixed rates versus 1 USDC (6 decimals). Optional forced failure.
+/// Never talks to a live pool.
 contract MockSwapAdapter is ISwapAdapter {
-    mapping(address => uint256) public tokensPerEth; // token wei out per 1 ETH in
+    mapping(address => uint256) public tokensPerUsdc; // token wei out per 1 USDC in
     bool public failSwaps;
 
     error SwapFailed();
@@ -18,27 +20,28 @@ contract MockSwapAdapter is ISwapAdapter {
     error Slippage();
     error InsufficientInventory();
 
-    function setRate(address token, uint256 tokensPerEth_) external {
-        tokensPerEth[token] = tokensPerEth_;
+    function setRate(address token, uint256 tokensPerUsdc_) external {
+        tokensPerUsdc[token] = tokensPerUsdc_;
     }
 
     function setFailSwaps(bool fail) external {
         failSwaps = fail;
     }
 
-    function swapExactEthForTokens(address token, uint256 minOut, address recipient)
-        external
-        payable
-        returns (uint256 amountOut)
-    {
+    function swapExactTokensForTokens(
+        address tokenIn,
+        uint256 amountIn,
+        address tokenOut,
+        uint256 minOut,
+        address recipient
+    ) external returns (uint256 amountOut) {
         if (failSwaps) revert SwapFailed();
-        uint256 rate = tokensPerEth[token];
+        uint256 rate = tokensPerUsdc[tokenOut];
         if (rate == 0) revert UnknownToken();
-        amountOut = (msg.value * rate) / 1 ether;
+        amountOut = (amountIn * rate) / 1e6;
         if (amountOut < minOut) revert Slippage();
-        if (IERC20Like(token).balanceOf(address(this)) < amountOut) revert InsufficientInventory();
-        IERC20Like(token).transfer(recipient, amountOut);
+        if (IERC20Like(tokenOut).balanceOf(address(this)) < amountOut) revert InsufficientInventory();
+        if (!IERC20Like(tokenIn).transferFrom(msg.sender, address(this), amountIn)) revert SwapFailed();
+        IERC20Like(tokenOut).transfer(recipient, amountOut);
     }
-
-    receive() external payable {}
 }
