@@ -8,10 +8,6 @@ interface IERC20Like {
     function balanceOf(address account) external view returns (uint256);
 }
 
-interface ISkipNft {
-    function setSkipNFT(bool skip) external;
-}
-
 /// @notice Local mock swap. Fixed rates, optional forced failure. Never talks to a live pool.
 contract MockSwapAdapter is ISwapAdapter {
     mapping(address => uint256) public tokensPerEth; // token wei out per 1 ETH in
@@ -28,11 +24,6 @@ contract MockSwapAdapter is ISwapAdapter {
 
     function setFailSwaps(bool fail) external {
         failSwaps = fail;
-    }
-
-    /// @notice Lets the mock inventory wallet opt out of WIRED NFT sync.
-    function skipWiredNfts(address wired) external {
-        ISkipNft(wired).setSkipNFT(true);
     }
 
     function swapExactEthForTokens(address token, uint256 minOut, address recipient)

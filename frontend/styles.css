@@ -108,12 +108,7 @@ body {
   background: #1a1624;
   overflow: hidden;
 }
-.pool-icon img { width: 28px; height: 28px; border-radius: 6px; }
-.pool-icon.wired {
-  color: #F2ECFF;
-  font-weight: 800;
-  background: #7132F5;
-}
+.pool-icon img { width: 28px; height: 28px; border-radius: 6px; object-fit: contain; }
 .pool-name { color: var(--muted); font-size: 13px; }
 .pool-amt { color: #fff; font-size: 22px; font-weight: 750; margin-top: 2px; }
 .pool-amt small { font-size: 13px; color: var(--muted); font-weight: 600; }

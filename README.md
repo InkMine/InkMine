@@ -28,7 +28,7 @@ The losing-tile protocol fee is split as:
 | Slice of losing deploy | Destination |
 |---|---|
 | 1.0% | Buy HKT for that round's winning-tile miners |
-| 1.0% | Buy WIRED for the grand prize vault |
+| 1.0% | Buy QUOTRON for the grand prize vault |
 | ~7.9% | Buy back GEM (sent to `0xdead` in this v1) |
 
 There is **no second developer cut** from the protocol fee.
@@ -48,13 +48,13 @@ If a buy cannot run in the same settlement, the ETH stays in a pending bucket an
 Live Ink **mainnet** addresses, **not used by tests, the local frontend, or the Ink Sepolia package**:
 
 - HKT: `0xcf010BA185Fd6ee6027b141e2C32614D673f8258`
-- WIRED: `0xC7d264d906B488ef6660005af5450c979F58006c`
+- QUOTRON: `0xfe858a0Dd13DB45Cc11E89902B44e139865e2012` (name `QUOTRONS`, symbol `QUOTRON`, 18 decimals, total supply 901)
 
-Ink Sepolia uses mock HKT, mock WIRED, and a mock swap. Mainnet spending is not wired.
+Ink Sepolia uses mock HKT, mock QUOTRON, and a mock swap. Mainnet spending is not connected.
 
-WIRED is 404-style: 1 WIRED corresponds to 1 NFT, and a normal holder sync can mint NFTs, with a sync limit of 64. The prize vault calls `setSkipNFT(true)` when the token supports it.
+QUOTRON is a plain ERC-20. The jackpot unit is 1 QUOTRON (`1e18`).
 
-Jackpot fills toward 1 WIRED, then one winner takes it, then it starts again. Tickets come only from play and are automatic in v1:
+Jackpot fills toward 1 QUOTRON, then one winner takes it, then it starts again. Tickets come only from play and are automatic in v1:
 
 ```
 weight = deployedAmount * streak + deployedAmount * 25 / tilesCovered
@@ -69,7 +69,7 @@ This is **commit-reveal, not VRF**.
 1. Keeper commits `hash(secret)` before the round opens.
 2. After close, `winningTile = hash(secret, blockhash(endBlock)) % 25`.
 3. Motherlode uses the same reveal with a separate domain: `% 500 == 0`.
-4. The WIRED jackpot uses a separate commit-reveal draw, not tied to the tile result.
+4. The QUOTRON jackpot uses a separate commit-reveal draw, not tied to the tile result.
 5. If the secret is not revealed within the timeout (default 256 blocks), anyone can void the round: full ETH refund, no emission.
 
 Trust assumption: miners trust that the keeper committed before deploys, and that the future block hash is not known at deploy time. A colluding keeper and block producer can bias the draw. Upgrade path would be a VRF if one is available.
@@ -88,7 +88,7 @@ Needs [Foundry](https://getfoundry.sh) and Node 20+.
 forge test
 ```
 
-Tests cover refunds, fee split accounting, emission, winning-tile pro-rata rewards, motherlode, refining, commit-reveal, timeout refund, HKT reward accounting, WIRED jackpot fill/draw, GEM name/symbol, and tile miner views. They use mock HKT, mock WIRED, a mock swap, and a local GEM token. They do not call mainnet.
+Tests cover refunds, fee split accounting, emission, winning-tile pro-rata rewards, motherlode, refining, commit-reveal, timeout refund, HKT reward accounting, QUOTRON jackpot fill/draw, GEM name/symbol, and tile miner views. They use mock HKT, mock QUOTRON, a mock swap, and a local GEM token. They do not call mainnet.
 
 ## Run the frontend locally
 
@@ -113,7 +113,7 @@ A tester can:
 ## What is not deployed
 
 - No Ink mainnet or testnet deployment
-- No live HKT, WIRED, or DEX calls
+- No live HKT, QUOTRON, or DEX calls
 - No token launch, mint, buy, or trade
 - No autominer, staking, or owner treasury beyond the 1% admin fee
 - Contracts are unaudited
@@ -136,7 +136,7 @@ The package can be dry-run and statically built. These steps still need explicit
 - Broadcast contracts to Ink Sepolia
 - Host the static frontend on a public test site
 - Publish the Origin draft repository
-- Any Ink mainnet deployment, GEM launch, or live HKT/WIRED/swap wiring
+- Any Ink mainnet deployment, GEM launch, or live HKT/QUOTRON/swap wiring
 - Keeper operations on a public testnet, which need a non-Anvil keeper key
 
 Contracts remain unaudited, and commit-reveal still trusts the keeper and the future block hash.

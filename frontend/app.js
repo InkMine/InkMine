@@ -202,7 +202,7 @@ async function connectLocal(deployment) {
   await provider.getBlockNumber();
   const wallet = new ethers.Wallet(ANVIL_KEY, provider);
   const mine = new ethers.Contract(deployment.mine, abi, wallet);
-  const vault = new ethers.Contract(deployment.vault, ["function wiredBalance() view returns (uint256)"], provider);
+  const vault = new ethers.Contract(deployment.vault, ["function quotronBalance() view returns (uint256)"], provider);
   chain = { ethers, provider, wallet, mine, vault, deployment, kind: "local miner" };
 }
 
@@ -241,7 +241,7 @@ async function connectInjected(deployment) {
   }
   const signer = await (new ethers.BrowserProvider(window.ethereum)).getSigner();
   const mine = new ethers.Contract(deployment.mine, abi, signer);
-  const vault = new ethers.Contract(deployment.vault, ["function wiredBalance() view returns (uint256)"], provider);
+  const vault = new ethers.Contract(deployment.vault, ["function quotronBalance() view returns (uint256)"], provider);
   chain = {
     ethers,
     provider,
@@ -256,12 +256,12 @@ async function connectInjected(deployment) {
 
 async function maybeExecuteBuys(force = false) {
   if (!chain) return;
-  const [hktEth, wiredEth, buybackEth] = await Promise.all([
+  const [hktEth, quotronEth, buybackEth] = await Promise.all([
     chain.mine.pendingHktEth(),
-    chain.mine.pendingWiredEth(),
+    chain.mine.pendingQuotronEth(),
     chain.mine.pendingBuybackEth(),
   ]);
-  if (hktEth + wiredEth + buybackEth === 0n) return;
+  if (hktEth + quotronEth + buybackEth === 0n) return;
   if (!force && Date.now() - lastBuyAttempt < 4000) return;
   lastBuyAttempt = Date.now();
   try {
@@ -322,7 +322,7 @@ async function refreshChain() {
     mineAmt = mineDeploys.map((v) => Number(ethers.formatEther(v)));
   }
 
-  const jackpotBal = Number(ethers.formatEther(await vault.wiredBalance()));
+  const jackpotBal = Number(ethers.formatEther(await vault.quotronBalance()));
   const blocksLeft = roundOpen ? Math.max(0, Number(endBlock) - Number(block)) : 0;
   const awaiting = roundOpen && Number(block) >= Number(endBlock);
   let status = "Idle";
@@ -488,7 +488,7 @@ function showOffline(deployment) {
 
 const deployment = await loadDeployment();
 if (deployment?.environment === "ink-sepolia") {
-  $("footerNote").textContent = "Commit-reveal randomness. Ink Sepolia test package with mock HKT, WIRED, and swap. Nothing here is a live Ink mainnet deployment.";
+    $("footerNote").textContent = "Commit-reveal randomness. Ink Sepolia test package with mock HKT, QUOTRON, and swap. Nothing here is a live Ink mainnet deployment.";
 }
 if (deployment && deployment.ready !== false && deployment.mine) {
   try {

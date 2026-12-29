@@ -7,12 +7,12 @@ import {InkGridMine} from "../src/InkGridMine.sol";
 import {InkGridToken} from "../src/token/InkGridToken.sol";
 import {PrizeVault} from "../src/PrizeVault.sol";
 import {MockHKT} from "../src/mocks/MockHKT.sol";
-import {MockWIRED} from "../src/mocks/MockWIRED.sol";
+import {MockQUOTRON} from "../src/mocks/MockQUOTRON.sol";
 import {MockSwapAdapter} from "../src/mocks/MockSwapAdapter.sol";
 import {InkGridConfig} from "../src/InkGridConfig.sol";
 
-/// @notice Ink Sepolia test-launch deployment. Uses mock HKT, mock WIRED, and a mock swap.
-/// Does not touch Ink mainnet HKT/WIRED and does not spend mainnet assets.
+/// @notice Ink Sepolia test-launch deployment. Uses mock HKT, mock QUOTRON, and a mock swap.
+/// Does not touch Ink mainnet HKT/QUOTRON and does not spend mainnet assets.
 /// Broadcasting this script requires explicit approval. Dry-run it without --broadcast.
 contract DeployInkSepolia is Script {
     error MainnetDisabled();
@@ -44,15 +44,14 @@ contract DeployInkSepolia is Script {
 
         InkGridToken token = new InkGridToken(1_000_000 ether, deployer);
         MockHKT hkt = new MockHKT(10_000_000 ether, deployer);
-        MockWIRED wired = new MockWIRED(1_000 ether, deployer);
-        wired.setSkipNFT(true);
+        MockQUOTRON quotron = new MockQUOTRON(1_000 ether, deployer);
         MockSwapAdapter swap = new MockSwapAdapter();
-        PrizeVault vault = new PrizeVault(address(wired));
+        PrizeVault vault = new PrizeVault(address(quotron));
 
         InkGridMine mine = new InkGridMine(
             address(token),
             address(hkt),
-            address(wired),
+            address(quotron),
             address(vault),
             address(swap),
             admin,
@@ -65,13 +64,12 @@ contract DeployInkSepolia is Script {
 
         token.transfer(address(mine), 600_000 ether);
         mine.syncRewards();
-        swap.skipWiredNfts(address(wired));
         token.transfer(address(swap), 200_000 ether);
         hkt.transfer(address(swap), 5_000_000 ether);
-        wired.transfer(address(swap), 500 ether);
+        quotron.transfer(address(swap), 500 ether);
 
         swap.setRate(address(hkt), 1_000 ether);
-        swap.setRate(address(wired), 100 ether);
+        swap.setRate(address(quotron), 100 ether);
         swap.setRate(address(token), 2_000 ether);
 
         vm.stopBroadcast();
@@ -81,7 +79,7 @@ contract DeployInkSepolia is Script {
             address(mine),
             address(token),
             address(hkt),
-            address(wired),
+            address(quotron),
             address(vault),
             address(swap),
             admin,
@@ -99,18 +97,18 @@ contract DeployInkSepolia is Script {
         console.log("mine", address(mine));
         console.log("gem", address(token));
         console.log("mockHkt", address(hkt));
-        console.log("mockWired", address(wired));
+        console.log("mockQuotron", address(quotron));
         console.log("vault", address(vault));
         console.log("mockSwap", address(swap));
         console.log("mainnet HKT left unused", InkGridConfig.HKT_INK);
-        console.log("mainnet WIRED left unused", InkGridConfig.WIRED_INK);
+        console.log("mainnet QUOTRON left unused", InkGridConfig.QUOTRON_INK);
     }
 
     function _deploymentJson(
         address mine,
         address token,
         address hkt,
-        address wired,
+        address quotron,
         address vault,
         address swap,
         address admin,
@@ -144,8 +142,8 @@ contract DeployInkSepolia is Script {
             '  "hkt": "',
             vm.toString(hkt),
             '",\n',
-            '  "wired": "',
-            vm.toString(wired),
+            '  "quotron": "',
+            vm.toString(quotron),
             '",\n',
             '  "vault": "',
             vm.toString(vault),
@@ -163,14 +161,14 @@ contract DeployInkSepolia is Script {
             '  "assets": {\n',
             '    "gameToken": "test Gem (GEM)",\n',
             '    "hkt": "mock",\n',
-            '    "wired": "mock",\n',
+            '    "quotron": "mock",\n',
             '    "swap": "mock"\n',
             "  },\n",
             '  "mainnetHktUnused": "',
             vm.toString(InkGridConfig.HKT_INK),
             '",\n',
-            '  "mainnetWiredUnused": "',
-            vm.toString(InkGridConfig.WIRED_INK),
+            '  "mainnetQuotronUnused": "',
+            vm.toString(InkGridConfig.QUOTRON_INK),
             '",\n',
             '  "ready": ',
             ready ? "true" : "false",

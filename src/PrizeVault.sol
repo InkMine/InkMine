@@ -1,16 +1,18 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.28;
 
-import {IWired404} from "./interfaces/IWired404.sol";
-
 interface IERC20View {
     function balanceOf(address account) external view returns (uint256);
     function transfer(address to, uint256 amount) external returns (bool);
 }
 
-/// @notice Holds WIRED for the grand prize. Opts out of NFT sync when the token supports setSkipNFT.
+interface ISkipNft {
+    function setSkipNFT(bool skip) external;
+}
+
+/// @notice Holds QUOTRON for the grand prize. If a token exposes setSkipNFT, the vault opts out.
 contract PrizeVault {
-    address public immutable wired;
+    address public immutable quotron;
     address public immutable deployer;
     address public mine;
 
@@ -19,8 +21,8 @@ contract PrizeVault {
     error MineAlreadySet();
     error TransferFailed();
 
-    constructor(address wired_) {
-        wired = wired_;
+    constructor(address quotron_) {
+        quotron = quotron_;
         deployer = msg.sender;
         _trySkipNft();
     }
@@ -32,16 +34,16 @@ contract PrizeVault {
         _trySkipNft();
     }
 
-    function wiredBalance() external view returns (uint256) {
-        return IERC20View(wired).balanceOf(address(this));
+    function quotronBalance() external view returns (uint256) {
+        return IERC20View(quotron).balanceOf(address(this));
     }
 
     function payWinner(address winner, uint256 amount) external {
         if (msg.sender != mine) revert NotMine();
-        if (!IERC20View(wired).transfer(winner, amount)) revert TransferFailed();
+        if (!IERC20View(quotron).transfer(winner, amount)) revert TransferFailed();
     }
 
     function _trySkipNft() internal {
-        try IWired404(wired).setSkipNFT(true) {} catch {}
+        try ISkipNft(quotron).setSkipNFT(true) {} catch {}
     }
 }

@@ -20,10 +20,10 @@ Official Ink network details: [docs.inkonchain.com/general/network-information](
 |---|---|---|---|
 | GEM | Local fixed-supply Gem | Test Gem deployed with the mine after approval | Not launched |
 | HKT | Mock HKT | Mock HKT | `0xcf010BA185Fd6ee6027b141e2C32614D673f8258` unused |
-| WIRED | Mock WIRED | Mock WIRED | `0xC7d264d906B488ef6660005af5450c979F58006c` unused |
+| QUOTRON | Mock QUOTRON | Mock QUOTRON | `0xfe858a0Dd13DB45Cc11E89902B44e139865e2012` unused |
 | Swap | Mock swap | Mock swap | No live adapter |
 
-The HKT and WIRED addresses in this repo are Ink **mainnet** tokens. This package does not wire mainnet spending.
+The HKT and QUOTRON addresses in this repo are Ink **mainnet** tokens. This package does not spend mainnet assets.
 
 ## Dry-run the testnet deploy script
 
@@ -62,4 +62,4 @@ python3 -m http.server 8422 --directory dist
 - Broadcast a deployment to Ink Sepolia
 - Host the static frontend on a public test site
 - Publish the Origin draft repository
-- Any mainnet deployment, token launch, or live HKT/WIRED/swap wiring
+- Any mainnet deployment, token launch, or live HKT/QUOTRON/swap wiring

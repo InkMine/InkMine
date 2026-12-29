@@ -6,7 +6,7 @@ import {InkGridMine} from "../src/InkGridMine.sol";
 import {InkGridToken} from "../src/token/InkGridToken.sol";
 import {PrizeVault} from "../src/PrizeVault.sol";
 import {MockHKT} from "../src/mocks/MockHKT.sol";
-import {MockWIRED} from "../src/mocks/MockWIRED.sol";
+import {MockQUOTRON} from "../src/mocks/MockQUOTRON.sol";
 import {MockSwapAdapter} from "../src/mocks/MockSwapAdapter.sol";
 import {InkGridConfig} from "../src/InkGridConfig.sol";
 
@@ -22,15 +22,14 @@ contract DeployLocal is Script {
 
         InkGridToken token = new InkGridToken(1_000_000 ether, deployer);
         MockHKT hkt = new MockHKT(10_000_000 ether, deployer);
-        MockWIRED wired = new MockWIRED(1_000 ether, deployer);
-        wired.setSkipNFT(true);
+        MockQUOTRON quotron = new MockQUOTRON(1_000 ether, deployer);
         MockSwapAdapter swap = new MockSwapAdapter();
-        PrizeVault vault = new PrizeVault(address(wired));
+        PrizeVault vault = new PrizeVault(address(quotron));
 
         InkGridMine mine = new InkGridMine(
             address(token),
             address(hkt),
-            address(wired),
+            address(quotron),
             address(vault),
             address(swap),
             admin,
@@ -43,13 +42,12 @@ contract DeployLocal is Script {
 
         token.transfer(address(mine), 600_000 ether);
         mine.syncRewards();
-        swap.skipWiredNfts(address(wired));
         token.transfer(address(swap), 200_000 ether);
         hkt.transfer(address(swap), 5_000_000 ether);
-        wired.transfer(address(swap), 500 ether);
+        quotron.transfer(address(swap), 500 ether);
 
         swap.setRate(address(hkt), 1_000 ether);
-        swap.setRate(address(wired), 100 ether);
+        swap.setRate(address(quotron), 100 ether);
         swap.setRate(address(token), 2_000 ether);
 
         vm.stopBroadcast();
@@ -81,8 +79,8 @@ contract DeployLocal is Script {
             '  "hkt": "',
             vm.toString(address(hkt)),
             '",\n',
-            '  "wired": "',
-            vm.toString(address(wired)),
+            '  "quotron": "',
+            vm.toString(address(quotron)),
             '",\n',
             '  "vault": "',
             vm.toString(address(vault)),
@@ -100,7 +98,7 @@ contract DeployLocal is Script {
             '  "assets": {\n',
             '    "gameToken": "local Gem (GEM)",\n',
             '    "hkt": "mock",\n',
-            '    "wired": "mock",\n',
+            '    "quotron": "mock",\n',
             '    "swap": "mock"\n',
             "  },\n",
             '  "ready": true\n',
@@ -111,7 +109,7 @@ contract DeployLocal is Script {
         console.log("mine", address(mine));
         console.log("token", address(token));
         console.log("hkt", address(hkt));
-        console.log("wired", address(wired));
+        console.log("quotron", address(quotron));
         console.log("vault", address(vault));
         console.log("swap", address(swap));
     }

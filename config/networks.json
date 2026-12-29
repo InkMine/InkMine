@@ -10,7 +10,7 @@
     "assets": {
       "gameToken": "local Gem (GEM)",
       "hkt": "mock",
-      "wired": "mock",
+      "quotron": "mock",
       "swap": "mock"
     }
   },
@@ -27,10 +27,10 @@
     "assets": {
       "gameToken": "test Gem (GEM), deployed with the mine after approval",
       "hkt": "mock",
-      "wired": "mock",
+      "quotron": "mock",
       "swap": "mock"
     },
-    "notes": "HKT and WIRED addresses in this repo are Ink mainnet. Ink Sepolia uses mocks. No mainnet spending."
+    "notes": "HKT in this repo is an Ink mainnet token. QUOTRON mainnet is documented separately. Ink Sepolia uses mocks. No mainnet spending."
   },
   "inkMainnet": {
     "name": "Ink",
@@ -40,7 +40,11 @@
     "explorer": "https://explorer.inkonchain.com",
     "enabled": false,
     "hkt": "0xcf010BA185Fd6ee6027b141e2C32614D673f8258",
-    "wired": "0xC7d264d906B488ef6660005af5450c979F58006c",
+    "quotron": "0xfe858a0Dd13DB45Cc11E89902B44e139865e2012",
+    "quotronName": "QUOTRONS",
+    "quotronSymbol": "QUOTRON",
+    "quotronDecimals": 18,
+    "quotronTotalSupply": 901,
     "notes": "Documented only. This package does not deploy to Ink mainnet and does not buy, sell, or swap these tokens."
   }
 }

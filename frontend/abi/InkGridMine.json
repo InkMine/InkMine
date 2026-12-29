@@ -13,7 +13,7 @@
         "internalType": "address"
       },
       {
-        "name": "wired_",
+        "name": "quotron_",
         "type": "address",
         "internalType": "address"
       },
@@ -731,7 +731,7 @@
   },
   {
     "type": "function",
-    "name": "pendingWiredEth",
+    "name": "pendingQuotronEth",
     "inputs": [],
     "outputs": [
       {
@@ -751,6 +751,32 @@
         "name": "",
         "type": "address",
         "internalType": "contract PrizeVault"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "quotron",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "address",
+        "internalType": "contract IERC20Mine"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "quotronJackpotBalance",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "",
+        "type": "uint256",
+        "internalType": "uint256"
       }
     ],
     "stateMutability": "view"
@@ -1311,32 +1337,6 @@
     "stateMutability": "view"
   },
   {
-    "type": "function",
-    "name": "wired",
-    "inputs": [],
-    "outputs": [
-      {
-        "name": "",
-        "type": "address",
-        "internalType": "contract IERC20Mine"
-      }
-    ],
-    "stateMutability": "view"
-  },
-  {
-    "type": "function",
-    "name": "wiredJackpotBalance",
-    "inputs": [],
-    "outputs": [
-      {
-        "name": "",
-        "type": "uint256",
-        "internalType": "uint256"
-      }
-    ],
-    "stateMutability": "view"
-  },
-  {
     "type": "event",
     "name": "AdminFeeRecipientUpdated",
     "inputs": [
@@ -1585,6 +1585,25 @@
   },
   {
     "type": "event",
+    "name": "QuotronBought",
+    "inputs": [
+      {
+        "name": "ethSpent",
+        "type": "uint256",
+        "indexed": false,
+        "internalType": "uint256"
+      },
+      {
+        "name": "quotronBought",
+        "type": "uint256",
+        "indexed": false,
+        "internalType": "uint256"
+      }
+    ],
+    "anonymous": false
+  },
+  {
+    "type": "event",
     "name": "RewardsSynced",
     "inputs": [
       {
@@ -1752,25 +1771,6 @@
       },
       {
         "name": "refineFee",
-        "type": "uint256",
-        "indexed": false,
-        "internalType": "uint256"
-      }
-    ],
-    "anonymous": false
-  },
-  {
-    "type": "event",
-    "name": "WiredBought",
-    "inputs": [
-      {
-        "name": "ethSpent",
-        "type": "uint256",
-        "indexed": false,
-        "internalType": "uint256"
-      },
-      {
-        "name": "wiredBought",
         "type": "uint256",
         "indexed": false,
         "internalType": "uint256"

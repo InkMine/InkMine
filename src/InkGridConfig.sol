@@ -13,9 +13,10 @@ library InkGridConfig {
     uint256 internal constant INK_SEPOLIA_CHAIN_ID = 763_373;
 
     /// @dev Documented Ink mainnet addresses. Testnet and local stacks use mocks, never these.
-    /// Do not wire mainnet spending to these tokens from this repository.
+    /// Do not spend mainnet assets from this repository.
     address internal constant HKT_INK = 0xcf010BA185Fd6ee6027b141e2C32614D673f8258;
-    address internal constant WIRED_INK = 0xC7d264d906B488ef6660005af5450c979F58006c;
+    /// @dev Ink mainnet QUOTRON. Name QUOTRONS, symbol QUOTRON, 18 decimals, totalSupply 901e18.
+    address internal constant QUOTRON_INK = 0xfe858a0Dd13DB45Cc11E89902B44e139865e2012;
 
     uint256 internal constant TILE_COUNT = 25;
 
@@ -25,7 +26,7 @@ library InkGridConfig {
     uint256 internal constant LOSE_REFUND_BPS = 8_910; // 89.1%
     uint256 internal constant LOSE_PROTOCOL_BPS = 990; // 9.9%
     uint256 internal constant LOSE_HKT_BPS = 100; // 1% of losing deploy
-    uint256 internal constant LOSE_WIRED_BPS = 100; // 1% of losing deploy
+    uint256 internal constant LOSE_QUOTRON_BPS = 100; // 1% of losing deploy
     uint256 internal constant LOSE_BUYBACK_BPS = 790; // 7.9% of losing deploy
 
     uint256 internal constant EMISSION_DENOM = 60_000;
@@ -37,6 +38,5 @@ library InkGridConfig {
     uint256 internal constant DEFAULT_REVEAL_TIMEOUT = 256;
     uint256 internal constant STREAK_CAP = 100;
     uint256 internal constant STREAK_SKIP_KEEP = 2; // skipping up to 2 rounds keeps the streak
-    uint256 internal constant WIRED_UNIT = 1 ether; // 1 WIRED
-    uint256 internal constant WIRED_SYNC_LIMIT = 64;
+    uint256 internal constant QUOTRON_UNIT = 1 ether; // 1 QUOTRON
 }

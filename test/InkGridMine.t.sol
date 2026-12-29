@@ -6,7 +6,7 @@ import {InkGridMine} from "../src/InkGridMine.sol";
 import {InkGridToken} from "../src/token/InkGridToken.sol";
 import {PrizeVault} from "../src/PrizeVault.sol";
 import {MockHKT} from "../src/mocks/MockHKT.sol";
-import {MockWIRED} from "../src/mocks/MockWIRED.sol";
+import {MockQUOTRON} from "../src/mocks/MockQUOTRON.sol";
 import {MockSwapAdapter} from "../src/mocks/MockSwapAdapter.sol";
 import {InkGridConfig} from "../src/InkGridConfig.sol";
 
@@ -14,7 +14,7 @@ contract InkGridMineTest is Test {
     InkGridMine internal mine;
     InkGridToken internal token;
     MockHKT internal hkt;
-    MockWIRED internal wired;
+    MockQUOTRON internal quotron;
     MockSwapAdapter internal swap;
     PrizeVault internal vault;
 
@@ -35,15 +35,14 @@ contract InkGridMineTest is Test {
     function setUp() public {
         token = new InkGridToken(SUPPLY, address(this));
         hkt = new MockHKT(10_000_000 ether, address(this));
-        wired = new MockWIRED(1_000 ether, address(this));
-        wired.setSkipNFT(true);
+        quotron = new MockQUOTRON(1_000 ether, address(this));
         swap = new MockSwapAdapter();
-        vault = new PrizeVault(address(wired));
+        vault = new PrizeVault(address(quotron));
 
         mine = new InkGridMine(
             address(token),
             address(hkt),
-            address(wired),
+            address(quotron),
             address(vault),
             address(swap),
             admin,
@@ -58,12 +57,10 @@ contract InkGridMineTest is Test {
         mine.syncRewards();
         token.transfer(address(swap), 200_000 ether);
         hkt.transfer(address(swap), 5_000_000 ether);
-        vm.prank(address(swap));
-        wired.setSkipNFT(true);
-        wired.transfer(address(swap), 500 ether);
+        quotron.transfer(address(swap), 500 ether);
 
         swap.setRate(address(hkt), 1_000 ether);
-        swap.setRate(address(wired), 10 ether);
+        swap.setRate(address(quotron), 10 ether);
         swap.setRate(address(token), 2_000 ether);
 
         vm.deal(alice, 100 ether);
@@ -106,11 +103,11 @@ contract InkGridMineTest is Test {
 
         assertEq(mine.adminFeesAccrued(), 0.02 ether);
         assertEq(mine.pendingHktEth(), 0.01 ether);
-        assertEq(mine.pendingWiredEth(), 0.01 ether);
+        assertEq(mine.pendingQuotronEth(), 0.01 ether);
         assertEq(mine.pendingBuybackEth(), 0.079 ether);
 
         uint256 accounted = mine.ethClaimable(alice) + mine.ethClaimable(bob) + mine.adminFeesAccrued()
-            + mine.pendingHktEth() + mine.pendingWiredEth() + mine.pendingBuybackEth();
+            + mine.pendingHktEth() + mine.pendingQuotronEth() + mine.pendingBuybackEth();
         assertEq(accounted, 2 ether);
         assertEq(address(mine).balance, 2 ether);
 
@@ -136,7 +133,7 @@ contract InkGridMineTest is Test {
         assertEq(mine.ethClaimable(alice), 0.99 ether);
         assertEq(mine.ethClaimable(bob), 0.891 ether);
         assertEq(mine.pendingHktEth(), 0.01 ether);
-        assertEq(mine.pendingWiredEth(), 0.01 ether);
+        assertEq(mine.pendingQuotronEth(), 0.01 ether);
         assertEq(mine.pendingBuybackEth(), 0.079 ether);
 
         vm.prank(alice);
@@ -348,7 +345,7 @@ contract InkGridMineTest is Test {
         assertEq(aliceH + bobH, 10 ether);
     }
 
-    function test_wiredJackpotFillAndDraw() public {
+    function test_quotronJackpotFillAndDraw() public {
         uint8 win = _previewWinningTile(secret);
         uint8 lose = win == 0 ? 1 : 0;
         vm.prank(alice);
@@ -358,9 +355,8 @@ contract InkGridMineTest is Test {
         _closeAndReveal(secret);
         mine.executeBuys();
 
-        assertGe(vault.wiredBalance(), 1 ether);
+        assertGe(vault.quotronBalance(), 1 ether);
         assertTrue(mine.jackpotDrawOpen());
-        assertTrue(wired.getSkipNFT(address(vault)));
 
         vm.roll(mine.jackpotDrawBlock() + 1);
         vm.prank(keeper);
@@ -368,9 +364,9 @@ contract InkGridMineTest is Test {
 
         address winner = mine.lastJackpotWinner();
         assertTrue(winner == alice || winner == bob);
-        assertEq(wired.balanceOf(winner), 1 ether);
+        assertEq(quotron.balanceOf(winner), 1 ether);
         assertEq(mine.lastJackpotPaid(), 1 ether);
-        assertLt(vault.wiredBalance(), 1 ether);
+        assertLt(vault.quotronBalance(), 1 ether);
     }
 
     function test_ticketWeightPrefersFewerTilesAndStreak() public {
@@ -456,11 +452,10 @@ contract InkGridMineTest is Test {
         assertEq(mine.minerTilesCovered(1, alice), 3);
     }
 
-    function test_wiredVaultSkipAvoidsSyncLimit() public {
-        wired.transfer(address(vault), 100 ether);
-        assertEq(vault.wiredBalance(), 100 ether);
-        assertEq(wired.nftBalance(address(vault)), 0);
-        assertTrue(wired.getSkipNFT(address(vault)));
+    function test_quotronVaultHoldsJackpotTokens() public {
+        quotron.transfer(address(vault), 100 ether);
+        assertEq(vault.quotronBalance(), 100 ether);
+        assertEq(quotron.balanceOf(address(vault)), 100 ether);
     }
 
     function test_gameTokenHasNoMintSurface() public {
@@ -478,7 +473,8 @@ contract InkGridMineTest is Test {
         assertEq(InkGridConfig.INK_MAINNET_CHAIN_ID, 57_073);
         assertEq(InkGridConfig.INK_SEPOLIA_CHAIN_ID, 763_373);
         assertEq(InkGridConfig.HKT_INK, 0xcf010BA185Fd6ee6027b141e2C32614D673f8258);
-        assertEq(InkGridConfig.WIRED_INK, 0xC7d264d906B488ef6660005af5450c979F58006c);
+        assertEq(InkGridConfig.QUOTRON_INK, 0xfe858a0Dd13DB45Cc11E89902B44e139865e2012);
+        assertEq(InkGridConfig.QUOTRON_UNIT, 1 ether);
         assertEq(InkGridConfig.GAME_NAME, "InkMine");
         assertEq(InkGridConfig.TOKEN_NAME, "Gem");
         assertEq(InkGridConfig.TOKEN_SYMBOL, "GEM");

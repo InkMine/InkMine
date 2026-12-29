@@ -11,7 +11,7 @@ interface IERC20Mine {
 }
 
 /// @title InkGridMine
-/// @notice Local v1 mine: 5x5 fee-return rounds, reserved-pool emission, HKT slice, WIRED jackpot.
+/// @notice Local v1 mine: 5x5 fee-return rounds, reserved-pool emission, HKT slice, QUOTRON jackpot.
 /// Winning-tile token, motherlode, and HKT rewards are shared pro-rata by deploy on that tile.
 /// ETH refunds stay per miner. This is fee-return, not a losers-pay-winners pot.
 /// @dev Commit-reveal randomness is not VRF. The keeper who knows the secret can grind block hashes
@@ -30,7 +30,7 @@ contract InkGridMine {
 
     IERC20Mine public immutable gameToken;
     IERC20Mine public immutable hkt;
-    IERC20Mine public immutable wired;
+    IERC20Mine public immutable quotron;
     PrizeVault public immutable prizeVault;
 
     address public owner;
@@ -57,7 +57,7 @@ contract InkGridMine {
 
     uint256 public adminFeesAccrued;
     uint256 public pendingHktEth;
-    uint256 public pendingWiredEth;
+    uint256 public pendingQuotronEth;
     uint256 public pendingBuybackEth;
     uint256 public carriedHktEth;
     uint256 public totalEthLiabilities;
@@ -123,7 +123,7 @@ contract InkGridMine {
     event TokensClaimed(address indexed miner, uint256 payout, uint256 refineFee);
     event HktClaimed(address indexed miner, uint256 amount);
     event HktBought(uint256 ethSpent, uint256 hktBought);
-    event WiredBought(uint256 ethSpent, uint256 wiredBought);
+    event QuotronBought(uint256 ethSpent, uint256 quotronBought);
     event BuybackExecuted(uint256 ethSpent, uint256 tokensBought);
     event BuyDeferred(bytes32 indexed kind, uint256 ethAmount);
     event JackpotDrawOpened(uint256 indexed epoch, uint256 drawBlock, uint256 totalWeight);
@@ -171,7 +171,7 @@ contract InkGridMine {
     constructor(
         address gameToken_,
         address hkt_,
-        address wired_,
+        address quotron_,
         address prizeVault_,
         address swapAdapter_,
         address adminFeeRecipient_,
@@ -181,13 +181,13 @@ contract InkGridMine {
         uint256 minDeployPerTile_
     ) {
         if (
-            gameToken_ == address(0) || hkt_ == address(0) || wired_ == address(0) || prizeVault_ == address(0)
+            gameToken_ == address(0) || hkt_ == address(0) || quotron_ == address(0) || prizeVault_ == address(0)
                 || swapAdapter_ == address(0) || adminFeeRecipient_ == address(0) || keeper_ == address(0)
         ) revert ZeroAddress();
 
         gameToken = IERC20Mine(gameToken_);
         hkt = IERC20Mine(hkt_);
-        wired = IERC20Mine(wired_);
+        quotron = IERC20Mine(quotron_);
         prizeVault = PrizeVault(prizeVault_);
         swapAdapter = ISwapAdapter(swapAdapter_);
         adminFeeRecipient = adminFeeRecipient_;
@@ -393,7 +393,7 @@ contract InkGridMine {
     /// @notice Anyone can try the deferred buys. Failures leave ETH pending and never touch refunds.
     function executeBuys() external nonReentrant {
         _buyHkt();
-        _buyWired();
+        _buyQuotron();
         _buyback();
         _maybeOpenJackpotDraw();
     }
@@ -414,8 +414,8 @@ contract InkGridMine {
 
         uint256 pick = entropy % totalWeight;
         address winner = _pickTicketHolder(epoch, pick);
-        uint256 prize = InkGridConfig.WIRED_UNIT;
-        if (prizeVault.wiredBalance() < prize) revert JackpotNotReady();
+        uint256 prize = InkGridConfig.QUOTRON_UNIT;
+        if (prizeVault.quotronBalance() < prize) revert JackpotNotReady();
 
         prizeVault.payWinner(winner, prize);
         lastJackpotWinner = winner;
@@ -456,8 +456,8 @@ contract InkGridMine {
         return ticketHolders[epoch].length;
     }
 
-    function wiredJackpotBalance() public view returns (uint256) {
-        return prizeVault.wiredBalance();
+    function quotronJackpotBalance() public view returns (uint256) {
+        return prizeVault.quotronBalance();
     }
 
     function getTileTotals(uint256 id) external view returns (uint256[25] memory totals) {
@@ -528,19 +528,19 @@ contract InkGridMine {
         adminFeesAccrued += adminFee;
 
         uint256 hktEth = (losingDeploy * InkGridConfig.LOSE_HKT_BPS) / BPS;
-        uint256 wiredEth = (losingDeploy * InkGridConfig.LOSE_WIRED_BPS) / BPS;
-        if (hktEth + wiredEth > protocolFee) {
+        uint256 quotronEth = (losingDeploy * InkGridConfig.LOSE_QUOTRON_BPS) / BPS;
+        if (hktEth + quotronEth > protocolFee) {
             // Rounding guard: never allocate more than the collected protocol fee.
-            if (protocolFee < wiredEth) {
-                wiredEth = protocolFee;
+            if (protocolFee < quotronEth) {
+                quotronEth = protocolFee;
                 hktEth = 0;
             } else {
-                hktEth = protocolFee - wiredEth;
+                hktEth = protocolFee - quotronEth;
             }
         }
-        uint256 buybackEth = protocolFee - hktEth - wiredEth;
+        uint256 buybackEth = protocolFee - hktEth - quotronEth;
 
-        pendingWiredEth += wiredEth;
+        pendingQuotronEth += quotronEth;
         pendingBuybackEth += buybackEth;
 
         if (winTileTotal == 0) {
@@ -713,19 +713,19 @@ contract InkGridMine {
         }
     }
 
-    function _buyWired() internal {
-        uint256 ethAmt = pendingWiredEth;
+    function _buyQuotron() internal {
+        uint256 ethAmt = pendingQuotronEth;
         if (ethAmt == 0) return;
-        pendingWiredEth = 0;
+        pendingQuotronEth = 0;
         totalEthLiabilities -= ethAmt;
-        try swapAdapter.swapExactEthForTokens{value: ethAmt}(address(wired), 0, address(prizeVault)) returns (
+        try swapAdapter.swapExactEthForTokens{value: ethAmt}(address(quotron), 0, address(prizeVault)) returns (
             uint256 bought
         ) {
-            emit WiredBought(ethAmt, bought);
+            emit QuotronBought(ethAmt, bought);
         } catch {
-            pendingWiredEth = ethAmt;
+            pendingQuotronEth = ethAmt;
             totalEthLiabilities += ethAmt;
-            emit BuyDeferred(keccak256("WIRED"), ethAmt);
+            emit BuyDeferred(keccak256("QUOTRON"), ethAmt);
         }
     }
 
@@ -748,7 +748,7 @@ contract InkGridMine {
     function _maybeOpenJackpotDraw() internal {
         if (jackpotDrawOpen) return;
         if (jackpotCommitment == bytes32(0)) return;
-        if (prizeVault.wiredBalance() < InkGridConfig.WIRED_UNIT) return;
+        if (prizeVault.quotronBalance() < InkGridConfig.QUOTRON_UNIT) return;
         uint256 epoch = jackpotFillEpoch;
         if (epochTotalWeight[epoch] == 0) return;
 

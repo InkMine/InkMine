@@ -12,7 +12,7 @@
   "mine": "",
   "gameToken": "",
   "hkt": "",
-  "wired": "",
+  "quotron": "",
   "vault": "",
   "swap": "",
   "admin": "",
@@ -21,10 +21,10 @@
   "assets": {
     "gameToken": "test Gem (GEM)",
     "hkt": "mock",
-    "wired": "mock",
+    "quotron": "mock",
     "swap": "mock"
   },
   "mainnetHktUnused": "0xcf010BA185Fd6ee6027b141e2C32614D673f8258",
-  "mainnetWiredUnused": "0xC7d264d906B488ef6660005af5450c979F58006c",
+  "mainnetQuotronUnused": "0xfe858a0Dd13DB45Cc11E89902B44e139865e2012",
   "ready": false
 }
