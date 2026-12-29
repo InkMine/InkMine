@@ -16,7 +16,7 @@ Economic constants in src/InkGridConfig.sol are unchanged from ea705a4. The USDC
 
 After deploying these contracts, regenerate the ABI and redeploy the local/test stack. These changes are not an upgrade of existing deployed contracts. The repository has no mainnet adapter or mainnet token wiring.
 
-Keeper state must be durable and private. A restart uses matching saved commitments; missing state follows the timeout refund path. Swaps are fail-closed without fresh positive output floors. Mock rates must never be used as mainnet price protection. Owner and keeper permissions still require trusted operation.
+The relay reads pinned Quicknet rounds from the contract on restart. No per-round secret is required. Keep the signing key private. Swaps are fail-closed without fresh positive output floors. Mock rates must never be used as mainnet price protection. Owner and keeper permissions still require trusted operation.
 
 ## Validation commands
 
@@ -34,6 +34,10 @@ The browser preview check covers 1440, 820, 375 and 320 px widths, tile interact
 
 Choose and verify the actual Ink USDC address, implement the reviewed live adapter and independent quote source, reconcile the final Hookit launch allocation, and obtain an independent contract audit before accepting live funds. No token launch, public deployment or publication is performed by this change.
 
-## Verified results (2026-12-29)
+## Quicknet and manual Power (2026-12-30)
+
+The updated mine uses a fixed external Quicknet verifier and domain-separated public draws. The test stack verifies Quicknet rounds 20791007 and 20905307 with archived signatures. Power is accrued before players elect to spend it. A 60-second final entry window precedes the prize beacon. The test USDC faucet dispenses 100 per address. 51 Foundry tests passed with 2,048 fuzz runs. Runtime is 24,109 bytes, 467 below EIP-170. The Sepolia script was rehearsed on local Anvil. Public network deployment needs the funded local test signer and RPC checks in TEST-LAUNCH.md.
+
+## Earlier results (2026-12-29)
 
 49 Solidity tests passed, including 256 refining fuzz cases. Four Node runtime checks passed. Four browser widths passed without horizontal overflow or uncaught errors. The Anvil wallet smoke test completed nine explicit wallet transactions and no refresh-triggered transactions. Cold-storage unstake costs: 220,936 gas for 1,440 streams and 228,556 gas for 10,000 streams. InkGridMine runtime is 22,551 bytes (2,025 bytes below EIP-170). Solidity 0.8.28, optimizer 200, via IR. Builds include lint warnings in mocks/scripts and timestamp/cast checks; these results are not an independent audit.

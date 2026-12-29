@@ -11,7 +11,7 @@ const out = path.join(root, name);
 if (fs.existsSync(out) && fs.lstatSync(out).isSymbolicLink()) throw new Error("Output must not be a symlink");
 fs.rmSync(out, { recursive: true, force: true });
 fs.mkdirSync(path.join(out, "deployments"), { recursive: true });
-for (const entry of ["index.html", "styles.css", "app.js", "assets", "vendor", "abi"]) fs.cpSync(path.join(root, "frontend", entry), path.join(out, entry), { recursive: true });
+for (const entry of ["index.html", "styles.css", "app.js", "quicknet.mjs", "assets", "vendor", "abi"]) fs.cpSync(path.join(root, "frontend", entry), path.join(out, entry), { recursive: true });
 if (env === "local") {
  fs.copyFileSync(path.join(root, "frontend/config.json"), path.join(out, "config.json"));
  const file = path.join(root, "frontend/deployments/local.json");

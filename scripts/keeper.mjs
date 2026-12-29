@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-/** Local/testnet keeper. Persist before sending; never log secrets or keys. */
+/** Local/testnet keeper. Public Quicknet relayer and test-only swap operator. */
+import { beaconTime, fetchProof } from "../frontend/quicknet.mjs";
 import { ethers } from "ethers";
 import fs from "node:fs";
 import path from "node:path";
@@ -36,25 +37,11 @@ try {
   const fd = fs.openSync(lockFile, "wx", 0o600); fs.writeFileSync(fd, String(process.pid)); fs.closeSync(fd);
 }
 process.on("exit", () => { try { fs.unlinkSync(lockFile); } catch {} });
-let saved = fs.existsSync(stateFile) ? JSON.parse(fs.readFileSync(stateFile, "utf8")) : {};
-function persist() {
-  fs.writeFileSync(stateFile + ".tmp", JSON.stringify(saved), { mode: 0o600 });
-  fs.renameSync(stateFile + ".tmp", stateFile);
-}
-const commitmentOf = secret => ethers.keccak256(ethers.AbiCoder.defaultAbiCoder().encode(["bytes32"], [secret]));
 async function send(tx) { try { await (await tx).wait(); } catch (error) { wallet.reset(); throw error; } }
-async function commit(kind) {
-  saved[kind] = ethers.hexlify(ethers.randomBytes(32));
-  persist(); // Durable before broadcast, including the crash-between-send-and-receipt case.
-  await send(kind === "tile" ? mine.commit(commitmentOf(saved[kind])) : mine.commitJackpot(commitmentOf(saved[kind])));
-}
 let nextBuys = 0;
-async function serviceBuys() {
-  const allocating = await mine.hktAllocationPending();
+async function serviceBuys(allocating) {
   if (allocating) { await send(mine.executeBuys()); return; }
   if (Date.now() < nextBuys) return;
-  const budgets = await Promise.all([mine.pendingHktUsdc(), mine.pendingMotherlodeHktUsdc(), mine.pendingQuotronUsdc(), mine.pendingBuybackUsdc()]);
-  if (budgets.every(n => n === 0n)) return;
   nextBuys = Date.now() + 30000;
   // Only explicitly marked mock deployments can obtain their bounds from fixed mock rates.
   // Real adapters need independent quotes/oracles and a separate reviewed deployment path.
@@ -70,37 +57,40 @@ async function serviceBuys() {
   }
   await send(mine.executeBuys());
 }
-async function tick() {
-  if ((await provider.getNetwork()).chainId !== BigInt(chainId)) throw new Error("RPC chain changed");
-  if (await mine.settling() || await mine.refunding()) { await send(mine.processSettlement()); return; }
-  const block = BigInt(await provider.getBlockNumber());
-  const timeout = await mine.revealTimeout();
-  const open = await mine.roundOpen();
-  const tileCommit = await mine.tileCommitment();
-  if (open) {
-    const end = await mine.endBlock();
-    if (block > end + timeout || block > end + 256n) await send(mine.voidRound());
-    else if (block > end && saved.tile && commitmentOf(saved.tile) === tileCommit) await send(mine.reveal(saved.tile));
-    // Missing/mismatched state waits for the public timeout refund, never guesses a secret.
-  } else if (tileCommit === ethers.ZeroHash) await commit("tile");
-  else if (!saved.tile || commitmentOf(saved.tile) !== tileCommit) await commit("tile");
-  if (await mine.settling() || await mine.refunding()) return;
-  if (await mine.jackpotDrawOpen()) {
-    const draw = await mine.jackpotDrawBlock();
-    if (block > draw + timeout) await send(mine.voidJackpotDraw());
-    else if (block > draw && saved.jackpot && commitmentOf(saved.jackpot) === await mine.jackpotCommitment()) await send(mine.revealJackpot(saved.jackpot));
-  } else {
-    const current = await mine.jackpotCommitment();
-    if (current === ethers.ZeroHash || !saved.jackpot || commitmentOf(saved.jackpot) !== current) await commit("jackpot");
+const timeout = Number(await mine.revealTimeout());
+async function resolve(number, now, prize) {
+  const due = beaconTime(number);
+  if (now < due) return;
+  if (now > due + timeout) {
+    await send(prize ? mine.voidJackpotDraw() : mine.voidRound());
+    return;
   }
-  await serviceBuys();
+  const proof = await fetchProof(number);
+  await send(prize ? mine.resolveJackpot(proof) : mine.resolve(proof));
 }
 let stopped = false;
 process.on("SIGINT", () => { stopped = true; });
 process.on("SIGTERM", () => { stopped = true; });
-console.log("InkMine keeper ready", chainId, deployment.mine);
+console.log("InkMine Quicknet relayer ready", chainId, deployment.mine);
+async function attempt(fn) {
+  try { await fn(); }
+  catch (error) { console.error("Operation deferred:", error.shortMessage || error.message); }
+}
+async function tick() {
+  const [at, round, draw, processing, buys, allocating] = await mine.upkeep();
+  const now = Number(at);
+  // Independent work queues. A deferred proof must never prevent refunds, draws or swaps.
+  if (processing) await attempt(() => send(mine.processSettlement()));
+  else if (round) await attempt(() => resolve(round, now, false));
+  if (draw) await attempt(() => resolve(draw, now, true));
+  if (allocating || buys) await attempt(() => serviceBuys(allocating));
+  if (processing || allocating) return 1000;
+  const next = Math.min(...[round, draw].filter(Boolean).map(beaconTime));
+  return Math.min(10000, Math.max(2000, (next - now) * 1000));
+}
 while (!stopped) {
-  try { await tick(); } catch (error) { console.error("Keeper operation deferred:", error.shortMessage || error.message); }
-  if (!stopped) await delay(1000);
+  let cooldown = 10000;
+  await attempt(async () => { cooldown = await tick(); });
+  if (!stopped) await delay(cooldown);
 }
 await provider.destroy();

@@ -26,41 +26,18 @@ Official Ink network details: [docs.inkonchain.com/general/network-information](
 
 The HKT and QUOTRON addresses in this repo are Ink **mainnet** tokens. This package does not spend mainnet assets.
 
-## Dry-run the testnet deploy script
+## Ink Sepolia workflow
 
-```bash
-npm run dry-run:sepolia
-```
+Use Node 22+, Foundry and Solidity 0.8.28. Install the locked JavaScript dependencies. In this checkout the Windows launcher also detects the sibling validation-tools directory. Keep the local .env file out of version control. Use a dedicated test-only account funded with [Ink Sepolia ETH](https://docs.inkonchain.com/tools/faucets).
 
-That simulates `script/DeployInkSepolia.s.sol` and writes `frontend/deployments/ink-sepolia.plan.json`. It refuses `--broadcast`.
+1. Copy .env.example to .env if it does not already exist. Set INK_SEPOLIA_RPC_URL (HTTPS) and INK_SEPOLIA_DEPLOYER_KEY locally. A separate KEEPER_KEY can be set for a second funded test account. ADMIN is the protocol fee recipient. The deployer owns the mine. Never paste secret values into a chat or a web form.
+2. Run `npm run check:sepolia`. This checks chain 763373, balances and Quicknet reachability, then simulates on the RPC fork. Confirm sufficient funds for the estimate. No broadcast.
+3. For an approved test launch only, temporarily set INK_SEPOLIA_BROADCAST_APPROVED=true and run `npm run deploy:sepolia`. Clear the flag immediately afterward. Check deployment receipts before retrying any interrupted run. Do not redeploy a partially broadcast stack.
+4. The Foundry script only writes an unready plan. After confirmation the launcher validates the live contracts, vault, swap inventory, reward reserve and a real Quicknet proof before generating frontend/deployments/ink-sepolia.json and dist-sepolia. Use `npm run verify:sepolia` to repeat that step with the original plan. Never overwrite it with another simulation before verification.
+5. Run `npm run keeper:sepolia` on a persistent host. Publish only dist-sepolia. No key or private RPC endpoint belongs in the public site. Each test wallet can claim 100 mock USDC once and needs separate test ETH for gas.
 
-To simulate against the public Ink Sepolia RPC **without broadcasting**:
+The public relay and Explore verification use the drand Quicknet HTTP API. Anyone can submit a proof. Test the manual button, timeout refunds, split Power entries and staking before inviting players. There is no mainnet path.
 
-```bash
-INK_SEPOLIA_DRY_RUN_RPC_URL=https://rpc-gel-sepolia.inkonchain.com npm run dry-run:sepolia
-```
+## Local simulation
 
-A real broadcast still needs explicit approval, a funded testnet key, `--broadcast`, and `INK_SEPOLIA_BROADCAST_APPROVED=true`. The deploy script refuses mainnet and refuses an unapproved broadcast. Simulation writes `frontend/deployments/ink-sepolia.plan.json` with `ready: false`. Only an approved Ink Sepolia broadcast writes `frontend/deployments/ink-sepolia.json`. This repository will not do that on its own.
-
-## Static frontend
-
-The frontend reads `frontend/config.json`, or `window.INKMINE_CONFIG` if a host injects it.
-
-```bash
-# Local playable static output
-npm run build:static
-
-# Ink Sepolia static output, using the undeployed template until a real deployment file exists
-INKMINE_ENV=ink-sepolia npm run build:static
-
-python3 -m http.server 8422 --directory dist-sepolia
-```
-
-`INKMINE_ENV=ink-sepolia` points the page at chain 763373, disables the Anvil miner key, and asks the tester to connect an injected wallet. Until contracts are deployed, the page stays offline and says the test deployment is not ready.
-
-## What still needs approval
-
-- Broadcast a deployment to Ink Sepolia
-- Host the static frontend on a public test site
-- Publish the Origin draft repository
-- Any mainnet deployment, token launch, or live USDC/HKT/QUOTRON/swap wiring
+With local Anvil on 31337 and Foundry on PATH, `npm run dry-run:sepolia` simulates the script without broadcasting. Use a fresh local checkout so a public deployment plan is never overwritten. Run `node --test test/runtime.test.mjs` and `forge test` for the automated checks.

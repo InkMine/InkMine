@@ -1276,3 +1276,40 @@ a.history-row:hover {
     overflow-wrap: anywhere;
   }
 }
+
+/* Prize entry and field guide */
+.power-form { margin-top: 10px; }
+.power-form .row { border: 0; }
+.power-form small { display: block; margin-top: 10px; color: var(--muted); }
+.relay { width: 100%; margin-top: 12px; color: var(--accent); }
+.guide { max-width: 1020px; }
+.manual { display: grid; grid-template-columns: 215px minmax(0,1fr); gap: 56px; align-items: start; }
+.chapters { display: grid; gap: 3px; position: sticky; top: 88px; }
+.chapters strong { margin: 0 12px 12px; font-size: 17px; }
+.chapters a { padding: 9px 12px; color: var(--muted); border-radius: 7px; font-size: 13px; }
+.chapters a:hover,.chapters a[aria-current] { background: #241e31; color: #dbc6ff; }
+.chapters-body article { padding: 32px 0; border-bottom: 1px solid var(--line); scroll-margin-top: 86px; }
+.chapters-body h2 { font-size: 22px; letter-spacing: -.5px; }
+.chapters-body p, .chapters-body li { color: #c8c5d2; font-size: 15px; line-height: 1.7; }
+.chapters-body ol { padding-left: 1.5em; }
+.chapters-body li { margin: 10px 0; padding-left: 6px; }
+.chapters-body li::marker { color: var(--accent); }
+.chapters-body .row:first-of-type { margin-top: 20px; }
+.chapters-body .example { background: #1c1826; border-left: 3px solid #ad82ef; padding: 18px 22px; margin-top: 22px; border-radius: 0 10px 10px 0; }
+.example p { margin-top: 7px; }
+.chapters-body > a { display: inline-block; margin-top: 22px; }
+.guide details:last-child { border-bottom: none; }
+@media(max-width:800px){
+  .manual { grid-template-columns: minmax(0,1fr); gap: 28px; }
+  .chapters { grid-template-columns: repeat(2,minmax(0,1fr)); position: static; }
+  .chapters strong { display: none; }
+  .chapters a { font-size: 12px; padding: 6px 3px; }
+  .chapters-body .row { font-size: 12px; flex-wrap: wrap; }
+  .chapters-body h2 { font-size: 20px; }
+}
+
+.power-ledger { margin-top: 30px; padding-top: 24px; border-top: 1px solid var(--line); }
+.power-ledger h2 { margin-bottom: 17px; }
+@media (max-width:870px) {
+  .power-ledger { display: none; }
+}

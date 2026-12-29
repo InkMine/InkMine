@@ -25,5 +25,5 @@ dist/
 dist-sepolia/
 .anvil/
 
-# Durable keeper state (contains reveal secrets)
+# Local keeper process locks
 .keeper/

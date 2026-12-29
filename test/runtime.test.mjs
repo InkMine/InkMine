@@ -49,3 +49,23 @@ test('keeper verifies actual RPC chain and sends no transaction on mismatch',asy
   assert.ok(methods.includes('eth_chainId'));assert.ok(methods.every(m=>m==='eth_chainId'));
  } finally {await fs.rm(dir,{recursive:true,force:true});await new Promise(resolve=>server.close(resolve));}
 });
+
+test('Quicknet retries only the pinned round, even when a mirror serves a different valid-looking round',async()=>{
+ const {fetchProof,beaconTime}=await import('../frontend/quicknet.mjs');
+ const urls=[];
+ const hex='ab'.repeat(48);
+ const proof=await fetchProof(42,async url=>{
+   urls.push(url);
+   return {ok:true,json:async()=>({round:urls.length===1?43:42,signature:hex})};
+ });
+ assert.equal(proof,'0x'+hex);
+ assert.equal(urls.length,2);
+ assert.ok(urls.every(url=>url.endsWith('/rounds/42')));
+ assert.equal(beaconTime(42),1692803367+41*3);
+ await assert.rejects(fetchProof(42,async()=>({ok:true,json:async()=>({round:42,signature:'bad'})})),/Waiting/);
+});
+test('Sepolia helper refuses an unrecognized mode without sending transactions',async()=>{
+ const result=await run('scripts/sepolia.mjs');
+ assert.notEqual(result.code,0);
+ assert.match(result.output,/Choose check/);
+});

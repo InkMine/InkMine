@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.28;
 
-/// @notice Local 6-decimal USDC stand-in. Not a live Ink token. Mint happens only in this mock constructor.
+/// @notice Local 6-decimal USDC stand-in. Not a live Ink token. Test faucet is restricted to local and Ink Sepolia.
 contract MockUSDC {
     string public constant name = "Mock USDC";
     string public constant symbol = "USDC";
@@ -21,6 +21,16 @@ contract MockUSDC {
         totalSupply = supply;
         balanceOf[recipient] = supply;
         emit Transfer(address(0), recipient, supply);
+    }
+
+    mapping(address => bool) public faucetUsed;
+    function faucet() external {
+        require(block.chainid == 763373 || block.chainid == 31337, "Test chains only");
+        require(!faucetUsed[msg.sender], "Already claimed");
+        faucetUsed[msg.sender] = true;
+        totalSupply += 100e6;
+        balanceOf[msg.sender] += 100e6;
+        emit Transfer(address(0), msg.sender, 100e6);
     }
 
     function approve(address spender, uint256 amount) external returns (bool) {

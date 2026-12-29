@@ -1,3 +1,4 @@
+import { fetchProof, beaconTime, beaconURL } from "./quicknet.mjs";
 const ANVIL_KEY = "0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d";
 const LOCAL_CHAIN_ID = 31337n;
 const INK_SEPOLIA_CHAIN_ID = 763373n;
@@ -7,6 +8,8 @@ const USDC_ABI = [
   "function allowance(address owner, address spender) view returns (uint256)",
   "function balanceOf(address account) view returns (uint256)",
   "function decimals() view returns (uint8)",
+  "function faucet()",
+  "function faucetUsed(address) view returns (bool)",
 ];
 const GEM_ABI = USDC_ABI;
 const stakeAmtInput = document.getElementById("stakeAmt");
@@ -213,12 +216,41 @@ function render() {
   document.querySelectorAll(".histogram i").forEach((el, i) => el.classList.toggle("lit", i === stage));
   set("motherResult", s?.motherlodeHit);
   set("odds", "1 / 625");
-  set("drawStatus", s ? (s.jackpotOpen ? "Drawing" : draw >= 1 ? "Awaiting draw" : "Filling") : "—");
+  set("drawStatus", !s ? "—" : s.jackpotOpen
+    ? s.locked ? "Entries closed" : "Closes in " + (s.drawClose - s.now) + "s"
+    : draw >= 1 ? "Waiting for first entry" : "Filling · entries open");
   set("lastWinner", s?.jackpotWinner ? shortAddr(s.jackpotWinner) : "—");
   $("lastWinner").title = s?.jackpotWinner || "";
   set("ticketShare", logged ? share(s.weight, s.totalWeight) : "—");
   const pending = busy || connecting;
   $("connectBtn").disabled = pending;
+  const amount = powerAmount();
+  const valid = logged && amount > 0n && amount <= s.power && !s.locked;
+  set("epoch", s ? "#" + s.epoch : "—");
+  set("entered", logged ? label(usdc(s.weight)) + " / " + label(usdc(s.totalWeight)) : "—");
+  set("powerStreak", logged ? s.streak + " / 100" : "—");
+  set("powerLedger", logged ? label(usdc(s.power)) : "—");
+  set("availablePower", logged ? label(usdc(s.power)) : "—");
+  set("powerPreview", valid ? share(s.weight + amount, s.totalWeight + amount) : "—");
+  set("enterDraw", !logged ? "Connect wallet" : s.locked ? "Draw locked" : busy ? "Please wait…" : "Enter draw #" + s.epoch);
+  $("enterDraw").disabled = pending || (logged && !valid);
+  $("powerAmt").disabled = pending || !!s?.locked;
+  document.querySelectorAll("#maxPower, [data-power]").forEach(b => b.disabled = pending || !logged || !s.power || s.locked);
+  set("entryNote", !logged ? "Mine to earn Power. Entries are final." : s.locked ? "Waiting for settlement. Your unused Power carries forward."
+    : !s.power ? "Play a round on Mine to earn Power." : amount > s.power ? "Amount exceeds available Power."
+    : $("powerAmt").value && !amount ? "Enter a positive amount with up to six decimals."
+    : "Power is spent on this draw. Your share can change before close.");
+  $("faucet").hidden = !logged || !s.faucet;
+  $("faucet").disabled = pending;
+  for (const [id, beacon] of [["resolveRound", s?.mineBeacon], ["resolveDraw", s?.drawBeacon]]) {
+    const process = id === "resolveRound" && s?.processing;
+    const due = beacon ? beaconTime(beacon) : Infinity;
+    $(id).hidden = !s || (!process && s.now < due);
+    $(id).disabled = pending;
+    set(id, !logged ? "Connect to settle" : process ? "Continue settlement" : s.now > due + s.timeout
+      ? id === "resolveRound" ? "Void & refund round" : "Void & restore Power"
+      : "Submit Quicknet proof #" + beacon);
+  }
   $("amt").disabled = busy;
   $("stakeAmt").disabled = busy;
   $("minus").disabled = busy || !selected.size;
@@ -444,7 +476,8 @@ async function refreshChain() {
       mine.stakingRewardOf(account),
     ]);
 
-    const processing = (await mine.settling()) || (await mine.refunding());
+    const [nowRaw, mineBeacon, drawBeacon, processing] = await mine.upkeep();
+    const now = Number(nowRaw);
     const settled = roundId === 0n ? false : await mine.roundSettled(roundId);
     const winning = settled ? Number(await mine.winningTileOf(roundId)) : -1;
     const motherHit = settled ? await mine.motherlodeHitOf(roundId) : false;
@@ -464,7 +497,7 @@ async function refreshChain() {
       mineAmt = mineDeploys.map((v) => Number(ethers.formatUnits(v, USDC_DECIMALS)));
     }
 
-    const [vaultBal, balance, poolRaw, players, emission, rate, epoch, ready, volume, personal] =
+    const [vaultBal, balance, poolRaw, players, emission, rate, epoch, closesAt, volume, personal] =
       await Promise.all([
         vault.quotronBalance(),
         session.usdc?.balanceOf(account) ?? 0n,
@@ -473,20 +506,25 @@ async function refreshChain() {
         mine.currentRoundEmission(),
         mine.currentEmissionRate(),
         mine.jackpotFillEpoch(),
-        mine.tileCommitment(),
+        mine.closesAt(),
         mine.roundDeployed(roundId),
         mine.minerRoundDeploy(roundId, account),
       ]);
-    const [weight, totalWeight] = await Promise.all([
+    const [weight, totalWeight, power, drawCloseRaw, timeout, used, streak] = await Promise.all([
       mine.ticketWeight(epoch, account),
       mine.epochTotalWeight(epoch),
+      mine.availablePower(account),
+      mine.drawClosesAt(),
+      mine.revealTimeout(),
+      session.usdc && session.deployment.mock ? session.usdc.faucetUsed(account) : true,
+      mine.streakOf(account),
     ]);
     const jackpotBal = Number(ethers.formatEther(vaultBal));
-    const blocksLeft = roundOpen ? Math.max(0, Number(endBlock) - Number(block)) : 0;
-    const awaiting = roundOpen && Number(block) >= Number(endBlock);
+    const blocksLeft = roundOpen ? Math.max(0, Math.min(Number(endBlock) - Number(block), Number(closesAt) - now)) : 0;
+    const awaiting = roundOpen && blocksLeft === 0;
     let status = "Ready";
     if (roundOpen && !awaiting) status = "Open";
-    else if (awaiting) status = "Reveal";
+    else if (awaiting) status = "Quicknet";
     else if (voided) status = "Refunded";
     else if (settled) status = "Settled";
 
@@ -532,8 +570,14 @@ async function refreshChain() {
       volume: usdc(volume),
       personal: usdc(personal),
       latest: Math.max(0, Number(roundId) - (settled || voided ? 0 : 1)),
-      canDeploy: !awaiting && !processing && (roundOpen || ready !== E.ZeroHash),
+      canDeploy: !awaiting && !processing,
+      power, streak, epoch, mineBeacon, drawBeacon, now, timeout: Number(timeout),
+      drawClose: Number(drawCloseRaw), locked: jackpotOpen && now >= Number(drawCloseRaw), faucet: !used,
     };
+    if (entryEpoch !== epoch) {
+      $("powerAmt").value = "";
+      entryEpoch = epoch;
+    }
     $("chainBanner").hidden = true;
     render();
     updateHistory();
@@ -542,6 +586,56 @@ async function refreshChain() {
     refreshInFlight = false;
   }
 }
+
+let entryEpoch;
+function powerAmount() {
+  const value = $("powerAmt").value.trim();
+  if (!/^(?:\d+(?:\.\d{0,6})?|\.\d{1,6})$/.test(value)) return 0n;
+  return E.parseUnits(value, 6);
+}
+$("powerAmt").oninput = render;
+document.querySelectorAll("#maxPower, [data-power]").forEach(b => {
+  b.onclick = () => {
+    $("powerAmt").value = usdc(state.power * BigInt(b.dataset.power || 100) / 100n);
+    render();
+  };
+});
+async function transact(make, message) {
+  if (busy) return;
+  if (!state?.account) return connect();
+  const session = chain;
+  busy = true;
+  render();
+  try {
+    const tx = await make(session, state);
+    await tx.wait();
+    if (session === chain) {
+      $("powerAmt").value = "";
+      toast(message);
+    }
+  } catch (err) {
+    toast(err.shortMessage || err.message);
+  } finally {
+    busy = false;
+    render();
+    await refreshChain().catch(() => banner("Refresh failed. Check your connection."));
+  }
+}
+$("enterDraw").onclick = () => transact(({ mine }, s) => mine.enterDraw(s.epoch, powerAmount()), "Power entered");
+$("faucet").onclick = () => transact(({ usdc }) => usdc.faucet(), "100 test USDC received");
+function submitProof(prize) {
+  return transact(async (session, s) => {
+    const m = session.mine;
+    if (!prize && s.processing) return m.processSettlement();
+    const beacon = prize ? s.drawBeacon : s.mineBeacon;
+    if (s.now > beaconTime(beacon) + s.timeout) return prize ? m.voidJackpotDraw() : m.voidRound();
+    const proof = await fetchProof(beacon);
+    if (session !== chain) throw Error("Wallet changed");
+    return prize ? m.resolveJackpot(proof) : m.resolve(proof);
+  }, "Settlement transaction confirmed");
+}
+$("resolveRound").onclick = () => submitProof(false);
+$("resolveDraw").onclick = () => submitProof(true);
 
 async function deploy() {
   if (!chain) return toast("Connect a wallet first");
@@ -735,6 +829,7 @@ function resetSession() {
   chain = null;
   state = null;
   selected.clear();
+  $("powerAmt").value = "";
   lastResult = undefined;
   historyKey = "";
   recentKey = "";
@@ -837,6 +932,26 @@ function updateRecent() {
     });
 }
 const cell = (name, v) => '<div class="row"><span>' + name + "</span><b>" + v + "</b></div>";
+async function verifyResult(session, id, button) {
+  button.disabled = true;
+  button.textContent = "Checking proof…";
+  try {
+    const m = session.mine;
+    const [beacon, address, tileDomain, motherDomain, r] = await Promise.all([
+      m.roundBeacon(id), m.verifier(), m.TILE_DOMAIN(), m.MOTHERLODE_DOMAIN(), readRound(session, id)
+    ]);
+    const verifier = new E.Contract(address, ["function verify(bytes,uint64) view returns (bytes32)"], session.provider);
+    const random = await verifier.verify(await fetchProof(beacon), beacon);
+    const hash = (types, data) => E.keccak256(E.AbiCoder.defaultAbiCoder().encode(types, data));
+    const seed = hash(["bytes32","uint256","address","uint256"], [random,session.deployment.chainId,m.target,id]);
+    const roll = domain => BigInt(hash(["bytes32","bytes32"], [seed,domain]));
+    const match = Number(roll(tileDomain) % 25n) === r.tile && (roll(motherDomain) % 625n === 0n) === r.hit;
+    button.textContent = match ? "Verified · tile and Motherlode match" : "Result mismatch";
+  } catch {
+    button.textContent = "Couldn’t verify · Retry";
+    button.disabled = false;
+  }
+}
 async function updateHistory() {
   if (route !== "explore") return;
   const list = $("history"),
@@ -866,12 +981,13 @@ async function updateHistory() {
     let html;
     if (detail) {
       const m = session.mine;
-      const [r, totals, counts, mine, personal] = await Promise.all([
+      const [r, totals, counts, mine, personal, beacon] = await Promise.all([
         readRound(session, id),
         m.getTileTotals(id),
         m.getTileMinerCounts(id),
         state.account ? m.getMinerTileDeploys(id, state.account) : null,
         state.account ? m.minerRoundDeploy(id, state.account) : null,
+        m.roundBeacon(id),
       ]);
       const grid = totals
         .map(
@@ -902,6 +1018,8 @@ async function updateHistory() {
         cell(r.voided ? "Status" : "Winning tile", win) +
         cell("Total deployed", label(r.volume) + " USDC") +
         cell("Miners", r.players) +
+        cell("Quicknet", '<a href="' + beaconURL(beacon) + '" target="_blank" rel="noopener">#' + beacon + ' ↗</a>') +
+        (r.voided ? "" : '<button class="relay" id="verifyRound">Verify tile &amp; Motherlode</button>') +
         cell("Motherlode", r.voided ? "—" : r.hit ? (totals[r.tile] ? "Hit" : "Hit · Rolled over") : "Miss") +
         (personal !== null ? cell("Your deployment", label(usdc(personal)) + " USDC") : "") +
         '<p>USDC per tile</p><div class="mini">' +
@@ -940,7 +1058,11 @@ async function updateHistory() {
         (last > 10 ? '<a href="#explore/page-' + (page + 1) + '">Older →</a>' : "<span></span>") +
         "</div>";
     }
-    if (key === historyKey && session === chain) list.innerHTML = html;
+    if (key === historyKey && session === chain) {
+      list.innerHTML = html;
+      const verify = $("verifyRound");
+      if (verify) verify.onclick = () => verifyResult(session, id, verify);
+    }
   } catch {
     if (key !== historyKey) return;
     list.innerHTML = '<div class="box empty">Couldn’t load rounds.<button>Retry</button></div>';
@@ -971,9 +1093,12 @@ function navigate() {
   $("drawPrize").classList.toggle("highlight", arg === "quotron");
   historyKey = "";
   window.scrollTo(0, 0);
+  for (const link of document.querySelectorAll(".chapters a")) {
+    if (link.hash === "#about/" + (arg || "start")) link.setAttribute("aria-current", "location");
+    else link.removeAttribute("aria-current");
+  }
   if (route === "about" && $("help-" + arg)) {
-    $("help-" + arg).open = true;
-    $("help-" + arg).scrollIntoView({ block: "center" });
+    $("help-" + arg).scrollIntoView({ block: "start" });
   }
   if (route === "prize" && arg === "quotron") $("drawPrize").scrollIntoView({ block: "center" });
   updateHistory();

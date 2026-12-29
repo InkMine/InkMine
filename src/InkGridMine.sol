@@ -3,6 +3,7 @@ pragma solidity ^0.8.28;
 
 import {InkGridConfig} from "./InkGridConfig.sol";
 import {ISwapAdapter} from "./interfaces/ISwapAdapter.sol";
+import {QuicknetVerifier} from "./drand/QuicknetVerifier.sol";
 import {PrizeVault} from "./PrizeVault.sol";
 
 interface IERC20Mine {
@@ -16,9 +17,7 @@ interface IERC20Mine {
 /// @notice Local v1 mine: 5x5 fee-return rounds, reserved-pool emission, HKT slice, QUOTRON jackpot.
 /// Winning-tile token, motherlode, and HKT rewards are shared pro-rata by deploy on that tile.
 /// USDC refunds stay per miner. This is fee-return, not a losers-pay-winners pot.
-/// @dev Commit-reveal randomness is not VRF. The keeper who knows the secret can grind block hashes
-///      only in the weak sense that a block hash is unknown until mined; miners must trust that the
-///      keeper committed before deploys and that the future block hash is not colluded with the keeper.
+/// @dev Quicknet proofs are public. The quote keeper has no exclusive draw privileges.
 ///      This contract is unaudited. Owner and keeper cannot withdraw miner USDC, mined rewards, the
 ///      reserved reward pool, staked GEM, or staking USDC.
 contract InkGridMine {
@@ -49,8 +48,15 @@ contract InkGridMine {
     bool public roundOpen;
     uint256 public startBlock;
     uint256 public endBlock;
-    bytes32 public tileCommitment;
-    bytes32 public jackpotCommitment;
+    QuicknetVerifier public immutable verifier = new QuicknetVerifier();
+    uint256 public constant GENESIS = 1692803367;
+    uint256 public constant ENTRY_SECONDS = 60;
+    uint256 public closesAt;
+    mapping(uint256 => uint64) public roundBeacon;
+    mapping(uint256 => uint64) public drawBeacon;
+    mapping(address => uint256) public powerOf;
+    mapping(uint256 => bool) public drawVoided;
+    mapping(address => uint256) public lastEntry;
 
     uint256 public rewardPool;
     uint256 public motherlodePot;
@@ -86,10 +92,8 @@ contract InkGridMine {
     uint256 internal stakeStreamStart;
     uint256 internal stakingVestedAccounted;
 
-    uint256 public jackpotEpoch;
     uint256 public jackpotFillEpoch;
-    uint256 public jackpotTotalWeight;
-    uint256 public jackpotDrawBlock;
+    uint256 public drawClosesAt;
     bool public jackpotDrawOpen;
     address public lastJackpotWinner;
     uint256 public lastJackpotPaid;
@@ -120,8 +124,8 @@ contract InkGridMine {
     mapping(address => uint256) public lastPlayedRound;
 
     mapping(uint256 => mapping(address => uint256)) public ticketWeight;
-    mapping(uint256 => address[]) internal ticketHolders;
-    mapping(uint256 => mapping(address => bool)) internal ticketJoined;
+    struct Entry { address player; uint256 through; }
+    mapping(uint256 => Entry[]) internal entries;
     mapping(uint256 => uint256) public epochTotalWeight;
 
     uint256[] internal pendingHktRounds;
@@ -154,7 +158,6 @@ contract InkGridMine {
         uint256 paidGem;
         uint256 paidHkt;
         uint256 winnerCursor;
-        uint256 epoch;
         bool feesDone;
     }
     Settlement internal settlement;
@@ -177,8 +180,8 @@ contract InkGridMine {
     event ProtocolFeeRecipientUpdated(address indexed recipient);
     event SwapAdapterUpdated(address indexed adapter);
     event RoundBlocksUpdated(uint256 roundBlocks);
-    event TileCommitted(uint256 indexed nextRoundId, bytes32 commitment);
-    event JackpotCommitted(bytes32 commitment);
+    event QuicknetProof(bytes32 indexed domain, uint256 indexed id, uint64 beacon, bytes signature);
+    event PowerEntered(uint256 indexed epoch, address indexed player, uint256 power);
     event RoundOpened(uint256 indexed roundId, uint256 startBlock, uint256 endBlock);
     event Deployed(uint256 indexed roundId, address indexed miner, uint256 amountPerTile, uint8[] tiles);
     event RoundSettled(
@@ -199,7 +202,7 @@ contract InkGridMine {
     event QuotronBought(uint256 usdcSpent, uint256 quotronBought);
     event BuybackExecuted(uint256 usdcSpent, uint256 tokensBought);
     event BuyDeferred(bytes32 indexed kind, uint256 usdcAmount);
-    event JackpotDrawOpened(uint256 indexed epoch, uint256 drawBlock, uint256 totalWeight);
+    event JackpotDrawOpened(uint256 indexed epoch, uint256 closes, uint256 totalWeight);
     event JackpotPaid(uint256 indexed epoch, address indexed winner, uint256 amount);
     event JackpotDrawVoided(uint256 indexed epoch);
     event ProtocolFeesClaimed(address indexed recipient, uint256 amount);
@@ -223,8 +226,6 @@ contract InkGridMine {
     error RoundStillOpen();
     error BadTiles();
     error BadValue();
-    error NeedCommitment();
-    error BadSecret();
     error RevealTooEarly();
     error RevealTooLate();
     error VoidTooEarly();
@@ -232,7 +233,6 @@ contract InkGridMine {
     error TransferFailed();
     error ZeroAddress();
     error DrawNotOpen();
-    error JackpotNotReady();
 
     modifier onlyOwner() {
         if (msg.sender != owner) revert NotOwner();
@@ -283,7 +283,6 @@ contract InkGridMine {
         revealTimeout = revealTimeout_ == 0 ? InkGridConfig.DEFAULT_REVEAL_TIMEOUT : revealTimeout_;
         minDeployPerTile = minDeployPerTile_;
         unrefinedIndex = 1 ether;
-        jackpotEpoch = 1;
         jackpotFillEpoch = 1;
         lastStakingUpdate = block.timestamp;
 
@@ -365,19 +364,34 @@ contract InkGridMine {
         emit RoundBlocksUpdated(roundBlocks_);
     }
 
-    function commit(bytes32 commitment) external onlyKeeper {
-        if (roundOpen) revert RoundStillOpen();
-        if (commitment == bytes32(0)) revert BadSecret();
-        tileCommitment = commitment;
-        emit TileCommitted(roundId + 1, commitment);
+    // Ink produces one block per second. Also enforce a time cap if blocks stall.
+    // Round 1 was published at GENESIS. Wait at least two extra periods after entry closes.
+    function _beacon(uint256 close) internal pure returns (uint64) {
+        return uint64((close - GENESIS) / 3 + 4);
     }
 
-    function commitJackpot(bytes32 commitment) external onlyKeeper {
-        if (jackpotDrawOpen || settling || refunding) revert SettlementInProgress();
-        if (commitment == bytes32(0)) revert BadSecret();
-        jackpotCommitment = commitment;
-        emit JackpotCommitted(commitment);
-        _maybeOpenJackpotDraw();
+    function _verify(uint64 beacon, bytes calldata proof, uint256 id, bytes32 domain)
+        internal returns (bytes32)
+    {
+        uint256 due = GENESIS + (uint256(beacon) - 1) * 3;
+        if (block.timestamp < due) revert RevealTooEarly();
+        if (block.timestamp > due + revealTimeout) revert RevealTooLate();
+        bytes32 random = verifier.verify(proof, beacon);
+        emit QuicknetProof(domain, id, beacon, proof);
+        return keccak256(abi.encode(random, block.chainid, address(this), id));
+    }
+
+    function _expired(uint64 beacon) internal view returns (bool) {
+        return block.timestamp > GENESIS + (uint256(beacon) - 1) * 3 + revealTimeout;
+    }
+
+    /// @notice One read for an idle relayer. Zero beacon means no proof is due.
+    function upkeep() external view returns (uint256 nowAt, uint64 mineBeacon, uint64 prizeBeacon,
+        bool processing, bool buys, bool allocating) {
+        return (block.timestamp, roundOpen ? roundBeacon[roundId] : 0,
+            jackpotDrawOpen ? drawBeacon[jackpotFillEpoch] : 0, settling || refunding,
+            pendingHktUsdc | pendingMotherlodeHktUsdc | pendingQuotronUsdc | pendingBuybackUsdc != 0,
+            hktAllocationPending());
     }
 
     function syncRewards() external nonReentrant {
@@ -397,7 +411,7 @@ contract InkGridMine {
 
         if (settling || refunding) revert SettlementInProgress();
         if (!roundOpen) _openRound();
-        if (block.number >= endBlock) revert RoundClosed();
+        if (block.number >= endBlock || block.timestamp >= closesAt) revert RoundClosed();
 
         uint256 beforeBal = usdc.balanceOf(address(this));
         if (!usdc.transferFrom(msg.sender, address(this), amount)) revert TransferFailed();
@@ -429,31 +443,21 @@ contract InkGridMine {
         emit Deployed(id, msg.sender, amountPerTile, tiles);
     }
 
-    function reveal(bytes32 secret) external onlyKeeper nonReentrant {
+    function resolve(bytes calldata proof) external nonReentrant {
         if (settling || refunding) revert SettlementInProgress();
         if (!roundOpen) revert RoundClosed();
-        if (block.number <= endBlock) revert RevealTooEarly();
-        if (block.number > endBlock + revealTimeout) revert RevealTooLate();
-        if (keccak256(abi.encode(secret)) != tileCommitment) revert BadSecret();
-
-        bytes32 futureHash = blockhash(endBlock);
-        if (futureHash == bytes32(0)) revert RevealTooLate();
-
-        uint256 tileEntropy = uint256(keccak256(abi.encode(secret, futureHash, TILE_DOMAIN)));
-        uint8 winningTile = uint8(tileEntropy % TILE_COUNT);
-        bool motherlodeHit = uint256(keccak256(abi.encode(secret, futureHash, MOTHERLODE_DOMAIN)))
-                % InkGridConfig.MOTHERLODE_MODULUS == 0;
-
-        _settle(winningTile, motherlodeHit);
+        bytes32 seed = _verify(roundBeacon[roundId], proof, roundId, TILE_DOMAIN);
+        uint8 tile = uint8(uint256(keccak256(abi.encode(seed, TILE_DOMAIN))) % TILE_COUNT);
+        bool hit = uint256(keccak256(abi.encode(seed, MOTHERLODE_DOMAIN))) % InkGridConfig.MOTHERLODE_MODULUS == 0;
+        _settle(tile, hit);
     }
 
     function voidRound() external nonReentrant {
         if (settling || refunding) revert SettlementInProgress();
         if (!roundOpen) revert RoundClosed();
-        if (block.number <= endBlock + revealTimeout) revert VoidTooEarly();
+        if (!_expired(roundBeacon[roundId])) revert VoidTooEarly();
         refunding = true;
         settlementCursor = 0;
-        tileCommitment = bytes32(0);
         _processRefunds();
     }
 
@@ -601,42 +605,57 @@ contract InkGridMine {
         _maybeOpenJackpotDraw();
     }
 
-    function revealJackpot(bytes32 secret) external onlyKeeper nonReentrant {
+    /// @notice Power uses six decimal places. Timed-out entries are automatically spendable again.
+    function availablePower(address player) public view returns (uint256) {
+        uint256 prior = lastEntry[player];
+        return powerOf[player] + (drawVoided[prior] ? ticketWeight[prior][player] : 0);
+    }
+
+    function enterDraw(uint256 epoch, uint256 amount) external nonReentrant {
+        if (epoch != jackpotFillEpoch || (jackpotDrawOpen && block.timestamp >= drawClosesAt)) revert RoundClosed();
+        uint256 available = availablePower(msg.sender);
+        if (amount == 0 || amount > available) revert BadValue();
+        powerOf[msg.sender] = available - amount;
+        lastEntry[msg.sender] = epoch;
+        ticketWeight[epoch][msg.sender] += amount;
+        uint256 total = epochTotalWeight[epoch] + amount;
+        epochTotalWeight[epoch] = total;
+        entries[epoch].push(Entry(msg.sender, total));
+        emit PowerEntered(epoch, msg.sender, amount);
+        _maybeOpenJackpotDraw();
+    }
+
+    function resolveJackpot(bytes calldata proof) external nonReentrant {
         if (!jackpotDrawOpen) revert DrawNotOpen();
-        if (block.number <= jackpotDrawBlock) revert RevealTooEarly();
-        if (block.number > jackpotDrawBlock + revealTimeout) revert RevealTooLate();
-        if (keccak256(abi.encode(secret)) != jackpotCommitment) revert BadSecret();
-
-        bytes32 futureHash = blockhash(jackpotDrawBlock);
-        if (futureHash == bytes32(0)) revert RevealTooLate();
-
-        uint256 entropy = uint256(keccak256(abi.encode(secret, futureHash, JACKPOT_DOMAIN)));
         uint256 epoch = jackpotFillEpoch;
-        uint256 totalWeight = epochTotalWeight[epoch];
-        if (totalWeight == 0) revert JackpotNotReady();
-
-        uint256 pick = entropy % totalWeight;
-        address winner = _pickTicketHolder(epoch, pick);
+        bytes32 seed = _verify(drawBeacon[epoch], proof, epoch, JACKPOT_DOMAIN);
+        uint256 pick = uint256(keccak256(abi.encode(seed, JACKPOT_DOMAIN))) % epochTotalWeight[epoch];
+        Entry[] storage list = entries[epoch];
+        uint256 lo;
+        uint256 hi = list.length;
+        while (lo < hi) {
+            uint256 mid = (lo + hi) / 2;
+            if (list[mid].through > pick) hi = mid;
+            else lo = mid + 1;
+        }
+        address winner = list[lo].player;
         uint256 prize = InkGridConfig.QUOTRON_UNIT;
-        if (prizeVault.quotronBalance() < prize) revert JackpotNotReady();
-
         prizeVault.payWinner(winner, prize);
         lastJackpotWinner = winner;
         lastJackpotPaid = prize;
         jackpotDrawOpen = false;
-        jackpotCommitment = bytes32(0);
-        jackpotFillEpoch = jackpotEpoch;
-        jackpotTotalWeight = epochTotalWeight[jackpotFillEpoch];
+        jackpotFillEpoch++;
         emit JackpotPaid(epoch, winner, prize);
-        _maybeOpenJackpotDraw();
     }
 
     function voidJackpotDraw() external nonReentrant {
         if (!jackpotDrawOpen) revert DrawNotOpen();
-        if (block.number <= jackpotDrawBlock + revealTimeout) revert VoidTooEarly();
+        uint256 epoch = jackpotFillEpoch;
+        if (!_expired(drawBeacon[epoch])) revert VoidTooEarly();
         jackpotDrawOpen = false;
-        jackpotCommitment = bytes32(0);
-        emit JackpotDrawVoided(jackpotFillEpoch);
+        drawVoided[epoch] = true;
+        jackpotFillEpoch++;
+        emit JackpotDrawVoided(epoch);
     }
 
     // -------------------------------------------------------------------------
@@ -655,9 +674,6 @@ contract InkGridMine {
         return roundMiners[id].length;
     }
 
-    function ticketHolderCount(uint256 epoch) external view returns (uint256) {
-        return ticketHolders[epoch].length;
-    }
 
     function quotronJackpotBalance() public view returns (uint256) {
         return prizeVault.quotronBalance();
@@ -729,12 +745,13 @@ contract InkGridMine {
     // -------------------------------------------------------------------------
 
     function _openRound() internal {
-        if (tileCommitment == bytes32(0)) revert NeedCommitment();
         roundId += 1;
         uint256 id = roundId;
         roundOpen = true;
         startBlock = block.number;
         endBlock = block.number + roundBlocks;
+        closesAt = block.timestamp + roundBlocks;
+        roundBeacon[id] = _beacon(closesAt);
         emit RoundOpened(id, startBlock, endBlock);
     }
 
@@ -742,10 +759,8 @@ contract InkGridMine {
         settling = true;
         settlementCursor = 0;
         delete settlement;
-        settlement.epoch = jackpotEpoch;
         winningTileOf[roundId] = winningTile;
         motherlodeHitOf[roundId] = motherlodeHit;
-        tileCommitment = bytes32(0);
         _processSettlement();
     }
 
@@ -787,7 +802,7 @@ contract InkGridMine {
                 }
                 usdcClaimable[miner] += refund;
 
-                _updateStreakAndTickets(id, miner);
+                _earnPower(id, miner);
             }
             settlementCursor = stop;
             if (stop < miners.length) return;
@@ -853,7 +868,7 @@ contract InkGridMine {
         _maybeOpenJackpotDraw();
     }
 
-    function _updateStreakAndTickets(uint256 id, address miner) internal {
+    function _earnPower(uint256 id, address miner) internal {
         uint256 sequence = id - voidedRounds;
         uint256 last = lastPlayedSequence[miner];
         uint256 streak = streakOf[miner];
@@ -877,16 +892,7 @@ contract InkGridMine {
         uint256 deployed = minerRoundDeploy[id][miner];
         uint256 weight = deployed * streak + (deployed * 25) / covered;
 
-        uint256 epoch = settlement.epoch;
-        if (!ticketJoined[epoch][miner]) {
-            ticketJoined[epoch][miner] = true;
-            ticketHolders[epoch].push(miner);
-        }
-        ticketWeight[epoch][miner] += weight;
-        epochTotalWeight[epoch] += weight;
-        if (!jackpotDrawOpen && epoch == jackpotFillEpoch) {
-            jackpotTotalWeight = epochTotalWeight[epoch];
-        }
+        powerOf[miner] += weight;
     }
 
     function _addUnrefined(address miner, uint256 amount) internal {
@@ -952,7 +958,7 @@ contract InkGridMine {
         }
     }
 
-    function hktAllocationPending() external view returns (bool) {
+    function hktAllocationPending() public view returns (bool) {
         return hktRoundCursor < hktBatch.end;
     }
 
@@ -1000,33 +1006,13 @@ contract InkGridMine {
     }
 
     function _maybeOpenJackpotDraw() internal {
-        if (settling || refunding) return;
-        if (jackpotDrawOpen) return;
-        if (jackpotCommitment == bytes32(0)) return;
-        if (prizeVault.quotronBalance() < InkGridConfig.QUOTRON_UNIT) return;
         uint256 epoch = jackpotFillEpoch;
-        if (epochTotalWeight[epoch] == 0) return;
-
-        // New tickets after a previous draw go to jackpotEpoch. If fill epoch is behind, catch up
-        // only when the fill epoch still has the snapshot weight.
+        uint256 weight = epochTotalWeight[epoch];
+        if (jackpotDrawOpen || weight == 0 || prizeVault.quotronBalance() < InkGridConfig.QUOTRON_UNIT) return;
         jackpotDrawOpen = true;
-        jackpotDrawBlock = block.number;
-        jackpotTotalWeight = epochTotalWeight[epoch];
-        // Freeze this epoch: further tickets accrue on a new epoch.
-        if (jackpotEpoch == jackpotFillEpoch) {
-            jackpotEpoch += 1;
-        }
-        emit JackpotDrawOpened(epoch, jackpotDrawBlock, jackpotTotalWeight);
-    }
-
-    function _pickTicketHolder(uint256 epoch, uint256 pick) internal view returns (address) {
-        address[] storage holders = ticketHolders[epoch];
-        for (uint256 i = 0; i < holders.length; i++) {
-            uint256 w = ticketWeight[epoch][holders[i]];
-            if (pick < w) return holders[i];
-            pick -= w;
-        }
-        return holders[holders.length - 1];
+        drawClosesAt = block.timestamp + ENTRY_SECONDS;
+        drawBeacon[epoch] = _beacon(drawClosesAt);
+        emit JackpotDrawOpened(epoch, drawClosesAt, weight);
     }
 
     function _allocateStakingUsdc(uint256 amount) internal {

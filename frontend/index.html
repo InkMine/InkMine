@@ -148,6 +148,8 @@
                 ><strong><img src="./assets/usdc-icon.png" alt="" /><b id="total">—</b> USDC</strong>
               </div>
               <button id="deploy" class="primary">Connect wallet</button>
+              <button class="relay" id="resolveRound" hidden>Submit Quicknet proof</button>
+              <button class="relay" id="faucet" hidden>Get 100 test USDC</button>
             </section>
             <section class="box panel rewards">
               <h2>Rewards</h2>
@@ -226,18 +228,34 @@
               On a hit, miners on the winning tile share 80% of each pool by USDC deployed. The other 20%
               rolls over. An empty winning tile keeps both pools intact.
             </p>
+            <div class="power-ledger">
+              <h2>Mining Power</h2>
+              <div class="row"><span>Last recorded streak</span><b id="powerStreak">—</b></div>
+              <div class="row"><span>Unspent Power</span><b id="powerLedger">—</b></div>
+              <p>Win or lose, every settled deployment earns Power. Fewer tiles earn more Power for the same total USDC.</p>
+              <p>Use it in the QUOTRON draw or save it for later. Motherlode is automatic and costs no Power.</p>
+              <p><a href="#about/tickets">See the calculation →</a></p>
+            </div>
           </article>
           <article id="drawPrize" class="box panel">
             <h2><img src="./assets/quotron-icon.png" alt="" /> QUOTRON draw</h2>
             <div class="prize-value"><b id="drawBal">—</b> <small>QUOTRON in vault</small></div>
             <div class="track"><i id="prizeFill"></i></div>
             <div class="row"><span>Draw status</span><b id="drawStatus">—</b></div>
-            <div class="row"><span>Your ticket share</span><b id="ticketShare">—</b></div>
+            <div class="row"><span>Draw</span><b id="epoch">—</b></div>
+            <div class="row"><span>Entered / total Power</span><b id="entered">—</b></div>
+            <div class="row"><span>Your current share</span><b id="ticketShare">—</b></div>
             <div class="row"><span>Last winner</span><b id="lastWinner">—</b></div>
-            <p>
-              At 1 QUOTRON, one ticket holder wins 1 QUOTRON. Mining adds ticket weight automatically.
-              <a href="#about/tickets">Ticket rules</a>
-            </p>
+            <div class="power-form">
+              <div class="row"><label for="powerAmt">Available Power</label><b id="availablePower">—</b></div>
+              <div class="input"><input id="powerAmt" aria-label="Power to enter" maxlength="32" inputmode="decimal" placeholder="0" autocomplete="off"><strong>Power</strong><button id="maxPower">Max</button></div>
+              <div class="presets"><button data-power="25">25%</button><button data-power="50">50%</button><button data-power="75">75%</button></div>
+              <div class="row"><span>Share after entry</span><b id="powerPreview">—</b></div>
+              <button class="primary" id="enterDraw">Connect wallet</button>
+              <small id="entryNote" role="status">Mine to earn Power. Entries are final.</small>
+              <button class="relay" id="resolveDraw" hidden>Submit draw proof</button>
+            </div>
+            <p>One winner receives 1 QUOTRON. The last 60 seconds begin once the vault holds 1 and someone has entered. <a href="#about/tickets">Power rules</a></p>
           </article>
         </div>
         <a href="#explore"
@@ -245,68 +263,96 @@
         ></a>
       </section>
       <section data-page="about" hidden class="sub guide">
-        <h1>How to play</h1>
-        <p>
-          Pick any of the 25 tiles. Enter the USDC amount per tile, check the total and confirm. Each round
-          has one winning tile. Your share of that tile’s USDC determines your share of its GEM and HKT.
-        </p>
-        <div class="box panel">
-          <h2>Where the USDC goes</h2>
-          <p>
-            On a winning tile you get 99% back. The remaining 1% is the protocol fee. On every other tile you
-            get 88% back.
-          </p>
-          <div class="row">GEM buyback and burn<b>8%</b></div>
-          <div class="row">HKT for winning miners<b>1%</b></div>
-          <div class="row">QUOTRON draw<b>1%</b></div>
-          <div class="row">Protocol fee<b>1%</b></div>
-          <div class="row">HKT for Motherlode<b>0.5%</b></div>
-          <div class="row">USDC for GEM stakers<b>0.5%</b></div>
-          <p>
-            For example, 1 USDC on all 25 tiles costs 25 USDC. The refund is 22.11 USDC, before token rewards
-            and network fees.
-          </p>
+        <div class="manual">
+          <div class="chapters" aria-label="Guide contents">
+            <strong>Field guide</strong>
+            <a href="#about/start">01 &nbsp; First round</a><a href="#about/fees">02 &nbsp; USDC split</a>
+            <a href="#about/emission">03 &nbsp; GEM supply</a><a href="#about/refining">04 &nbsp; Refining</a>
+            <a href="#about/mother">05 &nbsp; Motherlode</a><a href="#about/tickets">06 &nbsp; Power &amp; QUOTRON</a>
+            <a href="#about/staking">07 &nbsp; Staking</a><a href="#about/settlement">08 &nbsp; Verify a round</a>
+            <a href="#about/help">09 &nbsp; Troubleshooting</a>
+          </div>
+          <div class="chapters-body">
+            <h1>How to play</h1>
+            <p>Mine GEM on a board of 25 tiles. One tile wins each round. Your share of the USDC on that tile determines your share of its GEM and HKT.</p>
+            <article id="help-start">
+              <h2>01 &nbsp; Your first round</h2>
+              <p>Connect a wallet on Ink Sepolia. Keep test ETH for gas and use <b>Get 100 test USDC</b> on <a href="#mine">Mine</a>. All tokens here are test assets.</p>
+              <ol><li>Select one or more tiles. The input amount applies to <b>each</b> tile. Selecting three at 2 USDC costs 6 USDC.</li>
+              <li>Check the total. Approve the required USDC if prompted, then confirm Deploy. Only a confirmed Deploy enters the round.</li>
+              <li>The first deployment starts the clock. You can add more before the cutoff. Confirmed entries cannot be moved or withdrawn.</li>
+              <li>Open <a href="#explore">Explore</a> for the result, then claim your balances on Mine. Network fees are separate.</li></ol>
+              <div class="example"><b>Two miners on tile 07</b><p>You deployed 2 USDC. Another miner put in 6. If 07 wins, your 25% share earns 0.25 GEM from a 1 GEM miner reward, plus your share of HKT. Your USDC return on tile 07 is 1.98.</p></div>
+            </article>
+            <article id="help-fees">
+              <h2>02 &nbsp; Where the USDC goes</h2>
+              <p>Winning tiles return 99% to their miners and pay a 1% protocol fee. Each losing tile returns 88%. The other 12% is split below.</p>
+              <div class="row">GEM buyback to the burn address<b>8%</b></div>
+              <div class="row">HKT for winning miners<b>1%</b></div>
+              <div class="row">QUOTRON prize vault<b>1%</b></div>
+              <div class="row">Protocol fee<b>1%</b></div>
+              <div class="row">Motherlode HKT<b>0.5%</b></div>
+              <div class="row">USDC for GEM stakers<b>0.5%</b></div>
+              <div class="example"><b>Covering all 25 tiles</b><p>At 1 USDC each, you spend 25 and receive 0.99 + 24 × 0.88 = 22.11 USDC back. The difference is 2.89 USDC before rewards and gas. Covering every tile does not guarantee a profit.</p></div>
+            </article>
+            <article id="help-emission">
+              <h2>03 &nbsp; GEM supply &amp; emission</h2>
+              <p>Of 1,000,000 test GEM, 900,000 fund mining. The other 100,000 supply the test swap on Sepolia. Each round allocates five sixths of its release to the winning tile and the rest to Motherlode.</p>
+              <p>Each step depends on cumulative GEM released. An empty winning tile leaves the miners’ GEM in reserve and carries their HKT budget forward. The last release is capped by the remaining reserve.</p>
+              <details><summary>All nine emission stages</summary>
+              <div class="row"><span>GEM already released</span><span>GEM per round</span></div>
+              <div class="row"><span>0</span><b>1.2</b></div>
+              <div class="row"><span>126,000</span><b>0.9</b></div>
+              <div class="row"><span>245,700</span><b>0.675</b></div>
+              <div class="row"><span>359,415</span><b>0.50625</b></div>
+              <div class="row"><span>467,444.25</span><b>0.3796875</b></div>
+              <div class="row"><span>570,072.0375</span><b>0.284765625</b></div>
+              <div class="row"><span>667,568.435625</span><b>0.21357421875</b></div>
+              <div class="row"><span>760,190.01384375</span><b>0.1601806640625</b></div>
+              <div class="row"><span>848,180.5131515625</span><b>0.12</b></div>
+              </details>
+            </article>
+            <article id="help-refining">
+              <h2>04 &nbsp; Claims &amp; refining</h2>
+              <p>USDC returns, GEM and HKT are separate claims. A wallet can ask you to confirm more than one transaction. HKT is credited after the swap succeeds.</p>
+              <p>Mined GEM starts unrefined. When you claim 10 GEM, you normally receive 9 and the remaining 1 is shared proportionally among other unrefined holders. If you are the last holder, you receive the entire remaining balance. Only claimed GEM can be staked.</p>
+            </article>
+            <article id="help-mother">
+              <h2>05 &nbsp; Motherlode</h2>
+              <p>Each settled round gets a separate 1 in 625 roll. The GEM reserve and HKT purchases feed two pots. On a hit, the winning tile shares 80% of each pot by deployed USDC. The other 20% rolls over.</p>
+              <p>If the winning tile is empty, both pots carry forward. No Power is required. Check the live pots on <a href="#prize/motherlode">Prize</a>.</p>
+            </article>
+            <article id="help-tickets">
+              <h2>06 &nbsp; Power &amp; QUOTRON</h2>
+              <p>Mining earns Power whether you win or lose. You choose how much to spend on <a href="#prize/quotron">Prize</a>. Unspent Power stays in your account and cannot be traded.</p>
+              <div class="example"><b>Power = USDC deployed × (streak + 25 ÷ distinct tiles)</b>
+              <p>At streak 1, deploying 2 USDC on a single tile earns 52 Power. Splitting the same 2 across five tiles earns 12. Power is rounded down to six decimals.</p></div>
+              <p>Your streak begins at 1 and grows by one each time you play, up to 100. Skip up to two settled rounds and keep it. Skip three and your next round starts at 1. Voided rounds do not count.</p>
+              <ol><li>Enter any available amount. Add more before the deadline. Confirmed Power cannot be withdrawn.</li>
+              <li>Once the vault has at least 1 QUOTRON and someone has entered, a 60-second countdown begins. Only entries confirmed before it ends count.</li>
+              <li>With 20 of 100 Power you have a 20% share. Further entries can change it. One winner gets 1 QUOTRON directly. All submitted Power is spent, and any excess QUOTRON remains.</li></ol>
+              <p>If a timed-out draw is voided, your submitted Power becomes available again automatically. Each new draw needs a fresh entry.</p>
+            </article>
+            <article id="help-staking">
+              <h2>07 &nbsp; Staking GEM</h2>
+              <p>On <a href="#stake">Stake</a>, approve and stake claimed GEM. Each losing tile contributes 0.5% of deployed USDC to a 24-hour stream. Your share changes as people stake or leave. A 10% share for an entire 20 USDC stream earns 2 USDC before rounding.</p>
+              <p>Unstake at any time without an exit fee. Claim accrued USDC separately. If everyone leaves, the undistributed balance waits until staking resumes.</p>
+            </article>
+            <article id="help-settlement">
+              <h2>08 &nbsp; Verify a round</h2>
+              <p>On Ink, entries close at the block or time limit, whichever comes first. The default is 30 blocks with a 30-second cap. Before anyone knows the result, the contract pins a future <a href="https://docs.drand.love/developer/" target="_blank" rel="noopener">drand Quicknet</a> round.</p>
+              <p>Open a round in Explore. Follow its Quicknet number to the public signature, or use Verify to check it against the on-chain verifier and recompute the tile and Motherlode roll. QUOTRON uses its own draw number and a separate calculation.</p>
+              <p>The relay usually submits the proof. Any wallet may submit it and pay gas. After the proof deadline (256 seconds after publication time by default), anyone may void an unresolved round for a full USDC refund. Large rounds settle in batches.</p>
+            </article>
+            <article id="help-help">
+              <h2>09 &nbsp; Troubleshooting</h2>
+              <details><summary>My wallet approved USDC but the board is empty</summary><p>Approval alone does not put USDC on the board. Check your wallet for a second transaction and verify the round number in Explore before trying again.</p></details>
+              <details><summary>Why is HKT still pending?</summary><p>A swap can wait for a fresh quote or for liquidity. USDC returns and mined GEM can be claimed independently.</p></details>
+              <details><summary>Why is the result delayed?</summary><p>A late beacon, a busy network or a large group of miners can delay settlement. Check the round status on Mine. An expired round must be voided before refunds can be claimed.</p></details>
+            </article>
+            <a href="#mine">Back to Mine →</a>
+          </div>
         </div>
-        <details id="help-emission">
-          <summary>GEM emission</summary>
-          <p>
-            The first stage releases up to 1.2 GEM per round. Five sixths go to the winning tile and one sixth
-            goes to Motherlode. The rate steps down as GEM leaves the reserve, reaching 0.12 GEM per round
-            until the reserve runs out. If nobody picked the winning tile, the miners’ GEM stays in reserve
-            and their HKT budget carries forward.
-          </p>
-        </details>
-        <details id="help-refining">
-          <summary>Claiming and refining</summary>
-          <p>
-            Claim collects available USDC, GEM and HKT in separate transactions. When you claim GEM, 10% goes
-            to the other unrefined GEM holders. The last holder keeps the full remaining balance. HKT can
-            arrive later if a swap is pending.
-          </p>
-        </details>
-        <details id="help-tickets">
-          <summary>Prize tickets</summary>
-          <p>
-            Weight equals USDC deployed × (streak + 25 ÷ tiles covered), with integer rounding. Your streak
-            caps at 100. You can skip two completed rounds. Voided rounds don’t count. New tickets after a
-            draw opens go toward the next draw.
-          </p>
-        </details>
-        <details id="help-settlement">
-          <summary>Round settlement</summary>
-          <p>
-            The first deployment starts the timer. A keeper commits before play and reveals after the round
-            ends. Results depend on the reveal and a future block hash. If the reveal times out, anyone can
-            void the round for a full refund. Large rounds settle in batches.
-          </p>
-        </details>
-        <details id="help-staking">
-          <summary>Staking</summary>
-          <p>
-            Stake GEM to share USDC as it streams over 24 hours. No lock or exit fee. If nobody is staking,
-            unstreamed USDC waits for the next staker.
-          </p>
-        </details>
       </section>
     </main>
     <footer>

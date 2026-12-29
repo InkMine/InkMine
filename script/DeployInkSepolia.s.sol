@@ -30,7 +30,7 @@ contract DeployInkSepolia is Script {
 
         bool broadcasting = vm.isContext(VmSafe.ForgeContext.ScriptBroadcast)
             || vm.isContext(VmSafe.ForgeContext.ScriptResume);
-        if (broadcasting && !vm.envOr("INK_SEPOLIA_BROADCAST_APPROVED", false)) {
+        if (broadcasting && (localDryRun || !vm.envOr("INK_SEPOLIA_BROADCAST_APPROVED", false))) {
             revert BroadcastNotApproved();
         }
 
@@ -77,7 +77,10 @@ contract DeployInkSepolia is Script {
 
         vm.stopBroadcast();
 
-        bool liveSepolia = broadcasting && block.chainid == InkGridConfig.INK_SEPOLIA_CHAIN_ID;
+        // Require a real compressed Quicknet signature to work during simulation.
+        bytes memory proof = hex"8d2c8bbc37170dbacc5e280a21d4e195cff5f32a19fd6a58633fa4e4670478b5fb39bc13dd8f8c4372c5a76191198ac5";
+        require(mine.verifier().verify(proof, 20791007) == sha256(proof), "Quicknet preflight failed");
+        require(vault.mine() == address(mine) && mine.rewardPool() == InkGridConfig.GAME_MINING_RESERVE, "setup");
         string memory json = _deploymentJson(
             address(mine),
             address(token),
@@ -88,13 +91,11 @@ contract DeployInkSepolia is Script {
             address(swap),
             admin,
             keeper,
-            liveSepolia
+            false
         );
-        if (liveSepolia) {
-            vm.writeFile("frontend/deployments/ink-sepolia.json", json);
-        } else {
-            vm.writeFile("frontend/deployments/ink-sepolia.plan.json", json);
-        }
+        // Foundry executes this before receipts arrive. Only a post-deployment RPC check
+        // may mark addresses ready in the public frontend.
+        vm.writeFile("frontend/deployments/ink-sepolia.plan.json", json);
 
         console.log("network Ink Sepolia");
         console.log("chainId", InkGridConfig.INK_SEPOLIA_CHAIN_ID);

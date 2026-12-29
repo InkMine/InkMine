@@ -9,7 +9,7 @@ This repository is a **local playable build** plus a **test-launch package** for
 ## What this v1 does
 
 - 25 tiles. One winning tile per round, uniform 1/25, independent of stake.
-- About 60 seconds per round, configured as a block count (`roundBlocks`, default 20 locally).
+- Mining defaults to 20 blocks locally and 30 on Ink Sepolia, capped at the same number of seconds.
 - Deploy USDC on one or more tiles. One deploy puts the same amount on each selected tile.
 - All 25 tiles use the same split rule. On the winning tile, the round GEM reward, motherlode payout, and HKT reward are shared pro-rata by each miner's deploy on that tile.
 - USDC settlement is fee-return, not losers-pay-winners. USDC refunds stay per miner.
@@ -72,25 +72,17 @@ Ink Sepolia uses mock USDC, mock HKT, mock QUOTRON, and a mock swap. Mainnet spe
 
 QUOTRON is a plain ERC-20. The jackpot unit is 1 QUOTRON (`1e18`).
 
-Jackpot fills toward 1 QUOTRON, then one winner takes it, then it starts again. Tickets come only from play and are automatic in v1:
+### Power and the QUOTRON draw
 
-```
-weight = deployedAmount * streak + deployedAmount * 25 / tilesCovered
-```
+Mining credits non-transferable Power to each participating account with six decimal places. The raw credit is `USDC_base_units × streak + floor(USDC_base_units × 25 / distinct_tiles)`. A streak starts at one, caps at 100 and survives two missed completed rounds. Voids do not count.
 
-Streak caps at 100. Skipping up to 2 rounds keeps the streak.
+Choose an amount on Prize. `enterDraw(epoch, amount)` moves only that amount into the specified draw. Repeated entries add up. The vault reaching 1 QUOTRON and at least one entry together start the final 60 seconds. Entries then close for this draw. A cumulative-weight search selects one winner for 1 QUOTRON. Spent Power is consumed. Unused Power carries over. A void restores the full entry through `availablePower` without a loop.
 
 ## Randomness and trust
 
-This is **commit-reveal, not VRF**.
+InkMine pins a future drand Quicknet round when mining starts and when the prize countdown starts. The mining cutoff is the earlier of the end block and its one-second-per-block timestamp cap. The beacon is scheduled 7–9 seconds after the time cap. The proof window defaults to 256 seconds after the scheduled beacon time. Anyone can submit the exact proof using `resolve` or `resolveJackpot`. After expiry anyone may call `voidRound` or `voidJackpotDraw`.
 
-1. Keeper commits `hash(secret)` before the round opens.
-2. After close, `winningTile = hash(secret, blockhash(endBlock)) % 25`.
-3. Motherlode uses the same reveal with a separate domain: `% 625 == 0`.
-4. The QUOTRON jackpot uses a separate commit-reveal draw, not tied to the tile result.
-5. If the secret is not revealed within the timeout (default 256 blocks), anyone can void the round: full USDC refund, no emission.
-
-Trust assumption: miners trust that the keeper committed before deploys, and that the future block hash is not known at deploy time. A colluding keeper and block producer can bias the draw. Upgrade path would be a VRF if one is available.
+The immutable verifier uses [Randamu bls-solidity](https://github.com/randa-mu/bls-solidity/tree/11af179a8287d978659aae07adb66aa60f64b8a6), MIT, experimental and unaudited. Requires EIP-2537. Each proof is bound to the Quicknet key and selected round. Results incorporate the chain, mine, game or draw ID and separate tile, Motherlode and jackpot domains. Explore checks the signed beacon and recomputes both mining outcomes. Liveness depends on the beacon, the chain and a caller paying gas.
 
 ## Permissions
 
@@ -106,7 +98,7 @@ Needs [Foundry](https://getfoundry.sh) and Node 20+.
 forge test
 ```
 
-Tests cover refunds, fee split accounting, USDC accounting, emission tranches, winning-tile pro-rata rewards, motherlode 1/625 and 80/20, staking slice streaming and unstake, refining, commit-reveal, timeout refund, HKT reward accounting, QUOTRON jackpot fill/draw, GEM name/symbol, and tile miner views. They use mock USDC, mock HKT, mock QUOTRON, a mock swap, and a local GEM token. They do not call mainnet.
+Tests cover refunds, fee split accounting, USDC accounting, emission tranches, winning-tile pro-rata rewards, motherlode 1/625 and 80/20, staking slice streaming and unstake, refining, public Quicknet verification, timeout refund, HKT reward accounting, QUOTRON jackpot fill/draw, GEM name/symbol, and tile miner views. They use mock USDC, mock HKT, mock QUOTRON, a mock swap, and a local GEM token. They do not call mainnet.
 
 ## Run the frontend locally
 
@@ -127,7 +119,7 @@ A tester can:
 
 1. Connect (automatic on the local page).
 2. Select tiles, set USDC per tile, and Deploy. The page approves mock USDC if needed.
-3. Wait for the round to close and the keeper to reveal.
+3. Wait for the round to close and the relay to submit the Quicknet proof.
 4. Claim USDC refund, GEM, and HKT from the Rewards panel.
 5. Open Stake, stake claimed GEM, and claim streamed USDC yield.
 
@@ -160,17 +152,17 @@ The package can be dry-run and statically built. These steps still need explicit
 - Any Ink mainnet deployment, GEM launch, or live USDC/HKT/QUOTRON/swap wiring
 - Keeper operations on a public testnet, which need a non-Anvil keeper key
 
-Contracts remain unaudited, and commit-reveal still trusts the keeper and the future block hash.
+Contracts remain unaudited. See [test deployment instructions](TEST-LAUNCH.md).
 
 ## Design choices in this v1
 
-- Round opens on the first deploy after a keeper commitment.
+- Round opens on the first confirmed USDC deployment.
 - USDC refunds, HKT, and protocol fees use pull claims.
 - Winning-tile GEM, motherlode, and HKT rewards are shared pro-rata. USDC refunds stay individual.
 - If the winning tile is empty, that round's miner GEM stays in the pool and the HKT USDC slice carries to the next round with winners.
 - If nobody is left with unrefined tokens, the last claimer receives the 10% instead of leaving it stuck.
 - Buybacks burn by sending purchased GEM to `0xdead`.
-- Ticket weights reset onto a new epoch when a jackpot draw opens.
+- A new entry epoch begins only after payment or a void.
 - Voided rounds refund USDC and do not change streaks.
 - Settlement and timeout refunds process at most 24 miners per batch. Anyone can continue with `processSettlement()`; another round cannot start during processing. GEM refining waits until all winner credits are posted, preserving one index across the settlement.
 - HKT purchases snapshot their round budgets and distribute at most 24 winner credits per call. The cursor never rescans paid history. Fresh budgets remain separate until the current allocation finishes.
@@ -178,9 +170,7 @@ Contracts remain unaudited, and commit-reveal still trusts the keeper and the fu
 
 ## Keeper operations and recovery
 
-The keeper verifies the RPC chain against the deployment, allows only local / Ink Sepolia, and verifies its wallet role before signing. Its loop is serialized. It persists reveal state atomically under `.keeper/<chain>-<mine>.json` **before** committing; keep that directory private and backed up. `KEEPER_STATE_DIR` can place it on a durable volume. The directory is gitignored. Do not run two keepers against the same deployment; a process lock guards the state file.
-
-After restart, matching saved commitments are resumed. Missing round state waits for the timeout and full refund instead of attempting a reveal. The keeper resumes settlement/refund batches, expires overdue jackpot draws, and retries pending buys with a 30-second interval. Do not delete state during an active round.
+The keeper verifies its role and chain, and polls one aggregated upkeep view every ten seconds when idle. A process lock prevents duplicate local loops. No per-round secrets are stored. Restarting resumes from on-chain state. Three drand HTTP mirrors serve the same requested beacon. In-flight settlement batches and mock swap retries continue independently. Manual proof submission needs no keeper role. Only the keeper may set swap bounds.
 
 Frontend refreshes are read-only. Wallet account/network changes invalidate the session; reconnect explicitly. Approvals are for the requested amount, and a claim does not force an unrelated buy transaction.
 
