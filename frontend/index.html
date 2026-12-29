@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>InkGrid</title>
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><rect width='16' height='16' fill='%2312140f'/><rect x='2' y='2' width='5' height='5' fill='%23c9a227'/><rect x='9' y='2' width='5' height='5' fill='%236d7f8c'/><rect x='2' y='9' width='5' height='5' fill='%236d7f8c'/><rect x='9' y='9' width='5' height='5' fill='%23d7f27a'/></svg>" />
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <header class="top">
+      <div>
+        <p class="eyebrow">Local v1 · not deployed</p>
+        <h1 id="gameName">InkGrid</h1>
+        <p class="sub">5×5 fee-return mining. One tile wins. Losing tiles still refund most of the ETH.</p>
+      </div>
+      <div class="wallet">
+        <div id="modeBadge" class="badge">mock</div>
+        <button id="connectBtn" type="button">Use local miner</button>
+        <p id="accountLine" class="muted">No account</p>
+      </div>
+    </header>
+
+    <main>
+      <section class="status-row">
+        <article>
+          <span>Round</span>
+          <strong id="roundId">—</strong>
+        </article>
+        <article>
+          <span>Status</span>
+          <strong id="roundStatus">Idle</strong>
+        </article>
+        <article>
+          <span>Blocks left</span>
+          <strong id="blocksLeft">—</strong>
+        </article>
+        <article>
+          <span>Winning tile</span>
+          <strong id="winningTile">—</strong>
+        </article>
+      </section>
+
+      <section class="layout">
+        <div class="board-wrap">
+          <div class="board-head">
+            <h2>Grid</h2>
+            <p class="muted">Gold = solo (one miner). Slate = split (pro-rata). Pick tiles, then deploy the same ETH on each.</p>
+          </div>
+          <div id="grid" class="grid"></div>
+          <div class="deploy-bar">
+            <label>
+              ETH per tile
+              <input id="amountPerTile" type="number" min="0" step="0.001" value="0.01" />
+            </label>
+            <button id="selectAllBtn" type="button">Cover all</button>
+            <button id="clearBtn" type="button">Clear</button>
+            <button id="deployBtn" type="button" class="primary">Deploy</button>
+          </div>
+          <p id="deployHint" class="muted">Selected 0 tiles · 0 ETH</p>
+        </div>
+
+        <aside class="side">
+          <article class="card">
+            <h2>Your claims</h2>
+            <dl>
+              <div><dt>ETH refund</dt><dd id="ethClaim">0</dd></div>
+              <div><dt>Unrefined <span class="sym">INKGRID</span></dt><dd id="unrefined">0</dd></div>
+              <div><dt>HKT</dt><dd id="hktClaim">0</dd></div>
+              <div><dt>Streak</dt><dd id="streak">0</dd></div>
+            </dl>
+            <div class="row">
+              <button id="claimEthBtn" type="button">Claim ETH</button>
+              <button id="claimTokBtn" type="button">Claim token</button>
+              <button id="claimHktBtn" type="button">Claim HKT</button>
+            </div>
+            <p class="muted">Claiming mined tokens takes a 10% refine fee, paid to miners still holding unrefined balance.</p>
+          </article>
+
+          <article class="card">
+            <h2>WIRED jackpot</h2>
+            <div class="meter"><div id="jackpotFill"></div></div>
+            <p><strong id="jackpotBal">0</strong> / 1 WIRED</p>
+            <p class="muted" id="jackpotMeta">Tickets come only from play. Weight favors streak and fewer tiles.</p>
+            <p id="jackpotWinner" class="muted"></p>
+          </article>
+
+          <article class="card">
+            <h2>Round pots</h2>
+            <dl>
+              <div><dt>Reward pool</dt><dd id="rewardPool">0</dd></div>
+              <div><dt>Motherlode</dt><dd id="motherlode">0</dd></div>
+              <div><dt>Last motherlode</dt><dd id="motherlodeHit">—</dd></div>
+            </dl>
+          </article>
+        </aside>
+      </section>
+
+      <p id="toast" class="toast" hidden></p>
+    </main>
+
+    <footer>
+      <p>Commit-reveal randomness, not VRF. Local mocks only. Nothing here is a live Ink deployment.</p>
+    </footer>
+
+    <script type="module" src="./app.js"></script>
+  </body>
+</html>

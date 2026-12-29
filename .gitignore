@@ -1,0 +1,21 @@
+# Compiler files
+cache/
+out/
+
+# Ignores development broadcast logs
+broadcast/
+
+# Docs
+docs/
+
+# Dotenv
+.env
+.env.*
+
+# Node
+node_modules/
+frontend/node_modules/
+
+# Local chain artifacts
+frontend/deployments/local.json
+.anvil/

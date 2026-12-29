@@ -1,0 +1,14 @@
+{
+  "name": "inkgrid",
+  "private": true,
+  "description": "Local v1 of the InkGrid fee-return mining game. Not deployed.",
+  "scripts": {
+    "build": "forge build",
+    "test": "forge test",
+    "dev": "bash scripts/dev.sh",
+    "frontend": "python3 -m http.server 8422 --directory frontend"
+  },
+  "dependencies": {
+    "ethers": "^6.13.4"
+  }
+}
