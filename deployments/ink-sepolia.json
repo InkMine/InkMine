@@ -9,15 +9,15 @@
   "explorer": "https://explorer-sepolia.inkonchain.com",
   "blockTimeSeconds": 1,
   "allowLocalMiner": false,
-  "mine": "",
-  "gameToken": "",
-  "usdc": "",
-  "hkt": "",
-  "quotron": "",
-  "vault": "",
-  "swap": "",
-  "admin": "",
-  "keeper": "",
+  "mine": "0x4400c5c045909DbF49F1C573B13491732BBbDd41",
+  "gameToken": "0x8104bCb5cF054728d7d55611bFdF96BB0A11B732",
+  "usdc": "0x2dd3fCdFf7247B669e5ed0A6d771ab048a3B3BDD",
+  "hkt": "0x2aA0cE17Ef39561E672Ab763d4424BF0A14C0CD5",
+  "quotron": "0x29ef855617E8e8E46e9A8edd23d23518B686B1b9",
+  "vault": "0xdEB8C0A4BD2423289080d43825c70fdBA4059F8F",
+  "swap": "0x3F76b6d751AaA4E795B7d9E0DE4048dC86AF5326",
+  "admin": "0x3FDD1b1592C50d998a19d881195efe795c631ecb",
+  "keeper": "0x3FDD1b1592C50d998a19d881195efe795c631ecb",
   "mock": true,
   "assets": {
     "gameToken": "test Gem (GEM)",
@@ -28,5 +28,7 @@
   },
   "mainnetHktUnused": "0xcf010BA185Fd6ee6027b141e2C32614D673f8258",
   "mainnetQuotronUnused": "0xfe858a0Dd13DB45Cc11E89902B44e139865e2012",
-  "ready": false
+  "ready": true,
+  "verifier": "0x3539fAFf524eea9bcC79B354248F4076Ab984331",
+  "randomness": "drand-quicknet"
 }
