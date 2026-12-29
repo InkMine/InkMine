@@ -8,6 +8,7 @@ import {PrizeVault} from "../src/PrizeVault.sol";
 import {MockHKT} from "../src/mocks/MockHKT.sol";
 import {MockWIRED} from "../src/mocks/MockWIRED.sol";
 import {MockSwapAdapter} from "../src/mocks/MockSwapAdapter.sol";
+import {InkGridConfig} from "../src/InkGridConfig.sol";
 
 contract InkGridMineTest is Test {
     InkGridMine internal mine;
@@ -471,6 +472,16 @@ contract InkGridMineTest is Test {
     function test_tokenNameAndSymbolAreGem() public view {
         assertEq(token.name(), "Gem");
         assertEq(token.symbol(), "GEM");
+    }
+
+    function test_inkNetworkIdsAndMainnetTokenAddresses() public pure {
+        assertEq(InkGridConfig.INK_MAINNET_CHAIN_ID, 57_073);
+        assertEq(InkGridConfig.INK_SEPOLIA_CHAIN_ID, 763_373);
+        assertEq(InkGridConfig.HKT_INK, 0xcf010BA185Fd6ee6027b141e2C32614D673f8258);
+        assertEq(InkGridConfig.WIRED_INK, 0xC7d264d906B488ef6660005af5450c979F58006c);
+        assertEq(InkGridConfig.GAME_NAME, "InkMine");
+        assertEq(InkGridConfig.TOKEN_NAME, "Gem");
+        assertEq(InkGridConfig.TOKEN_SYMBOL, "GEM");
     }
 
     function test_tileMinerViews() public {

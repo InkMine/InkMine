@@ -367,11 +367,11 @@ body {
   font-weight: 700;
   white-space: nowrap;
 }
-.fine { margin: 10px 0 0; }
+.fine { margin: 8px 0 0; }
 
 .toast {
-  width: min(1240px, calc(100% - 36px));
-  margin: 12px auto 0;
+  width: 100%;
+  margin: 10px 0 0;
   background: #1a1228;
   border: 1px solid rgba(203, 182, 255, 0.45);
   color: #fff;

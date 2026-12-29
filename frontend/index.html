@@ -24,8 +24,6 @@
     <button class="wallet" id="connectBtn" type="button"><span class="dot"></span><span id="accountLine">Connect</span></button>
   </header>
 
-  <p class="toast" id="toast" hidden></p>
-
   <section class="pools" id="pools" aria-label="Prize pools">
     <article class="pool">
       <span class="pool-icon" aria-hidden="true">
@@ -94,6 +92,7 @@
         <p class="selection" id="selection">Selected 0 tiles · 0 ETH</p>
 
         <button type="button" class="deploy" id="deploy">Deploy</button>
+        <p class="toast" id="toast" hidden></p>
       </section>
 
       <section class="panel rewards" id="claims">
@@ -123,12 +122,12 @@
           <em id="hktClaim">0</em>
         </div>
         <button type="button" class="claim" id="claim">Claim</button>
-        <p class="fine">Claiming mined tokens takes a 10% refine fee, paid to miners still holding unrefined balance.</p>
+        <p class="fine">Claiming GEM takes a 10% refine fee.</p>
       </section>
     </aside>
   </main>
 
-  <footer>Commit-reveal randomness. Local mock chain only. Nothing here is a live Ink deployment.</footer>
+  <footer id="footerNote">Commit-reveal randomness. Local mock chain only. Nothing here is a live Ink deployment.</footer>
   <script src="./vendor/ethers.umd.min.js"></script>
   <script type="module" src="./app.js"></script>
 </body>

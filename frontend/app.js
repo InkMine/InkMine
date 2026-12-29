@@ -1,5 +1,7 @@
 const ANVIL_KEY = "0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d";
 const LOCAL_CHAIN_ID = 31337n;
+const INK_SEPOLIA_CHAIN_ID = 763373n;
+const INK_MAINNET_CHAIN_ID = 57073n;
 const selected = new Set();
 
 const honey = document.getElementById("honey");
@@ -102,7 +104,12 @@ function renderBoard() {
 
 function render() {
   renderBoard();
-  if (!state) return;
+  if (!state) {
+    $("deploy").disabled = true;
+    $("claim").disabled = true;
+    $("claim").textContent = "Nothing to claim";
+    return;
+  }
   $("modeBadge").textContent = state.mode;
   $("accountLine").textContent = shortAddr(state.account);
   $("roundLabel").textContent = `Round ${state.roundId}`;
@@ -124,24 +131,71 @@ function render() {
 }
 
 async function loadDeployment() {
+  const runtime = await loadRuntimeConfig();
+  const file = runtime.deploymentFile || "./deployments/local.json";
   try {
-    const res = await fetch("./deployments/local.json", { cache: "no-store" });
-    if (!res.ok) return null;
-    return await res.json();
+    const res = await fetch(file, { cache: "no-store" });
+    if (!res.ok) return { ...runtime, ready: false };
+    const deployment = await res.json();
+    return {
+      ...runtime,
+      ...deployment,
+      rpcUrl: deployment.rpcUrl || runtime.rpcUrl,
+      chainId: Number(deployment.chainId || runtime.chainId),
+      allowLocalMiner: Boolean(
+        deployment.allowLocalMiner ?? runtime.allowLocalMiner ?? Number(deployment.chainId || runtime.chainId) === 31337
+      ),
+    };
   } catch {
-    return null;
+    return { ...runtime, ready: false };
   }
 }
 
-function formatTimer(blocksLeft, open) {
+function formatTimer(blocksLeft, open, blockTimeSeconds = 1) {
   if (!open) return "--:--";
-  const secs = Math.max(0, Number(blocksLeft) || 0);
+  const secs = Math.max(0, Math.round((Number(blocksLeft) || 0) * (Number(blockTimeSeconds) || 1)));
   const mm = String(Math.floor(secs / 60)).padStart(2, "0");
   const ss = String(secs % 60).padStart(2, "0");
   return `${mm}:${ss}`;
 }
 
+function chainIdHex(chainId) {
+  return `0x${BigInt(chainId).toString(16)}`;
+}
+
+async function loadRuntimeConfig() {
+  if (window.INKMINE_CONFIG) return window.INKMINE_CONFIG;
+  try {
+    const res = await fetch("./config.json", { cache: "no-store" });
+    if (res.ok) return await res.json();
+  } catch {
+    // Fall through to the local default.
+  }
+  return {
+    environment: "local",
+    deploymentFile: "./deployments/local.json",
+    allowLocalMiner: true,
+    chainId: 31337,
+    rpcUrl: "http://127.0.0.1:8545",
+    chainName: "Anvil",
+    blockTimeSeconds: 1,
+  };
+}
+
+function assertPlayableDeployment(deployment) {
+  if (!deployment || deployment.ready === false || !deployment.mine) {
+    throw new Error("This frontend is not pointed at a live deployment yet");
+  }
+  if (BigInt(deployment.chainId) === INK_MAINNET_CHAIN_ID) {
+    throw new Error("Ink mainnet is disabled in this test package");
+  }
+}
+
 async function connectLocal(deployment) {
+  assertPlayableDeployment(deployment);
+  if (!deployment.allowLocalMiner || BigInt(deployment.chainId) !== LOCAL_CHAIN_ID) {
+    throw new Error("Connect an injected wallet for this network");
+  }
   const ethers = window.ethers;
   const abi = await (await fetch("./abi/InkGridMine.json")).json();
   const provider = new ethers.JsonRpcProvider(deployment.rpcUrl);
@@ -153,23 +207,39 @@ async function connectLocal(deployment) {
 }
 
 async function connectInjected(deployment) {
+  assertPlayableDeployment(deployment);
   if (!window.ethereum) throw new Error("No injected wallet");
   const ethers = window.ethers;
   const abi = await (await fetch("./abi/InkGridMine.json")).json();
   const provider = new ethers.BrowserProvider(window.ethereum);
   await provider.send("eth_requestAccounts", []);
+  const expected = BigInt(deployment.chainId);
   const network = await provider.getNetwork();
-  if (network.chainId !== LOCAL_CHAIN_ID) {
+  if (network.chainId !== expected) {
+    const hexId = chainIdHex(expected);
     try {
       await window.ethereum.request({
         method: "wallet_switchEthereumChain",
-        params: [{ chainId: "0x7a69" }],
+        params: [{ chainId: hexId }],
       });
-    } catch {
-      throw new Error("Switch the wallet to the local Anvil chain (31337)");
+    } catch (err) {
+      if (expected === INK_SEPOLIA_CHAIN_ID) {
+        await window.ethereum.request({
+          method: "wallet_addEthereumChain",
+          params: [{
+            chainId: hexId,
+            chainName: deployment.chainName || "Ink Sepolia",
+            nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 },
+            rpcUrls: [deployment.rpcUrl],
+            blockExplorerUrls: deployment.explorer ? [deployment.explorer] : [],
+          }],
+        });
+      } else {
+        throw new Error(`Switch the wallet to chain ${deployment.chainId}`);
+      }
     }
   }
-  const signer = await provider.getSigner();
+  const signer = await (new ethers.BrowserProvider(window.ethereum)).getSigner();
   const mine = new ethers.Contract(deployment.mine, abi, signer);
   const vault = new ethers.Contract(deployment.vault, ["function wiredBalance() view returns (uint256)"], provider);
   chain = {
@@ -262,10 +332,12 @@ async function refreshChain() {
   else if (settled) status = "Settled";
 
   state = {
-    mode: chain.kind === "wallet" ? "wallet" : "local chain",
+    mode: chain.deployment.environment === "ink-sepolia"
+      ? "Ink Sepolia"
+      : chain.kind === "wallet" ? "wallet" : "local chain",
     roundId: roundId === 0n ? "—" : roundId.toString(),
     status,
-    timer: awaiting || settled || voided ? "00:00" : formatTimer(blocksLeft, roundOpen),
+    timer: awaiting || settled || voided ? "00:00" : formatTimer(blocksLeft, roundOpen, chain.deployment.blockTimeSeconds),
     blocksLeft,
     roundBlocks: Number(roundBlocks),
     winningIndex: settled && !roundOpen ? winning : -1,
@@ -289,7 +361,7 @@ async function refreshChain() {
 }
 
 async function deploy() {
-  if (!chain) return toast("Connect to the local chain first");
+  if (!chain) return toast("Connect a wallet first");
   const per = amtInput.value.trim();
   if (selected.size === 0) return toast("Pick at least one tile");
   if (!amount()) return toast("Enter ETH per tile");
@@ -311,7 +383,7 @@ async function deploy() {
 }
 
 async function claimAll() {
-  if (!chain) return toast("Connect to the local chain first");
+  if (!chain) return toast("Connect a wallet first");
   busy = true;
   render();
   try {
@@ -366,20 +438,28 @@ window.addEventListener("resize", layout);
 
 $("connectBtn").onclick = async () => {
   const deployment = await loadDeployment();
-  if (!deployment) return toast("Start the local chain with npm run dev");
+  if (!deployment || deployment.ready === false || !deployment.mine) {
+    return toast("No deployment is configured for this frontend yet");
+  }
   try {
     if (window.ethereum) await connectInjected(deployment);
-    else await connectLocal(deployment);
+    else if (deployment.allowLocalMiner) await connectLocal(deployment);
+    else throw new Error("Connect an injected wallet");
     await refreshChain();
     toast(chain.kind === "wallet" ? "Wallet connected" : "Local miner connected");
   } catch (err) {
-    try {
-      await connectLocal(deployment);
-      await refreshChain();
-      toast("Using the local Anvil miner");
-    } catch (inner) {
-      toast(inner.shortMessage || inner.message || err.message);
+    if (deployment.allowLocalMiner) {
+      try {
+        await connectLocal(deployment);
+        await refreshChain();
+        toast("Using the local Anvil miner");
+        return;
+      } catch (inner) {
+        toast(inner.shortMessage || inner.message || err.message);
+        return;
+      }
     }
+    toast(err.shortMessage || err.message);
   }
 };
 
@@ -392,18 +472,35 @@ document.querySelectorAll(".nav a").forEach((link) => {
 
 render();
 
+function showOffline(deployment) {
+  $("chainBanner").hidden = false;
+  $("modeBadge").textContent = "offline";
+  state = null;
+  render();
+  if (deployment?.environment === "ink-sepolia") {
+    $("chainBanner").innerHTML = "Ink Sepolia contracts are not deployed yet. This static build is ready to point at a later approved test deployment.";
+    $("footerNote").textContent = "Commit-reveal randomness. Ink Sepolia test package. Nothing here is a live Ink mainnet deployment.";
+  } else {
+    $("chainBanner").innerHTML = "Local chain is not running. Start it with <code>npm run dev</code>.";
+    $("footerNote").textContent = "Commit-reveal randomness. Local mock chain only. Nothing here is a live Ink deployment.";
+  }
+}
+
 const deployment = await loadDeployment();
-if (deployment) {
+if (deployment?.environment === "ink-sepolia") {
+  $("footerNote").textContent = "Commit-reveal randomness. Ink Sepolia test package with mock HKT, WIRED, and swap. Nothing here is a live Ink mainnet deployment.";
+}
+if (deployment && deployment.ready !== false && deployment.mine) {
   try {
-    await connectLocal(deployment);
+    if (deployment.allowLocalMiner) await connectLocal(deployment);
+    else if (window.ethereum) await connectInjected(deployment);
+    else throw new Error("Connect an injected wallet");
     await refreshChain();
     setInterval(() => refreshChain().catch((err) => console.error(err)), 1000);
   } catch (err) {
     console.warn("chain unavailable", err);
-    $("chainBanner").hidden = false;
-    $("modeBadge").textContent = "offline";
+    showOffline(deployment);
   }
 } else {
-  $("chainBanner").hidden = false;
-  $("modeBadge").textContent = "offline";
+  showOffline(deployment);
 }

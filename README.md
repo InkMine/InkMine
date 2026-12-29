@@ -4,7 +4,7 @@ Local playable build of a 5×5 fee-return mining game. Product name: **InkMine**
 
 The token symbol changed from the earlier working symbol `INKGRID` to `GEM`. Names live in `src/InkGridConfig.sol`. Internal Solidity contract identifiers still use the original `InkGrid*` filenames.
 
-This repository is a **local playable build**. It does **not** deploy to Ink, launch a token, or buy, mint, or trade live assets.
+This repository is a **local playable build** plus a **test-launch package** for Ink Sepolia. It does **not** deploy to Ink, launch a token, buy, mint, or trade live assets, or publish a site. See [TEST-LAUNCH.md](TEST-LAUNCH.md).
 
 ## What this v1 does
 
@@ -45,10 +45,12 @@ If a buy cannot run in the same settlement, the ETH stays in a pending bucket an
 
 ## External assets (documented, mocked locally)
 
-Live Ink addresses, **not used by tests or the local frontend**:
+Live Ink **mainnet** addresses, **not used by tests, the local frontend, or the Ink Sepolia package**:
 
 - HKT: `0xcf010BA185Fd6ee6027b141e2C32614D673f8258`
-- WIRED: `0xc7d264d906b488ef6660005af5450c979f58006c`
+- WIRED: `0xC7d264d906B488ef6660005af5450c979F58006c`
+
+Ink Sepolia uses mock HKT, mock WIRED, and a mock swap. Mainnet spending is not wired.
 
 WIRED is 404-style: 1 WIRED corresponds to 1 NFT, and a normal holder sync can mint NFTs, with a sync limit of 64. The prize vault calls `setSkipNFT(true)` when the token supports it.
 
@@ -116,17 +118,28 @@ A tester can:
 - No autominer, staking, or owner treasury beyond the 1% admin fee
 - Contracts are unaudited
 
-## What still blocks a public test deployment
+## Test-launch package
 
-This build is ready for local testing only. A public testnet launch is still blocked by:
+Ink Sepolia chain id is **763373**. The public RPC placeholder is `https://rpc-gel-sepolia.inkonchain.com`, overridable with `INK_SEPOLIA_RPC_URL`. Copy `.env.example` for those placeholders. Do not commit secrets.
 
-- No Ink testnet deployment, RPC, or verified contract addresses
-- Live HKT, WIRED, and a real swap adapter are not wired; the local stack uses mocks
-- The keeper is a local process holding a public Anvil key, not a production commit-reveal service
-- Commit-reveal still trusts the keeper and the future block hash; there is no VRF
-- The frontend is aimed at a local Anvil miner and an injected wallet on chain 31337
-- Contracts are unaudited
-- No public hosting, domain, or published repository for testers outside this machine
+```bash
+npm run dry-run:sepolia
+INKMINE_ENV=ink-sepolia npm run build:static
+```
+
+The frontend is configurable through `frontend/config.json` or `window.INKMINE_CONFIG`. Local mode can use the Anvil miner. Ink Sepolia mode requires an injected wallet and does not embed a private key.
+
+## What still needs approval before a public test launch
+
+The package can be dry-run and statically built. These steps still need explicit approval:
+
+- Broadcast contracts to Ink Sepolia
+- Host the static frontend on a public test site
+- Publish the Origin draft repository
+- Any Ink mainnet deployment, GEM launch, or live HKT/WIRED/swap wiring
+- Keeper operations on a public testnet, which need a non-Anvil keeper key
+
+Contracts remain unaudited, and commit-reveal still trusts the keeper and the future block hash.
 
 ## Design choices in this v1
 

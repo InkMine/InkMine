@@ -6,7 +6,9 @@
     "build": "forge build",
     "test": "forge test",
     "dev": "bash scripts/dev.sh",
-    "frontend": "python3 -m http.server 8422 --directory frontend"
+    "frontend": "python3 -m http.server 8422 --directory frontend",
+    "build:static": "bash scripts/build-static.sh",
+    "dry-run:sepolia": "bash scripts/dry-run-ink-sepolia.sh"
   },
   "dependencies": {
     "ethers": "^6.13.4"

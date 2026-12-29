@@ -1,0 +1,30 @@
+{
+  "gameName": "InkMine",
+  "tokenName": "Gem",
+  "tokenSymbol": "GEM",
+  "environment": "ink-sepolia",
+  "chainName": "Ink Sepolia",
+  "chainId": 763373,
+  "rpcUrl": "https://rpc-gel-sepolia.inkonchain.com",
+  "explorer": "https://explorer-sepolia.inkonchain.com",
+  "blockTimeSeconds": 1,
+  "allowLocalMiner": false,
+  "mine": "",
+  "gameToken": "",
+  "hkt": "",
+  "wired": "",
+  "vault": "",
+  "swap": "",
+  "admin": "",
+  "keeper": "",
+  "mock": true,
+  "assets": {
+    "gameToken": "test Gem (GEM)",
+    "hkt": "mock",
+    "wired": "mock",
+    "swap": "mock"
+  },
+  "mainnetHktUnused": "0xcf010BA185Fd6ee6027b141e2C32614D673f8258",
+  "mainnetWiredUnused": "0xC7d264d906B488ef6660005af5450c979F58006c",
+  "ready": false
+}

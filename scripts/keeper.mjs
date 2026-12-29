@@ -10,11 +10,21 @@ import { fileURLToPath } from "node:url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(__dirname, "..");
-const deployment = JSON.parse(fs.readFileSync(path.join(root, "frontend/deployments/local.json"), "utf8"));
+const deploymentPath = process.env.DEPLOYMENT_FILE
+  || path.join(root, "frontend/deployments/local.json");
+const deployment = JSON.parse(fs.readFileSync(deploymentPath, "utf8"));
 const abi = JSON.parse(fs.readFileSync(path.join(root, "frontend/abi/InkGridMine.json"), "utf8"));
 
+if (Number(deployment.chainId) === 57073) {
+  throw new Error("Keeper refuses Ink mainnet. This package is local/testnet only.");
+}
+
 const rpc = process.env.RPC_URL || deployment.rpcUrl;
-const pk = process.env.KEEPER_KEY || "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80";
+const localDefaultKey = "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80";
+const pk = process.env.KEEPER_KEY || (Number(deployment.chainId) === 31337 ? localDefaultKey : "");
+if (!pk) {
+  throw new Error("Set KEEPER_KEY before running the keeper on a non-local network.");
+}
 
 const provider = new ethers.JsonRpcProvider(rpc);
 const wallet = new ethers.Wallet(pk, provider);
@@ -83,7 +93,7 @@ async function tick() {
   }
 }
 
-console.log("InkMine local keeper on", rpc, "mine", deployment.mine);
+console.log("InkMine keeper on", rpc, "chain", deployment.chainId, "mine", deployment.mine);
 setInterval(() => {
   tick().catch((err) => console.error(err));
 }, 1000);

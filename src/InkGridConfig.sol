@@ -7,7 +7,13 @@ library InkGridConfig {
     string internal constant TOKEN_NAME = "Gem";
     string internal constant TOKEN_SYMBOL = "GEM";
 
-    /// @dev Documented Ink addresses. Local tests and the local frontend use mocks, never these.
+    /// @dev Ink mainnet chain id. This package never deploys or spends there.
+    uint256 internal constant INK_MAINNET_CHAIN_ID = 57_073;
+    /// @dev Ink Sepolia testnet chain id. Test-launch scripts target this network only after approval.
+    uint256 internal constant INK_SEPOLIA_CHAIN_ID = 763_373;
+
+    /// @dev Documented Ink mainnet addresses. Testnet and local stacks use mocks, never these.
+    /// Do not wire mainnet spending to these tokens from this repository.
     address internal constant HKT_INK = 0xcf010BA185Fd6ee6027b141e2C32614D673f8258;
     address internal constant WIRED_INK = 0xC7d264d906B488ef6660005af5450c979F58006c;
 

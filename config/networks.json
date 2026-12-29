@@ -1,0 +1,46 @@
+{
+  "local": {
+    "name": "Anvil",
+    "environment": "local",
+    "chainId": 31337,
+    "rpcUrl": "http://127.0.0.1:8545",
+    "explorer": "",
+    "blockTimeSeconds": 1,
+    "allowLocalMiner": true,
+    "assets": {
+      "gameToken": "local Gem (GEM)",
+      "hkt": "mock",
+      "wired": "mock",
+      "swap": "mock"
+    }
+  },
+  "inkSepolia": {
+    "name": "Ink Sepolia",
+    "environment": "ink-sepolia",
+    "chainId": 763373,
+    "rpcUrl": "https://rpc-gel-sepolia.inkonchain.com",
+    "rpcUrlEnv": "INK_SEPOLIA_RPC_URL",
+    "rpcUrlSecondary": "https://rpc-qnd-sepolia.inkonchain.com",
+    "explorer": "https://explorer-sepolia.inkonchain.com",
+    "blockTimeSeconds": 1,
+    "allowLocalMiner": false,
+    "assets": {
+      "gameToken": "test Gem (GEM), deployed with the mine after approval",
+      "hkt": "mock",
+      "wired": "mock",
+      "swap": "mock"
+    },
+    "notes": "HKT and WIRED addresses in this repo are Ink mainnet. Ink Sepolia uses mocks. No mainnet spending."
+  },
+  "inkMainnet": {
+    "name": "Ink",
+    "environment": "ink-mainnet",
+    "chainId": 57073,
+    "rpcUrl": "https://rpc-gel.inkonchain.com",
+    "explorer": "https://explorer.inkonchain.com",
+    "enabled": false,
+    "hkt": "0xcf010BA185Fd6ee6027b141e2C32614D673f8258",
+    "wired": "0xC7d264d906B488ef6660005af5450c979F58006c",
+    "notes": "Documented only. This package does not deploy to Ink mainnet and does not buy, sell, or swap these tokens."
+  }
+}

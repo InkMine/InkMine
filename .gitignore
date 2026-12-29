@@ -11,6 +11,7 @@ docs/
 # Dotenv
 .env
 .env.*
+!.env.example
 
 # Node
 node_modules/
@@ -18,4 +19,8 @@ frontend/node_modules/
 
 # Local chain artifacts
 frontend/deployments/local.json
+frontend/deployments/ink-sepolia.json
+frontend/deployments/ink-sepolia.plan.json
+dist/
+dist-sepolia/
 .anvil/
