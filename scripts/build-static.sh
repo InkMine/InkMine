@@ -11,7 +11,8 @@ rm -rf "$OUT"
 mkdir -p "$OUT/deployments" "$OUT/assets" "$OUT/vendor" "$OUT/abi"
 
 cp frontend/index.html frontend/styles.css frontend/app.js "$OUT/"
-cp frontend/assets/favicon.png frontend/assets/inkmine-icon.png frontend/assets/quotron-icon.png "$OUT/assets/"
+cp frontend/assets/favicon.png frontend/assets/inkmine-icon.png frontend/assets/quotron-icon.png \
+  frontend/assets/eth-icon.png frontend/assets/gem-icon.png frontend/assets/hkt-icon.png "$OUT/assets/"
 cp frontend/vendor/ethers.umd.min.js "$OUT/vendor/"
 cp frontend/abi/InkGridMine.json "$OUT/abi/"
 
