@@ -41,3 +41,14 @@ The public relay and Explore verification use the drand Quicknet HTTP API. Anyon
 ## Local simulation
 
 With local Anvil on 31337 and Foundry on PATH, `npm run dry-run:sepolia` simulates the script without broadcasting. Use a fresh local checkout so a public deployment plan is never overwritten. Run `node --test test/runtime.test.mjs` and `forge test` for the automated checks.
+
+## Porkbun Static Hosting for inkmine.ink
+
+The release branch is [porkbun-sepolia](https://github.com/biskitslover/InkMine/tree/porkbun-sepolia). Its root holds the built site. The initial preview is read-only with no deployed mine. Keep the source checkout on fix/launch-hardening-ui.
+
+1. Sign in on Porkbun yourself with a fresh password and two-factor authentication. Save a backup of any existing site before enabling sync.
+2. In Domain Management, open Static Hosting for inkmine.ink and choose GitHub Connect. Grant access only to biskitslover/InkMine and select porkbun-sepolia. Check the branch before saving. [Porkbun instructions](https://kb.porkbun.com/article/145-how-to-connect-static-hosting-to-github).
+3. Run `npm run preview:porkbun` in a Git checkout to build a local tree. It never publishes. After deploying and checking the contracts, use `npm run publish:sepolia` to verify the plan on chain, build the static site, and push a fast-forward commit to that branch. Git needs access to this repository. No Porkbun password is needed by the script.
+4. Confirm the public config points to chain 763373. Compare the mine and verifier addresses against the deployment receipts. Smoke-test Quicknet, the faucet and wallet connection with test-only funds. The Keeper runs on a separate machine.
+
+Use a fresh testnet-only signer. Never reuse a key disclosed in chat, a local Anvil account, or a production fee wallet. The site uses only public addresses and the official public RPC. Configure private RPC credentials and the deployer only on a trusted host. [Ink network settings](https://docs.inkonchain.com/general/network-information) and [Foundry deployment guide](https://docs.inkonchain.com/build/tutorials/deploying-a-smart-contract/foundry).

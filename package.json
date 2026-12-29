@@ -8,6 +8,8 @@
     "dev": "bash scripts/dev.sh",
     "frontend": "python3 -m http.server 8422 --directory frontend",
     "build:static": "node scripts/build-static.mjs",
+    "preview:porkbun": "node scripts/porkbun.mjs --preview",
+    "publish:sepolia": "node scripts/porkbun.mjs --publish",
     "check:sepolia": "node scripts/sepolia.mjs check",
     "deploy:sepolia": "node scripts/sepolia.mjs deploy",
     "verify:sepolia": "node scripts/sepolia.mjs verify",

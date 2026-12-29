@@ -13,12 +13,33 @@ fs.rmSync(out, { recursive: true, force: true });
 fs.mkdirSync(path.join(out, "deployments"), { recursive: true });
 for (const entry of ["index.html", "styles.css", "app.js", "quicknet.mjs", "assets", "vendor", "abi"]) fs.cpSync(path.join(root, "frontend", entry), path.join(out, entry), { recursive: true });
 if (env === "local") {
+ fs.copyFileSync(path.join(root,"frontend/anvil-local.mjs"),path.join(out,"anvil-local.mjs"));
  fs.copyFileSync(path.join(root, "frontend/config.json"), path.join(out, "config.json"));
  const file = path.join(root, "frontend/deployments/local.json");
  if (fs.existsSync(file)) fs.copyFileSync(file, path.join(out, "deployments/local.json"));
 } else {
  fs.writeFileSync(path.join(out,"config.json"), JSON.stringify({environment:env,deploymentFile:"./deployments/ink-sepolia.json",allowLocalMiner:false,chainId:763373,rpcUrl:"https://rpc-gel-sepolia.inkonchain.com",chainName:"Ink Sepolia",explorer:"https://explorer-sepolia.inkonchain.com",blockTimeSeconds:1}, null, 2));
  const deployed = path.join(root,"frontend/deployments/ink-sepolia.json");
- fs.copyFileSync(fs.existsSync(deployed) ? deployed : path.join(root,"frontend/deployments/ink-sepolia.template.json"),path.join(out,"deployments/ink-sepolia.json"));
+ const template = JSON.parse(fs.readFileSync(path.join(root,"frontend/deployments/ink-sepolia.template.json")));
+ const manifest = JSON.parse(JSON.stringify(template));
+ if (fs.existsSync(deployed)) {
+   const d = JSON.parse(fs.readFileSync(deployed));
+   if (d.chainId !== 763373 || d.environment !== env || d.mock !== true || d.allowLocalMiner !== false ||
+       d.randomness !== "drand-quicknet" || d.ready !== true) throw Error("Unverified Sepolia manifest");
+   for (const field of ["gameToken","mine","usdc","hkt","quotron","vault","swap","admin","keeper","verifier"]) {
+     if (!/^0x[0-9a-f]{40}$/i.test(d[field]) || /^0x0{40}$/i.test(d[field])) throw Error("Invalid "+field);
+     manifest[field] = d[field];
+   }
+   manifest.ready = true;
+   manifest.randomness = d.randomness;
+ }
+ fs.writeFileSync(path.join(out,"deployments/ink-sepolia.json"),JSON.stringify(manifest,null,2)+"\n");
+ // Some static hosts serve .mjs as binary. Use a normal JS module for browsers.
+ fs.renameSync(path.join(out,"quicknet.mjs"),path.join(out,"quicknet.js"));
+ const app = path.join(out,"app.js");
+ const browser = fs.readFileSync(app,"utf8").replace('"./quicknet.mjs"','"./quicknet.js"');
+ if (/0x[0-9a-f]{64}/i.test(browser)) throw Error("Unexpected embedded key in the browser build");
+ fs.writeFileSync(app,browser);
+ fs.rmSync(path.join(out,"abi/.gitkeep"),{force:true});
 }
 console.log("Static frontend built:", out);

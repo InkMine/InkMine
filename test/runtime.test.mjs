@@ -69,3 +69,20 @@ test('Sepolia helper refuses an unrecognized mode without sending transactions',
  assert.notEqual(result.code,0);
  assert.match(result.output,/Choose check/);
 });
+
+test('public site excludes local signing fixtures and uses a static-host compatible Quicknet module',async()=>{
+ const result=await run('scripts/build-static.mjs',{INKMINE_ENV:'ink-sepolia',INKMINE_DIST:'dist-sepolia'});
+ assert.equal(result.code,0);
+ const dir=path.join(root,'dist-sepolia');
+ const files=await fs.readdir(dir,{recursive:true});
+ assert(!files.some(name=>/\.env|\.mjs|local\.json|\.plan\.|\.gitkeep/.test(name)));
+ const app=await fs.readFile(path.join(dir,'app.js'),'utf8');
+ assert.match(app,/from "\.\/quicknet\.js"/);
+ assert.doesNotMatch(app,/0x[0-9a-f]{64}/i);
+ const config=JSON.parse(await fs.readFile(path.join(dir,'config.json')));
+ const manifest=JSON.parse(await fs.readFile(path.join(dir,config.deploymentFile)));
+ assert.equal(config.chainId,763373);
+ assert.equal(manifest.allowLocalMiner,false);
+ assert.equal(manifest.rpcUrl,'https://rpc-gel-sepolia.inkonchain.com');
+ assert.equal(manifest.mock,true);
+});
