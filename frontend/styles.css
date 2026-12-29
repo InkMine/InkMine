@@ -409,8 +409,10 @@ footer {
     display: flex;
     grid-column: 1 / -1;
     justify-content: center;
-    width: max-content;
+    width: min(100%, calc(100vw - 32px));
+    max-width: 100%;
     margin: 0 auto;
+    flex-wrap: wrap;
   }
   .pools { grid-template-columns: 1fr; }
   .pool + .pool { border-left: 0; border-top: 1px solid var(--line); }
@@ -427,4 +429,11 @@ footer {
 @media (max-width: 420px) {
   :root { --hex-w: 58px; --hex-h: 67px; }
   .word { font-size: 18px; }
+  .nav { gap: 2px; padding: 3px; }
+  .nav a {
+    padding: 6px 8px;
+    font-size: 12px;
+    gap: 4px;
+  }
+  .nav a svg { display: none; }
 }
