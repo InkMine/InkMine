@@ -4,18 +4,13 @@ pragma solidity ^0.8.28;
 import {Script, console} from "forge-std/Script.sol";
 import {VmSafe} from "forge-std/Vm.sol";
 import {InkGridMine} from "../src/InkGridMine.sol";
-import {InkGridToken} from "../src/token/InkGridToken.sol";
-import {PrizeVault} from "../src/PrizeVault.sol";
-import {MockHKT} from "../src/mocks/MockHKT.sol";
-import {MockQUOTRON} from "../src/mocks/MockQUOTRON.sol";
-import {MockUSDC} from "../src/mocks/MockUSDC.sol";
-import {MockSwapAdapter} from "../src/mocks/MockSwapAdapter.sol";
+import {TestSeasons} from "../src/mocks/TestSeasons.sol";
 import {InkGridConfig} from "../src/InkGridConfig.sol";
 
 /// @notice Ink Sepolia test-launch deployment. Uses mock USDC, mock HKT, mock QUOTRON, and a mock swap.
 /// Does not touch Ink mainnet HKT/QUOTRON and does not spend mainnet assets.
 /// Broadcasting this script requires explicit approval. Dry-run it without --broadcast.
-contract DeployInkSepolia is Script {
+contract DeployInkSepoliaV2 is Script {
     error MainnetDisabled();
     error WrongChain(uint256 chainId);
     error MissingPrivateKey();
@@ -43,44 +38,21 @@ contract DeployInkSepolia is Script {
 
         vm.startBroadcast(pk);
 
-        InkGridToken token = new InkGridToken(InkGridConfig.GEM_TOTAL_SUPPLY, deployer);
-        MockHKT hkt = new MockHKT(10_000_000 ether, deployer);
-        MockQUOTRON quotron = new MockQUOTRON(1_000 ether, deployer);
-        MockUSDC usdc = new MockUSDC(10_000_000 * InkGridConfig.USDC_UNIT, deployer);
-        MockSwapAdapter swap = new MockSwapAdapter();
-        PrizeVault vault = new PrizeVault(address(quotron));
-
-        InkGridMine mine = new InkGridMine(
-            address(token),
-            address(hkt),
-            address(quotron),
-            address(usdc),
-            address(vault),
-            address(swap),
-            admin,
-            keeper,
-            roundBlocks,
-            InkGridConfig.DEFAULT_REVEAL_TIMEOUT,
-            0
-        );
-        vault.setMine(address(mine));
-
-        token.transfer(address(mine), InkGridConfig.GAME_MINING_RESERVE);
-        mine.syncRewards();
-        token.transfer(address(swap), 100_000 ether);
-        hkt.transfer(address(swap), 5_000_000 ether);
-        quotron.transfer(address(swap), 500 ether);
-
-        swap.setRate(address(hkt), 1_000 ether);
-        swap.setRate(address(quotron), 100 ether);
-        swap.setRate(address(token), 2_000 ether);
-
+        TestSeasons registry = new TestSeasons(type(InkGridMine).creationCode, admin, keeper, roundBlocks);
+        InkGridMine mine = registry.reset(0);
         vm.stopBroadcast();
+
+        address token = address(mine.gameToken());
+        address hkt = address(mine.hkt());
+        address usdc = address(mine.usdc());
+        address quotron = address(mine.quotron());
+        address swap = address(mine.swapAdapter());
+        address vault = address(mine.prizeVault());
 
         // Require a real compressed Quicknet signature to work during simulation.
         bytes memory proof = hex"8d2c8bbc37170dbacc5e280a21d4e195cff5f32a19fd6a58633fa4e4670478b5fb39bc13dd8f8c4372c5a76191198ac5";
         require(mine.verifier().verify(proof, 20791007) == sha256(proof), "Quicknet preflight failed");
-        require(vault.mine() == address(mine) && mine.rewardPool() == InkGridConfig.GAME_MINING_RESERVE, "setup");
+        require(mine.prizeVault().mine() == address(mine) && mine.rewardPool() == InkGridConfig.GAME_MINING_RESERVE, "setup");
         string memory json = _deploymentJson(
             address(mine),
             address(token),
@@ -91,11 +63,11 @@ contract DeployInkSepolia is Script {
             address(swap),
             admin,
             keeper,
-            false
+            address(registry)
         );
         // Foundry executes this before receipts arrive. Only a post-deployment RPC check
         // may mark addresses ready in the public frontend.
-        vm.writeFile("frontend/deployments/ink-sepolia.plan.json", json);
+        vm.writeFile("frontend/deployments/ink-sepolia-v2.plan.json", json);
 
         console.log("network Ink Sepolia");
         console.log("chainId", InkGridConfig.INK_SEPOLIA_CHAIN_ID);
@@ -120,7 +92,7 @@ contract DeployInkSepolia is Script {
         address swap,
         address admin,
         address keeper,
-        bool ready
+        address registry
     ) internal pure returns (string memory) {
         string memory head = string.concat(
             "{\n",
@@ -186,7 +158,9 @@ contract DeployInkSepolia is Script {
             vm.toString(InkGridConfig.QUOTRON_INK),
             '",\n',
             '  "ready": ',
-            ready ? "true" : "false",
+            'false,\n  "registry": "',
+            vm.toString(registry),
+            '"',
             "\n",
             "}\n"
         );

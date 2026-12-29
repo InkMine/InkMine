@@ -18,7 +18,7 @@ if (!pk) throw new Error("Set KEEPER_KEY for testnet");
 const rawWallet = new ethers.Wallet(pk, provider);
 const wallet = new ethers.NonceManager(rawWallet);
 const abi = JSON.parse(fs.readFileSync(path.join(root, "frontend/abi/InkGridMine.json"), "utf8"));
-const mine = new ethers.Contract(deployment.mine, abi, wallet);
+let mine = new ethers.Contract(deployment.mine, abi, wallet);
 if ((await mine.keeper()).toLowerCase() !== rawWallet.address.toLowerCase()) throw new Error("Wallet is not this mine's keeper");
 const stateDir = path.resolve(process.env.KEEPER_STATE_DIR || path.join(root, ".keeper"));
 fs.mkdirSync(stateDir, { recursive: true, mode: 0o700 });
@@ -57,6 +57,24 @@ async function serviceBuys(allocating) {
   }
   await send(mine.executeBuys());
 }
+const registry = deployment.registry && new ethers.Contract(deployment.registry,
+  ["function season() view returns(uint256)", "function mines(uint256) view returns(address)"], provider);
+let currentSeason = 0n;
+async function followSeason() {
+  if (!registry) return;
+  const latest = await registry.season();
+  if (latest === currentSeason) return;
+  const next = new ethers.Contract(await registry.mines(latest),abi,wallet);
+  if ((await next.keeper()).toLowerCase() !== rawWallet.address.toLowerCase() ||
+      ethers.getAddress(await next.owner()) !== ethers.getAddress(deployment.registry)) throw Error("Season mismatch");
+  const [hkt,quotron,gameToken] = await Promise.all([next.hkt(),next.quotron(),next.gameToken()]);
+  Object.assign(deployment,{hkt,quotron,gameToken});
+  mine = next;
+  nextBuys = 0;
+  wallet.reset();
+  currentSeason = latest;
+  console.log("Following test season",latest.toString(),mine.target);
+}
 const timeout = Number(await mine.revealTimeout());
 async function resolve(number, now, prize) {
   const due = beaconTime(number);
@@ -77,6 +95,7 @@ async function attempt(fn) {
   catch (error) { console.error("Operation deferred:", error.shortMessage || error.message); }
 }
 async function tick() {
+  await followSeason();
   const [at, round, draw, processing, buys, allocating] = await mine.upkeep();
   const now = Number(at);
   // Independent work queues. A deferred proof must never prevent refunds, draws or swaps.

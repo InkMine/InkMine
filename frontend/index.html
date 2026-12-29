@@ -6,7 +6,7 @@
     <meta name="color-scheme" content="dark" />
     <title>Mine · InkMine</title>
     <link rel="icon" href="./assets/favicon.png" />
-    <link rel="stylesheet" href="./styles.css" />
+    <link rel="stylesheet" href="./styles.css?v=2" />
   </head>
   <body>
     <header>
@@ -47,6 +47,7 @@
       </div>
     </header>
     <main>
+      <div id="archiveNote" hidden>Archived test season · Claims and unstaking are available. <a href="./">Back to live mine ↗</a></div>
       <div id="chainBanner" role="status" hidden></div>
       <section data-page="mine">
         <div class="mine-layout">
@@ -85,18 +86,23 @@
                 <span id="roundStatus">Offline</span>
               </div>
               <div class="volume">
-                <strong><img src="./assets/usdc-icon.png" alt="" /><b id="volume">—</b></strong
+                <strong><img src="./assets/usdc.svg" alt="" /><b id="volume">—</b></strong
                 ><span
                   ><b id="players">—</b> <span id="minerWord">miners</span> · Yours
                   <b id="myTotal">—</b></span
                 >
               </div>
-              <div class="clock"><b id="timer">--:--</b></div>
+              <div class="clock" role="timer" aria-label="Time remaining">
+                <svg viewBox="0 0 72 80" aria-hidden="true">
+                  <path d="M36 2 68 20.5V59.5L36 78 4 59.5V20.5Z"/>
+                  <path id="timeArc" d="M36 2 68 20.5V59.5L36 78 4 59.5V20.5Z" pathLength="100" stroke-dasharray="100" stroke-dashoffset="100"/>
+                </svg>
+                <b id="timer">--:--</b>
+              </div>
             </div>
             <div class="field"><div id="honey" aria-label="Choose mining tiles"></div></div>
             <div class="board-tools">
-              <button id="all">Select all</button
-              ><button id="random">
+              <button id="random">
                 <svg viewBox="0 0 24 24" aria-hidden="true">
                   <path d="M3 6h3c5 0 7 12 12 12h3m-4-4 4 4-4 4M3 18h3c5 0 7-12 12-12h3m-4-4 4 4-4 4" /></svg
                 >Random</button
@@ -123,7 +129,7 @@
                 <label for="amt">Per tile</label><span>Balance <b id="usdcBalance">—</b></span>
               </div>
               <div class="input">
-                <img src="./assets/usdc-icon.png" alt="" /><input
+                <img src="./assets/usdc.svg" alt="" /><input
                   aria-label="USDC amount"
                   id="amt"
                   maxlength="36"
@@ -140,12 +146,12 @@
                 ><button data-amount="1">1</button><button data-amount="5">5</button>
               </div>
               <div class="row tiles">
-                <span>Tiles</span><button id="minus" aria-label="Remove a tile">−</button><b id="count">0</b
+                <span>Tiles <button id="all">Select all</button></span><button id="minus" aria-label="Remove a tile">−</button><b id="count">0</b
                 ><button id="plus" aria-label="Add a tile">+</button>
               </div>
               <div class="row total">
                 <span>Total</span
-                ><strong><img src="./assets/usdc-icon.png" alt="" /><b id="total">—</b> USDC</strong>
+                ><strong><img src="./assets/usdc.svg" alt="" /><b id="total">—</b> USDC</strong>
               </div>
               <button id="deploy" class="primary">Connect wallet</button>
               <button class="relay" id="resolveRound" hidden>Submit Quicknet proof</button>
@@ -154,7 +160,7 @@
             <section class="box panel rewards">
               <h2>Rewards</h2>
               <div class="row">
-                <span><img src="./assets/usdc-icon.png" alt="" />USDC refund</span><b id="usdcClaim">—</b>
+                <span><img src="./assets/usdc.svg" alt="" />USDC refund</span><b id="usdcClaim">—</b>
               </div>
               <div class="row">
                 <span><img src="./assets/gem-icon.png" alt="" />Unrefined GEM</span><b id="unrefined">—</b>
@@ -193,7 +199,7 @@
             <button id="unstakeAll">Unstake all</button>
           </div>
           <div class="box panel yield">
-            <h2><img src="./assets/usdc-icon.png" alt="" /> USDC rewards</h2>
+            <h2><img src="./assets/usdc.svg" alt="" /> USDC rewards</h2>
             <b id="stakeYield">—</b><button class="primary" id="claimYield">Claim yield</button>
             <div class="row"><span>Total staked</span><b id="poolStake">—</b></div>
             <div class="row"><span>Your share</span><b id="stakeShare">—</b></div>
@@ -280,7 +286,7 @@
               <p>Connect a wallet on Ink Sepolia. Keep test ETH for gas and use <b>Get 100 test USDC</b> on <a href="#mine">Mine</a>. All tokens here are test assets.</p>
               <ol><li>Select one or more tiles. The input amount applies to <b>each</b> tile. Selecting three at 2 USDC costs 6 USDC.</li>
               <li>Check the total. Approve the required USDC if prompted, then confirm Deploy. Only a confirmed Deploy enters the round.</li>
-              <li>The first deployment starts the clock. You can add more before the cutoff. Confirmed entries cannot be moved or withdrawn.</li>
+              <li>A new window opens every 30 seconds on an idle board. Joining halfway through leaves only the remaining time. Empty windows cost no gas, issue no GEM and do not count toward streaks or Explore history. After a played round, the next window starts when settlement finishes.</li>
               <li>Open <a href="#explore">Explore</a> for the result, then claim your balances on Mine. Network fees are separate.</li></ol>
               <div class="example"><b>Two miners on tile 07</b><p>You deployed 2 USDC. Another miner put in 6. If 07 wins, your 25% share earns 0.25 GEM from a 1 GEM miner reward, plus your share of HKT. Your USDC return on tile 07 is 1.98.</p></div>
             </article>
@@ -340,7 +346,7 @@
             </article>
             <article id="help-settlement">
               <h2>08 &nbsp; Verify a round</h2>
-              <p>On Ink, entries close at the block or time limit, whichever comes first. The default is 30 blocks with a 30-second cap. Before anyone knows the result, the contract pins a future <a href="https://docs.drand.love/developer/" target="_blank" rel="noopener">drand Quicknet</a> round.</p>
+              <p>On Ink, entries close at the block or time limit, whichever comes first. A late signature cannot enter the next round. If the window closes during approval, check the new round before submitting again. Before anyone knows the result, the contract pins a future <a href="https://docs.drand.love/developer/" target="_blank" rel="noopener">drand Quicknet</a> round.</p>
               <p>Open a round in Explore. Follow its Quicknet number to the public signature, or use Verify to check it against the on-chain verifier and recompute the tile and Motherlode roll. QUOTRON uses its own draw number and a separate calculation.</p>
               <p>The relay usually submits the proof. Any wallet may submit it and pay gas. After the proof deadline (256 seconds after publication time by default), anyone may void an unresolved round for a full USDC refund. Large rounds settle in batches.</p>
             </article>
@@ -357,10 +363,21 @@
     </main>
     <footer>
       <span id="modeBadge">Offline</span><span id="footerNote">Test assets only</span
-      ><a href="#about">How to play</a>
+      ><span id="archives" hidden>
+        <label for="seasons">Test history</label>
+        <select id="seasons" aria-label="Test season"></select>
+        <button id="resetSeason" hidden>Reset test</button>
+      </span><a href="#about">How to play</a>
     </footer>
+    <dialog id="resetDialog" aria-labelledby="resetTitle">
+      <h2 id="resetTitle">Start a fresh test season?</h2>
+      <p>Everyone will switch to a new mine, faucet and test tokens. Balances, Power, prizes and approvals start over. Old positions stay in Test history for claims and unstaking.</p>
+      <p>Finish any active round, draw or swap first. This spends Ink Sepolia test ETH.</p>
+      <form method="dialog" class="actions"><button value="cancel">Cancel</button>
+        <button value="reset" class="primary">Start new season</button></form>
+    </dialog>
     <p id="toast" role="status" hidden></p>
     <script src="./vendor/ethers.umd.min.js"></script>
-    <script type="module" src="./app.js"></script>
+    <script type="module" src="./app.js?v=2"></script>
   </body>
 </html>

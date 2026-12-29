@@ -1,12 +1,18 @@
 # InkMine
 
-Local playable build of a 5×5 fee-return mining game. Product name: **InkMine**. Game token: **Gem**, symbol **GEM**.
+[InkMine](https://inkmine.ink) is a 5×5 fee-return mining game on Ink Sepolia. Its game token is **Gem (GEM)**.
 
 The token symbol changed from the earlier working symbol `INKGRID` to `GEM`. Names live in `src/InkGridConfig.sol`. Internal Solidity contract identifiers still use the original `InkGrid*` filenames.
 
-This repository is a **local playable build** plus a **test-launch package** for Ink Sepolia. It does **not** deploy to Ink, launch a token, buy, mint, or trade live assets, or publish a site. See [TEST-LAUNCH.md](TEST-LAUNCH.md).
+The public test site uses mock assets. See [TEST-LAUNCH.md](TEST-LAUNCH.md) for deployments and [the original mine](https://inkmine.ink/?season=v1#mine) for V1 claims.
 
-## What this v1 does
+## Round schedule
+
+Each idle mine rolls forward every 30 seconds starting at creation or the last completed settlement or refund. Read `currentWindow()` for its ID, deadline and count of funded windows. `roundId()` identifies the most recently funded window. Empty windows require no transaction and have no emissions, proof, fees or streak effects. Explore indexes `playedRounds` so IDs may have gaps.
+
+Submit `deployForRound(id,tiles,amount)` with the displayed ID to reject transactions mined after the window changes. The zero ID explicitly opts into the window at inclusion. The web client always sends the displayed positive ID. Once funded, the mine waits for proof or refund before opening another window.
+
+## Rules
 
 - 25 tiles. One winning tile per round, uniform 1/25, independent of stake.
 - Mining defaults to 20 blocks locally and 30 on Ink Sepolia, capped at the same number of seconds.
@@ -86,7 +92,7 @@ The immutable verifier uses [Randamu bls-solidity](https://github.com/randa-mu/b
 
 ## Permissions
 
-- Owner can set keeper and protocol fee recipient, and change round length between rounds. Adapter replacement is proposed with `setSwapAdapter`, then activated after a two-day delay with `activateSwapAdapter`.
+- The standalone mine owner can set keeper and protocol fee recipient. Window length is fixed on creation. The Sepolia registry can retire an idle mine but cannot change its settings. Adapter replacement is proposed with `setSwapAdapter`, then activated after a two-day delay with `activateSwapAdapter`.
 - Protocol fee recipient can claim only the accrued protocol fees: 1% of winning-tile deploys plus 1% of losing-tile deploys.
 - Owner and keeper **cannot** withdraw miners' USDC, mined rewards, the reserved reward pool, staked GEM, or staking USDC.
 
@@ -154,9 +160,8 @@ The package can be dry-run and statically built. These steps still need explicit
 
 Contracts remain unaudited. See [test deployment instructions](TEST-LAUNCH.md).
 
-## Design choices in this v1
+## Settlement
 
-- Round opens on the first confirmed USDC deployment.
 - USDC refunds, HKT, and protocol fees use pull claims.
 - Winning-tile GEM, motherlode, and HKT rewards are shared pro-rata. USDC refunds stay individual.
 - If the winning tile is empty, that round's miner GEM stays in the pool and the HKT USDC slice carries to the next round with winners.
@@ -170,10 +175,12 @@ Contracts remain unaudited. See [test deployment instructions](TEST-LAUNCH.md).
 
 ## Keeper operations and recovery
 
-The keeper verifies its role and chain, and polls one aggregated upkeep view every ten seconds when idle. A process lock prevents duplicate local loops. No per-round secrets are stored. Restarting resumes from on-chain state. Three drand HTTP mirrors serve the same requested beacon. In-flight settlement batches and mock swap retries continue independently. Manual proof submission needs no keeper role. Only the keeper may set swap bounds.
+The keeper verifies its role and chain, follows the test season registry, and polls one aggregated upkeep view every ten seconds when idle. A process lock prevents duplicate local loops. No per-round secrets are stored. Restarting resumes from on-chain state. Three drand HTTP mirrors serve the same requested beacon. In-flight settlement batches and mock swap retries continue independently. Manual proof submission needs no keeper role. Only the keeper may set swap bounds.
 
 Frontend refreshes are read-only. Wallet account/network changes invalidate the session; reconnect explicitly. Approvals are for the requested amount, and a claim does not force an unrelated buy transaction.
 
 Static output directories are limited to `dist` and `dist-sepolia`; arbitrary paths and symlink outputs are rejected. `npm run build:static` works directly under Node, including Windows.
 
 See [HARDENING.md](HARDENING.md) for the implementation and validation checklist.
+
+The USDC mark comes from [Cryptocurrency Icons](https://github.com/spothq/cryptocurrency-icons/blob/master/svg/color/usdc.svg) and is bundled locally.

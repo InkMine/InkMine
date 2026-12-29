@@ -27,3 +27,4 @@ dist-sepolia/
 
 # Local keeper process locks
 .keeper/
+frontend/deployments/ink-sepolia-v2*.json

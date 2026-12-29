@@ -14,20 +14,20 @@ interface IERC20Mine {
 }
 
 /// @title InkGridMine
-/// @notice Local v1 mine: 5x5 fee-return rounds, reserved-pool emission, HKT slice, QUOTRON jackpot.
+/// @notice Scheduled mine: 5x5 fee-return rounds, reserved-pool emission, HKT slice, QUOTRON jackpot.
 /// Winning-tile token, motherlode, and HKT rewards are shared pro-rata by deploy on that tile.
 /// USDC refunds stay per miner. This is fee-return, not a losers-pay-winners pot.
 /// @dev Quicknet proofs are public. The quote keeper has no exclusive draw privileges.
 ///      This contract is unaudited. Owner and keeper cannot withdraw miner USDC, mined rewards, the
 ///      reserved reward pool, staked GEM, or staking USDC.
 contract InkGridMine {
-    uint256 public constant TILE_COUNT = InkGridConfig.TILE_COUNT;
-    uint256 public constant BPS = InkGridConfig.BPS;
+    uint256 internal constant TILE_COUNT = InkGridConfig.TILE_COUNT;
+    uint256 internal constant BPS = InkGridConfig.BPS;
     address public constant BURN_SINK = address(0xdead);
 
     bytes32 public constant TILE_DOMAIN = keccak256("INKGRID_TILE");
     bytes32 public constant MOTHERLODE_DOMAIN = keccak256("INKGRID_MOTHERLODE");
-    bytes32 public constant JACKPOT_DOMAIN = keccak256("INKGRID_JACKPOT");
+    bytes32 internal constant JACKPOT_DOMAIN = keccak256("INKGRID_JACKPOT");
 
     IERC20Mine public immutable gameToken;
     IERC20Mine public immutable hkt;
@@ -44,13 +44,17 @@ contract InkGridMine {
     uint256 public revealTimeout;
     uint256 public minDeployPerTile;
 
+    // roundId is the last funded window. Empty windows require no transaction.
+    uint256 private idleSince = block.timestamp;
+    uint256[] public playedRounds;
+    bool public retired;
     uint256 public roundId;
     bool public roundOpen;
     uint256 public startBlock;
     uint256 public endBlock;
     QuicknetVerifier public immutable verifier = new QuicknetVerifier();
-    uint256 public constant GENESIS = 1692803367;
-    uint256 public constant ENTRY_SECONDS = 60;
+    uint256 internal constant GENESIS = 1692803367;
+    uint256 internal constant ENTRY_SECONDS = 60;
     uint256 public closesAt;
     mapping(uint256 => uint64) public roundBeacon;
     mapping(uint256 => uint64) public drawBeacon;
@@ -105,7 +109,6 @@ contract InkGridMine {
     mapping(uint256 => bool) public motherlodeHitOf;
     mapping(uint256 => uint256) public roundHktUsdc;
     mapping(uint256 => bool) public roundHktAllocated;
-    mapping(uint256 => uint256) public tileTotal;
     mapping(uint256 => mapping(uint8 => uint256)) public tileDeployed;
     mapping(uint256 => mapping(uint8 => address[])) internal tileMiners;
     mapping(uint256 => address[]) internal roundMiners;
@@ -130,9 +133,9 @@ contract InkGridMine {
 
     uint256[] internal pendingHktRounds;
 
-    uint256 public constant BATCH_SIZE = 24;
-    uint256 public constant SHARE_SCALE = 1e36;
-    uint256 public constant ADAPTER_DELAY = 2 days;
+    uint256 internal constant BATCH_SIZE = 24;
+    uint256 internal constant SHARE_SCALE = 1e36;
+    uint256 internal constant ADAPTER_DELAY = 2 days;
     address public proposedAdapter;
     uint256 public adapterReadyAt;
     mapping(address => uint256) public minOutputPerUsdc;
@@ -179,7 +182,7 @@ contract InkGridMine {
     event KeeperUpdated(address indexed keeper);
     event ProtocolFeeRecipientUpdated(address indexed recipient);
     event SwapAdapterUpdated(address indexed adapter);
-    event RoundBlocksUpdated(uint256 roundBlocks);
+    event Retired();
     event QuicknetProof(bytes32 indexed domain, uint256 indexed id, uint64 beacon, bytes signature);
     event PowerEntered(uint256 indexed epoch, address indexed player, uint256 power);
     event RoundOpened(uint256 indexed roundId, uint256 startBlock, uint256 endBlock);
@@ -357,11 +360,18 @@ contract InkGridMine {
         if (received < minimum || usdc.balanceOf(address(this)) != inputBefore - amount) revert InvalidSwap();
     }
 
-    function setRoundBlocks(uint256 roundBlocks_) external onlyOwner {
-        if (roundOpen) revert RoundStillOpen();
-        if (roundBlocks_ == 0) revert BadValue();
-        roundBlocks = roundBlocks_;
-        emit RoundBlocksUpdated(roundBlocks_);
+    /// @notice Close entry only. No funds move and every existing claim remains available.
+    function retire() external onlyOwner {
+        if (roundOpen || jackpotDrawOpen) revert RoundStillOpen();
+        retired = true;
+        emit Retired();
+    }
+
+    function currentWindow() public view returns (uint256 id, uint256 deadline, uint256 played) {
+        played = playedRounds.length;
+        if (roundOpen || retired) return (roundId, closesAt, played);
+        uint256 offset = (block.timestamp - idleSince) / roundBlocks + 1;
+        return (roundId + offset, idleSince + offset * roundBlocks, played);
     }
 
     // Ink produces one block per second. Also enforce a time cap if blocks stall.
@@ -402,7 +412,9 @@ contract InkGridMine {
     // Play
     // -------------------------------------------------------------------------
 
-    function deploy(uint8[] calldata tiles, uint256 amount) external nonReentrant {
+    /// @notice Bind a wallet submission to its displayed window. Zero opts into the inclusion window.
+    function deployForRound(uint256 expected, uint8[] calldata tiles, uint256 amount) external nonReentrant {
+        if (retired) revert RoundClosed();
         uint256 n = tiles.length;
         if (n == 0 || n > TILE_COUNT) revert BadTiles();
         if (amount == 0 || amount % n != 0) revert BadValue();
@@ -411,7 +423,7 @@ contract InkGridMine {
 
         if (settling || refunding) revert SettlementInProgress();
         if (!roundOpen) _openRound();
-        if (block.number >= endBlock || block.timestamp >= closesAt) revert RoundClosed();
+        if ((expected != 0 && expected != roundId) || block.number >= endBlock || block.timestamp >= closesAt) revert RoundClosed();
 
         uint256 beforeBal = usdc.balanceOf(address(this));
         if (!usdc.transferFrom(msg.sender, address(this), amount)) revert TransferFailed();
@@ -477,6 +489,7 @@ contract InkGridMine {
         if (stop == miners.length) {
             refunding = false;
             roundOpen = false;
+            idleSince = block.timestamp;
             roundVoided[roundId] = true;
             voidedRounds++;
             emit RoundVoided(roundId);
@@ -493,6 +506,7 @@ contract InkGridMine {
     }
 
     function stake(uint256 amount) external nonReentrant {
+        if (retired) revert RoundClosed();
         if (amount == 0) revert BadValue();
         _updateStaking(msg.sender);
 
@@ -612,6 +626,7 @@ contract InkGridMine {
     }
 
     function enterDraw(uint256 epoch, uint256 amount) external nonReentrant {
+        if (retired) revert RoundClosed();
         if (epoch != jackpotFillEpoch || (jackpotDrawOpen && block.timestamp >= drawClosesAt)) revert RoundClosed();
         uint256 available = availablePower(msg.sender);
         if (amount == 0 || amount > available) revert BadValue();
@@ -745,12 +760,12 @@ contract InkGridMine {
     // -------------------------------------------------------------------------
 
     function _openRound() internal {
-        roundId += 1;
+        (roundId, closesAt,) = currentWindow();
+        playedRounds.push(roundId);
         uint256 id = roundId;
         roundOpen = true;
         startBlock = block.number;
-        endBlock = block.number + roundBlocks;
-        closesAt = block.timestamp + roundBlocks;
+        endBlock = block.number + (closesAt - block.timestamp);
         roundBeacon[id] = _beacon(closesAt);
         emit RoundOpened(id, startBlock, endBlock);
     }
@@ -863,13 +878,14 @@ contract InkGridMine {
         if (end < winners.length) return;
         settling = false;
         roundOpen = false;
+        idleSince = block.timestamp;
         roundSettled[id] = true;
         emit RoundSettled(id, winningTile, motherlodeHitOf[id], q.minerReward, q.motherGem, q.motherHkt, q.protocol);
         _maybeOpenJackpotDraw();
     }
 
     function _earnPower(uint256 id, address miner) internal {
-        uint256 sequence = id - voidedRounds;
+        uint256 sequence = playedRounds.length - voidedRounds;
         uint256 last = lastPlayedSequence[miner];
         uint256 streak = streakOf[miner];
         if (last == 0) {

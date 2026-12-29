@@ -14,7 +14,7 @@ if (push) run(process.execPath,["scripts/sepolia.mjs","verify"],{stdio:["ignore"
 run(process.execPath,["scripts/build-static.mjs"],{env:{...process.env, INKMINE_ENV:"ink-sepolia",INKMINE_DIST:"dist-sepolia"}});
 const manifest = JSON.parse(fs.readFileSync(path.join(out,"deployments/ink-sepolia.json")));
 if (manifest.chainId!==763373 || manifest.allowLocalMiner || !manifest.mock || (push && !manifest.ready)) throw Error("Check Ink Sepolia deployment first.");
-const assets = ["index.html","styles.css","app.js","quicknet.js","config.json","deployments/ink-sepolia.json","abi/InkGridMine.json","vendor/ethers.umd.min.js",
+const assets = ["index.html","styles.css","app.js","quicknet.js","config.json","deployments/legacy.json","deployments/ink-sepolia.json","abi/InkGridMine.json","assets/usdc.svg","vendor/ethers.umd.min.js",
   ...["eth-icon","favicon","gem-icon","hkt-icon","inkmine-icon","quotron-icon","usdc-icon"].map(s=>"assets/"+s+".png")];
 const items=assets.map(name=>{
   const file=path.join(out,name);
