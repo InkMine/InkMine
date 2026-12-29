@@ -1,6 +1,6 @@
-import { fetchProof, beaconTime, beaconURL } from "./quicknet.mjs";
-const ANVIL_KEY = "0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d";
+import { fetchProof, beaconTime, beaconURL } from "./quicknet.js";
 const LOCAL_CHAIN_ID = 31337n;
+const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
 const INK_SEPOLIA_CHAIN_ID = 763373n;
 const USDC_DECIMALS = 6;
 const USDC_ABI = [
@@ -326,8 +326,9 @@ async function loadRuntimeConfig() {
     const res = await fetch("./config.json", { cache: "no-store" });
     if (res.ok) return await res.json();
   } catch {
-    // Fall through to the local default.
+    // A missing public configuration must not fall through to a local wallet.
   }
+  if (!loopback) return { environment:"ink-sepolia", deploymentFile:"./deployments/ink-sepolia.json", allowLocalMiner:false, chainId:763373 };
   return {
     environment: "local",
     deploymentFile: "./deployments/local.json",
@@ -343,6 +344,8 @@ function assertPlayableDeployment(deployment) {
   if (!deployment || deployment.ready === false || !deployment.mine) {
     throw new Error("This frontend is not pointed at a live deployment yet");
   }
+  if (!loopback && (BigInt(deployment.chainId) !== INK_SEPOLIA_CHAIN_ID || deployment.allowLocalMiner))
+    throw Error("Public builds only support Ink Sepolia");
   if (![LOCAL_CHAIN_ID, INK_SEPOLIA_CHAIN_ID].includes(BigInt(deployment.chainId))) {
     throw new Error("Only local and Ink Sepolia deployments are enabled");
   }
@@ -358,6 +361,8 @@ async function connectLocal(deployment) {
   const provider = new ethers.JsonRpcProvider(deployment.rpcUrl);
   if ((await provider.getNetwork()).chainId !== LOCAL_CHAIN_ID) throw new Error("Local RPC chain mismatch");
   await provider.getBlockNumber();
+  if (!loopback) throw Error("Local wallet disabled");
+  const { ANVIL_KEY } = await import("./anvil-local.mjs");
   const wallet = new ethers.Wallet(ANVIL_KEY, provider);
   const mine = new ethers.Contract(deployment.mine, abi, wallet);
   const vault = new ethers.Contract(
@@ -1112,7 +1117,7 @@ const local = deployment.environment === "local";
 set("footerNote", local ? "Local test assets" : "Ink Sepolia · Test assets");
 async function boot() {
   if (!deployment.mine || deployment.ready === false) {
-    banner(local ? "Local mine offline. You can still select tiles." : "Ink Sepolia deployment pending.");
+    banner(local ? "Local mine offline. You can still select tiles." : "Ink Sepolia preview · Contracts pending. Explore the guide and board without connecting a wallet.");
     return;
   }
   try {
