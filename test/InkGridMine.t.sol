@@ -170,63 +170,47 @@ contract InkGridMineTest is Test {
         assertEq(token.balanceOf(address(mine)), poolBefore);
     }
 
-    function test_splitTilePaysProRata() public {
-        bytes32 splitSecret = _grindSecret(secret, true, false, false);
-        _commit(splitSecret);
-        uint8 win = _previewWinningTile(splitSecret);
-        assertFalse(_predictedSolo(win));
+    function test_winningTilePaysProRata() public {
+        uint8 win = _previewWinningTile(secret);
 
         vm.prank(alice);
         mine.deploy{value: 1 ether}(_tiles(win));
         vm.prank(bob);
         mine.deploy{value: 3 ether}(_tiles(win));
-        _closeAndReveal(splitSecret);
+        _closeAndReveal(secret);
 
         uint256 aliceU = mine.unrefinedOf(alice);
         uint256 bobU = mine.unrefinedOf(bob);
         assertGt(aliceU, 0);
+        assertGt(bobU, 0);
         assertEq(aliceU + bobU, _totalUnrefinedNow());
         assertApproxEqAbs(bobU, aliceU * 3, 3);
-        assertFalse(mine.isSoloTile(1, win));
+        // ETH refunds stay per miner even when token rewards are shared.
+        assertEq(mine.ethClaimable(alice), 0.99 ether);
+        assertEq(mine.ethClaimable(bob), 2.97 ether);
     }
 
-    function test_soloTilePaysOneMiner() public {
-        bytes32 soloSecret = _grindSecret(secret, false, true, false);
-        _commit(soloSecret);
-        uint8 win = _previewWinningTile(soloSecret);
-        assertTrue(_predictedSolo(win));
+    function test_motherlodePaysWinningTileProRata() public {
+        bytes32 hitSecret = _grindMotherlode(secret, true);
+        _commit(hitSecret);
+        uint8 win = _previewWinningTile(hitSecret);
 
         vm.prank(alice);
         mine.deploy{value: 1 ether}(_tiles(win));
         vm.prank(bob);
-        mine.deploy{value: 3 ether}(_tiles(win));
-        _closeAndReveal(soloSecret);
+        mine.deploy{value: 1 ether}(_tiles(win));
+        _closeAndReveal(hitSecret);
 
-        address winner = mine.soloWinnerOf(1);
-        assertTrue(winner == alice || winner == bob);
-        address loser = winner == alice ? bob : alice;
-        assertEq(mine.unrefinedOf(winner), _totalUnrefinedNow());
-        assertEq(mine.unrefinedOf(loser), 0);
-        assertEq(mine.ethClaimable(alice), 0.99 ether);
-        assertEq(mine.ethClaimable(bob), 2.97 ether);
-        assertTrue(mine.isSoloTile(1, win));
-    }
-
-    function test_soloSplitLayoutVisibleBeforeDeploy() public {
-        vm.prank(alice);
-        mine.deploy{value: 1 ether}(_tiles(0));
-        uint256 mask = mine.currentSoloMask();
-        uint256 soloCount;
-        for (uint8 i = 0; i < 25; i++) {
-            if ((mask & (1 << i)) != 0) soloCount++;
-            assertEq(mine.isSoloTile(1, i), (mask & (1 << i)) != 0);
-        }
-        assertEq(soloCount, 10);
-        assertEq(mask, _predictSoloMask(1));
+        assertTrue(mine.motherlodeHitOf(1));
+        uint256 aliceU = mine.unrefinedOf(alice);
+        uint256 bobU = mine.unrefinedOf(bob);
+        assertGt(aliceU, 0);
+        assertApproxEqAbs(aliceU, bobU, 3);
+        assertEq(aliceU + bobU, _totalUnrefinedNow());
     }
 
     function test_motherlodeHitPaysPot() public {
-        bytes32 hitSecret = _grindSecret(secret, false, false, true);
+        bytes32 hitSecret = _grindMotherlode(secret, true);
         _commit(hitSecret);
 
         uint256 poolBefore = mine.rewardPool();
@@ -244,7 +228,7 @@ contract InkGridMineTest is Test {
     }
 
     function test_motherlodeMissAccumulates() public {
-        bytes32 missSecret = _grindSecret(secret, false, false, false);
+        bytes32 missSecret = _grindMotherlode(secret, false);
         _commit(missSecret);
 
         uint256 poolBefore = mine.rewardPool();
@@ -262,15 +246,13 @@ contract InkGridMineTest is Test {
     }
 
     function test_refiningFeeRedistributed() public {
-        bytes32 splitSecret = _grindSecret(secret, true, false, false);
-        _commit(splitSecret);
-        uint8 win = _previewWinningTile(splitSecret);
+        uint8 win = _previewWinningTile(secret);
 
         vm.prank(alice);
         mine.deploy{value: 1 ether}(_tiles(win));
         vm.prank(bob);
         mine.deploy{value: 1 ether}(_tiles(win));
-        _closeAndReveal(splitSecret);
+        _closeAndReveal(secret);
 
         uint256 aliceU = mine.unrefinedOf(alice);
         uint256 bobBefore = mine.unrefinedOf(bob);
@@ -341,14 +323,28 @@ contract InkGridMineTest is Test {
         assertEq(mine.pendingHktEth(), 0.01 ether);
         mine.executeBuys();
         assertEq(mine.hktClaimable(alice) + mine.hktClaimable(bob), 10 ether);
+        assertEq(mine.hktClaimable(alice), 10 ether);
+        assertEq(mine.hktClaimable(bob), 0);
+    }
 
-        if (mine.isSoloTile(1, win)) {
-            address winner = mine.soloWinnerOf(1);
-            assertEq(mine.hktClaimable(winner), 10 ether);
-        } else {
-            assertEq(mine.hktClaimable(alice), 10 ether);
-            assertEq(mine.hktClaimable(bob), 0);
-        }
+    function test_hktPaysWinningTileProRata() public {
+        uint8 win = _previewWinningTile(secret);
+        uint8 lose = win == 0 ? 1 : 0;
+        vm.prank(alice);
+        mine.deploy{value: 1 ether}(_tiles(win));
+        vm.prank(bob);
+        mine.deploy{value: 3 ether}(_tiles(win));
+        vm.prank(carol);
+        mine.deploy{value: 1 ether}(_tiles(lose));
+        _closeAndReveal(secret);
+        mine.executeBuys();
+
+        uint256 aliceH = mine.hktClaimable(alice);
+        uint256 bobH = mine.hktClaimable(bob);
+        assertEq(mine.hktClaimable(carol), 0);
+        assertGt(aliceH, 0);
+        assertApproxEqAbs(bobH, aliceH * 3, 3);
+        assertEq(aliceH + bobH, 10 ether);
     }
 
     function test_wiredJackpotFillAndDraw() public {
@@ -520,49 +516,12 @@ contract InkGridMineTest is Test {
         return uint256(keccak256(abi.encode(s, futureHash, mine.MOTHERLODE_DOMAIN()))) % 500 == 0;
     }
 
-    function _grindSecret(bytes32 start, bool wantSplitWin, bool wantSoloWin, bool wantMotherlode)
-        internal
-        returns (bytes32)
-    {
+    function _grindMotherlode(bytes32 start, bool wantHit) internal returns (bytes32) {
         for (uint256 i = 0; i < 20_000; i++) {
             bytes32 candidate = i == 0 ? start : keccak256(abi.encode(start, i));
-            uint8 win = _previewWinningTile(candidate);
-            bool solo = _predictedSolo(win);
-            bool hit = _previewMotherlode(candidate);
-            if (wantSplitWin && solo) continue;
-            if (wantSoloWin && !solo) continue;
-            if (wantMotherlode && !hit) continue;
-            if (!wantMotherlode && hit && !wantSplitWin && !wantSoloWin) continue;
-            return candidate;
+            if (_previewMotherlode(candidate) == wantHit) return candidate;
         }
         revert("grind failed");
-    }
-
-    function _predictedSolo(uint8 tile) internal view returns (bool) {
-        uint256 id = mine.roundOpen() ? mine.roundId() : mine.roundId() + 1;
-        return (_predictSoloMask(id) & (1 << tile)) != 0;
-    }
-
-    function _predictSoloMask(uint256 id) internal view returns (uint256) {
-        uint8[25] memory idx;
-        for (uint8 i = 0; i < 25; i++) {
-            idx[i] = i;
-        }
-        uint256 seed = uint256(
-            keccak256(
-                abi.encode(block.prevrandao, blockhash(vm.getBlockNumber() - 1), id, mine.SOLO_LAYOUT_DOMAIN())
-            )
-        );
-        for (uint256 i = 24; i > 0; i--) {
-            seed = uint256(keccak256(abi.encode(seed, i)));
-            uint256 j = seed % (i + 1);
-            (idx[i], idx[j]) = (idx[j], idx[i]);
-        }
-        uint256 mask;
-        for (uint256 k = 0; k < 10; k++) {
-            mask |= (1 << idx[k]);
-        }
-        return mask;
     }
 
     function _totalUnrefinedNow() internal view returns (uint256) {

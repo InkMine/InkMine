@@ -9,10 +9,8 @@ This repository is a **local playable build**. It does **not** deploy to Ink, la
 - 25 tiles. One winning tile per round, uniform 1/25, independent of stake.
 - About 60 seconds per round, configured as a block count (`roundBlocks`, default 20 locally).
 - Deploy native ETH on one or more tiles. One deploy puts the same amount on each selected tile.
-- 10 solo tiles and 15 split tiles, reshuffled each round and visible before deploy.
-  - Split: tile reward is pro-rata by ETH on the tile.
-  - Solo: one miner on that tile receives the whole tile reward, chance proportional to ETH on that tile.
-- ETH settlement is fee-return, not losers-pay-winners.
+- All 25 tiles use the same split rule. On the winning tile, the round token reward, motherlode payout, and HKT reward are shared pro-rata by each miner's deploy on that tile.
+- ETH settlement is fee-return, not losers-pay-winners. ETH refunds stay per miner.
 
 ## Fee waterfall
 
@@ -86,7 +84,7 @@ Needs [Foundry](https://getfoundry.sh) and Node 20+.
 forge test
 ```
 
-Tests cover refunds, fee split accounting, emission, solo/split, motherlode, refining, commit-reveal, timeout refund, HKT reward accounting, and WIRED jackpot fill/draw. They use mock HKT, mock WIRED, a mock swap, and a local game token. They do not call mainnet.
+Tests cover refunds, fee split accounting, emission, winning-tile pro-rata rewards, motherlode, refining, commit-reveal, timeout refund, HKT reward accounting, and WIRED jackpot fill/draw. They use mock HKT, mock WIRED, a mock swap, and a local game token. They do not call mainnet.
 
 ## Run the frontend locally
 
@@ -117,7 +115,7 @@ The local miner button uses Anvil account #1. That key is public and only for th
 
 - Round opens on the first deploy after a keeper commitment.
 - ETH refunds, HKT, and admin fees use pull claims.
-- Solo/split applies to game-token, motherlode, and HKT rewards. ETH refunds stay individual.
+- Winning-tile game-token, motherlode, and HKT rewards are shared pro-rata. ETH refunds stay individual.
 - If the winning tile is empty, that round's tile emission stays in the pool and the HKT ETH slice carries to the next round with winners.
 - If nobody is left with unrefined tokens, the last claimer receives the 10% instead of leaving it stuck.
 - Buybacks burn by sending purchased game tokens to `0xdead`.

@@ -4,30 +4,41 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>InkGrid</title>
-    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><rect width='16' height='16' fill='%2312140f'/><rect x='2' y='2' width='5' height='5' fill='%23c9a227'/><rect x='9' y='2' width='5' height='5' fill='%236d7f8c'/><rect x='2' y='9' width='5' height='5' fill='%236d7f8c'/><rect x='9' y='9' width='5' height='5' fill='%23d7f27a'/></svg>" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&display=swap" rel="stylesheet" />
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%230b0c0e'/><polygon points='16,4 27,10 27,22 16,28 5,22 5,10' fill='none' stroke='%23f4f1ea' stroke-width='1.6'/><circle cx='16' cy='16' r='3.2' fill='%23d7c39a'/></svg>" />
     <link rel="stylesheet" href="./styles.css" />
   </head>
   <body>
+    <div class="bg-grid" aria-hidden="true"></div>
+
     <header class="top">
-      <div>
-        <p class="eyebrow">Local v1 · not deployed</p>
-        <h1 id="gameName">InkGrid</h1>
-        <p class="sub">5×5 fee-return mining. One tile wins. Losing tiles still refund most of the ETH.</p>
+      <div class="brand">
+        <div class="mark" aria-hidden="true">
+          <span></span><span></span><span></span>
+          <span></span><span></span><span></span>
+          <span></span><span></span><span></span>
+        </div>
+        <div>
+          <p class="eyebrow">Local v1 · not deployed</p>
+          <h1 id="gameName">InkGrid</h1>
+        </div>
       </div>
       <div class="wallet">
         <div id="modeBadge" class="badge">mock</div>
-        <button id="connectBtn" type="button">Use local miner</button>
+        <button id="connectBtn" type="button">Local miner</button>
         <p id="accountLine" class="muted">No account</p>
       </div>
     </header>
 
     <main>
-      <section class="status-row">
+      <section class="hud">
         <article>
           <span>Round</span>
           <strong id="roundId">—</strong>
         </article>
-        <article>
+        <article class="hud-status">
           <span>Status</span>
           <strong id="roundStatus">Idle</strong>
         </article>
@@ -39,29 +50,51 @@
           <span>Winning tile</span>
           <strong id="winningTile">—</strong>
         </article>
+        <article>
+          <span>Motherlode</span>
+          <strong id="motherlodeHud">0</strong>
+        </article>
       </section>
 
       <section class="layout">
         <div class="board-wrap">
           <div class="board-head">
-            <h2>Grid</h2>
-            <p class="muted">Gold = solo (one miner). Slate = split (pro-rata). Pick tiles, then deploy the same ETH on each.</p>
+            <div>
+              <h2>Mine board</h2>
+              <p class="muted">25 tiles. One winner. Every tile pays the same split: rewards follow ETH on the winning tile.</p>
+            </div>
+            <p class="board-note">Fee-return · 99% win · 89.1% lose</p>
           </div>
           <div id="grid" class="grid"></div>
-          <div class="deploy-bar">
+          <div class="deploy-dock">
             <label>
               ETH per tile
               <input id="amountPerTile" type="number" min="0" step="0.001" value="0.01" />
             </label>
-            <button id="selectAllBtn" type="button">Cover all</button>
-            <button id="clearBtn" type="button">Clear</button>
-            <button id="deployBtn" type="button" class="primary">Deploy</button>
+            <div class="deploy-actions">
+              <button id="selectAllBtn" type="button">Cover all</button>
+              <button id="clearBtn" type="button">Clear</button>
+              <button id="deployBtn" type="button" class="primary">Deploy</button>
+            </div>
+            <p id="deployHint" class="muted">Selected 0 tiles · 0 ETH</p>
           </div>
-          <p id="deployHint" class="muted">Selected 0 tiles · 0 ETH</p>
         </div>
 
         <aside class="side">
+          <article class="card jackpot-card">
+            <div class="card-kicker">Grand prize</div>
+            <h2>WIRED jackpot</h2>
+            <div class="jackpot-figure">
+              <strong id="jackpotBal">0</strong>
+              <span>/ 1 WIRED</span>
+            </div>
+            <div class="meter"><div id="jackpotFill"></div></div>
+            <p class="muted" id="jackpotMeta">Tickets come only from play. Weight favors streak and fewer tiles.</p>
+            <p id="jackpotWinner" class="muted"></p>
+          </article>
+
           <article class="card">
+            <div class="card-kicker">Wallet</div>
             <h2>Your claims</h2>
             <dl>
               <div><dt>ETH refund</dt><dd id="ethClaim">0</dd></div>
@@ -78,14 +111,7 @@
           </article>
 
           <article class="card">
-            <h2>WIRED jackpot</h2>
-            <div class="meter"><div id="jackpotFill"></div></div>
-            <p><strong id="jackpotBal">0</strong> / 1 WIRED</p>
-            <p class="muted" id="jackpotMeta">Tickets come only from play. Weight favors streak and fewer tiles.</p>
-            <p id="jackpotWinner" class="muted"></p>
-          </article>
-
-          <article class="card">
+            <div class="card-kicker">Emission</div>
             <h2>Round pots</h2>
             <dl>
               <div><dt>Reward pool</dt><dd id="rewardPool">0</dd></div>

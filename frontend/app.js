@@ -18,15 +18,14 @@ function fmt(n, digits = 4) {
   return x.toLocaleString(undefined, { maximumFractionDigits: digits });
 }
 
-function renderGrid(tiles, soloMask, winning) {
+function renderGrid(tiles, winning) {
   const grid = $("grid");
   grid.innerHTML = "";
   for (let i = 0; i < 25; i++) {
     const btn = document.createElement("button");
-    const solo = (BigInt(soloMask) & (1n << BigInt(i))) !== 0n;
-    btn.className = `tile ${solo ? "solo" : "split"} ${selected.has(i) ? "picked" : ""} ${winning === i ? "won" : ""}`;
+    btn.className = `tile ${selected.has(i) ? "picked" : ""} ${winning === i ? "won" : ""}`;
     btn.type = "button";
-    btn.innerHTML = `<span>#${i}</span><small>${solo ? "SOLO" : "SPLIT"}</small><small>${fmt(tiles[i] || 0, 3)} ETH</small>`;
+    btn.innerHTML = `<div class="hex"><span class="tile-id">#${String(i).padStart(2, "0")}</span><span class="tile-amt">${fmt(tiles[i] || 0, 3)} <small>ETH</small></span></div>`;
     btn.onclick = () => {
       if (selected.has(i)) selected.delete(i);
       else selected.add(i);
@@ -51,6 +50,7 @@ function render() {
   $("streak").textContent = state.streak;
   $("rewardPool").textContent = fmt(state.rewardPool, 2);
   $("motherlode").textContent = fmt(state.motherlode, 4);
+  $("motherlodeHud").textContent = fmt(state.motherlode, 4);
   $("motherlodeHit").textContent = state.motherlodeHit;
   $("jackpotBal").textContent = fmt(state.jackpotBal, 4);
   $("jackpotFill").style.width = `${Math.min(100, Number(state.jackpotBal) * 100)}%`;
@@ -59,7 +59,7 @@ function render() {
   $("accountLine").textContent = state.account || "No account";
   const per = Number($("amountPerTile").value || 0);
   $("deployHint").textContent = `Selected ${selected.size} tiles · ${fmt(per * selected.size, 4)} ETH`;
-  renderGrid(state.tiles, state.soloMask, state.winningIndex);
+  renderGrid(state.tiles, state.winningIndex);
 }
 
 async function loadDeployment() {
@@ -74,11 +74,9 @@ async function loadDeployment() {
 
 function mockState() {
   if (!mockState.mem) {
-    const soloMask = 0b1010101010101010101010101n & ((1n << 25n) - 1n);
     mockState.mem = {
       roundId: 1,
       end: Date.now() + 60000,
-      soloMask,
       tiles: Array(25).fill(0),
       ethClaim: 0,
       unrefined: 0,
@@ -102,7 +100,6 @@ async function refreshMock() {
   if (leftMs === 0 && m.winningIndex < 0) {
     m.winningIndex = Math.floor(Math.random() * 25);
     m.lastWin = String(m.winningIndex);
-    const solo = (m.soloMask & (1n << BigInt(m.winningIndex))) !== 0n;
     let payout = m.rewardPool / 60000;
     m.rewardPool -= payout + payout / 5;
     m.motherlode += payout / 5;
@@ -116,7 +113,7 @@ async function refreshMock() {
       const amt = m.tiles[i];
       if (!amt) continue;
       m.ethClaim += i === m.winningIndex ? amt * 0.99 : amt * 0.891;
-      if (i !== m.winningIndex) m.jackpotBal += amt * 0.01 * 100 / 1; // mock fill units
+      if (i !== m.winningIndex) m.jackpotBal += amt * 0.01 * 100;
     }
     if (m.tiles[m.winningIndex] > 0) m.unrefined += payout;
     m.hktClaim += 0.01;
@@ -142,7 +139,6 @@ async function refreshMock() {
     winningTile: m.lastWin,
     winningIndex: m.winningIndex,
     tiles: m.tiles,
-    soloMask: m.soloMask,
     ethClaim: m.ethClaim,
     unrefined: m.unrefined,
     hktClaim: m.hktClaim,
@@ -175,13 +171,12 @@ async function refreshChain() {
   const { ethers, provider, wallet, mine, vault, deployment } = chain;
   const account = wallet.address;
   const [
-    roundId, roundOpen, endBlock, soloMask, rewardPool, motherlode, ethClaim, unrefined, hktClaim, streak,
+    roundId, roundOpen, endBlock, rewardPool, motherlode, ethClaim, unrefined, hktClaim, streak,
     settled, winning, motherHit, jackpotOpen, lastWinner, block,
   ] = await Promise.all([
     mine.roundId(),
     mine.roundOpen(),
     mine.endBlock(),
-    mine.roundId().then(async (id) => (id === 0n ? 0n : mine.soloMask(id))),
     mine.rewardPool(),
     mine.motherlodePot(),
     mine.ethClaimable(account),
@@ -213,7 +208,6 @@ async function refreshChain() {
     winningTile: settled ? String(winning) : "—",
     winningIndex: settled ? winning : -1,
     tiles,
-    soloMask,
     ethClaim: ethers.formatEther(ethClaim),
     unrefined: ethers.formatEther(unrefined),
     hktClaim: ethers.formatEther(hktClaim),
@@ -268,9 +262,7 @@ async function claim(kind) {
   const m = mockState();
   if (kind === "eth") m.ethClaim = 0;
   if (kind === "hkt") m.hktClaim = 0;
-  if (kind === "token") {
-    m.unrefined = 0;
-  }
+  if (kind === "token") m.unrefined = 0;
   toast("Mock claim");
   await refreshMock();
 }

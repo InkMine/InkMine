@@ -12,8 +12,6 @@ library InkGridConfig {
     address internal constant WIRED_INK = 0xC7d264d906B488ef6660005af5450c979F58006c;
 
     uint256 internal constant TILE_COUNT = 25;
-    uint256 internal constant SOLO_TILE_COUNT = 10;
-    uint256 internal constant SPLIT_TILE_COUNT = 15;
 
     uint256 internal constant BPS = 10_000;
     uint256 internal constant ADMIN_FEE_BPS = 100; // 1% of every deploy

@@ -12,6 +12,8 @@ interface IERC20Mine {
 
 /// @title InkGridMine
 /// @notice Local v1 mine: 5x5 fee-return rounds, reserved-pool emission, HKT slice, WIRED jackpot.
+/// Winning-tile token, motherlode, and HKT rewards are shared pro-rata by deploy on that tile.
+/// ETH refunds stay per miner. This is fee-return, not a losers-pay-winners pot.
 /// @dev Commit-reveal randomness is not VRF. The keeper who knows the secret can grind block hashes
 ///      only in the weak sense that a block hash is unknown until mined; miners must trust that the
 ///      keeper committed before deploys and that the future block hash is not colluded with the keeper.
@@ -24,8 +26,6 @@ contract InkGridMine {
 
     bytes32 public constant TILE_DOMAIN = keccak256("INKGRID_TILE");
     bytes32 public constant MOTHERLODE_DOMAIN = keccak256("INKGRID_MOTHERLODE");
-    bytes32 public constant SOLO_DOMAIN = keccak256("INKGRID_SOLO_WINNER");
-    bytes32 public constant SOLO_LAYOUT_DOMAIN = keccak256("INKGRID_SOLO_LAYOUT");
     bytes32 public constant JACKPOT_DOMAIN = keccak256("INKGRID_JACKPOT");
 
     IERC20Mine public immutable gameToken;
@@ -70,13 +70,11 @@ contract InkGridMine {
     address public lastJackpotWinner;
     uint256 public lastJackpotPaid;
 
-    mapping(uint256 => uint256) public soloMask;
     mapping(uint256 => uint256) public roundDeployed;
     mapping(uint256 => uint8) public winningTileOf;
     mapping(uint256 => bool) public roundSettled;
     mapping(uint256 => bool) public roundVoided;
     mapping(uint256 => bool) public motherlodeHitOf;
-    mapping(uint256 => address) public soloWinnerOf;
     mapping(uint256 => uint256) public roundHktEth;
     mapping(uint256 => bool) public roundHktAllocated;
     mapping(uint256 => uint256) public tileTotal;
@@ -109,7 +107,7 @@ contract InkGridMine {
     event RoundBlocksUpdated(uint256 roundBlocks);
     event TileCommitted(uint256 indexed nextRoundId, bytes32 commitment);
     event JackpotCommitted(bytes32 commitment);
-    event RoundOpened(uint256 indexed roundId, uint256 startBlock, uint256 endBlock, uint256 soloMask);
+    event RoundOpened(uint256 indexed roundId, uint256 startBlock, uint256 endBlock);
     event Deployed(uint256 indexed roundId, address indexed miner, uint256 amountPerTile, uint8[] tiles);
     event RoundSettled(
         uint256 indexed roundId,
@@ -309,7 +307,7 @@ contract InkGridMine {
         bool motherlodeHit =
             uint256(keccak256(abi.encode(secret, futureHash, MOTHERLODE_DOMAIN))) % InkGridConfig.MOTHERLODE_MODULUS == 0;
 
-        _settle(secret, futureHash, winningTile, motherlodeHit);
+        _settle(winningTile, motherlodeHit);
     }
 
     function voidRound() external nonReentrant {
@@ -446,10 +444,6 @@ contract InkGridMine {
         return (unrefinedShares[miner] * unrefinedIndex) / 1 ether;
     }
 
-    function isSoloTile(uint256 id, uint8 tile) public view returns (bool) {
-        return (soloMask[id] & (1 << tile)) != 0;
-    }
-
     function tileMinerCount(uint256 id, uint8 tile) external view returns (uint256) {
         return tileMiners[id][tile].length;
     }
@@ -464,10 +458,6 @@ contract InkGridMine {
 
     function wiredJackpotBalance() public view returns (uint256) {
         return prizeVault.wiredBalance();
-    }
-
-    function currentSoloMask() external view returns (uint256) {
-        return soloMask[roundId];
     }
 
     function getTileTotals(uint256 id) external view returns (uint256[25] memory totals) {
@@ -487,31 +477,10 @@ contract InkGridMine {
         roundOpen = true;
         startBlock = block.number;
         endBlock = block.number + roundBlocks;
-        _assignSoloTiles(id);
-        emit RoundOpened(id, startBlock, endBlock, soloMask[id]);
+        emit RoundOpened(id, startBlock, endBlock);
     }
 
-    function _assignSoloTiles(uint256 id) internal {
-        uint8[25] memory idx;
-        for (uint8 i = 0; i < 25; i++) {
-            idx[i] = i;
-        }
-        uint256 seed = uint256(
-            keccak256(abi.encode(block.prevrandao, blockhash(block.number - 1), id, SOLO_LAYOUT_DOMAIN))
-        );
-        for (uint256 i = 24; i > 0; i--) {
-            seed = uint256(keccak256(abi.encode(seed, i)));
-            uint256 j = seed % (i + 1);
-            (idx[i], idx[j]) = (idx[j], idx[i]);
-        }
-        uint256 mask;
-        for (uint256 k = 0; k < InkGridConfig.SOLO_TILE_COUNT; k++) {
-            mask |= (1 << idx[k]);
-        }
-        soloMask[id] = mask;
-    }
-
-    function _settle(bytes32 secret, bytes32 futureHash, uint8 winningTile, bool motherlodeHit) internal {
+    function _settle(uint8 winningTile, bool motherlodeHit) internal {
         uint256 id = roundId;
         winningTileOf[id] = winningTile;
         motherlodeHitOf[id] = motherlodeHit;
@@ -585,17 +554,13 @@ contract InkGridMine {
 
         if (winTileTotal > 0 && roundReward > 0) {
             rewardPool -= roundReward;
-            _payTileReward(id, winningTile, roundReward, secret, futureHash);
+            _payTileReward(id, winningTile, roundReward);
         }
 
         if (motherlodeHit && winTileTotal > 0 && motherlodePot > 0) {
             motherlodePaid = motherlodePot;
             motherlodePot = 0;
-            _payTileReward(id, winningTile, motherlodePaid, secret, futureHash);
-        }
-
-        if (winTileTotal > 0 && isSoloTile(id, winningTile)) {
-            soloWinnerOf[id] = _pickSoloWinner(id, winningTile, secret, futureHash);
+            _payTileReward(id, winningTile, motherlodePaid);
         }
 
         roundOpen = false;
@@ -606,17 +571,10 @@ contract InkGridMine {
         _maybeOpenJackpotDraw();
     }
 
-    function _payTileReward(uint256 id, uint8 tile, uint256 reward, bytes32 secret, bytes32 futureHash) internal {
+    function _payTileReward(uint256 id, uint8 tile, uint256 reward) internal {
         if (reward == 0) return;
         uint256 total = tileDeployed[id][tile];
         if (total == 0) return;
-
-        if (isSoloTile(id, tile)) {
-            address winner = _pickSoloWinner(id, tile, secret, futureHash);
-            soloWinnerOf[id] = winner;
-            _addUnrefined(winner, reward);
-            return;
-        }
 
         address[] storage miners = tileMiners[id][tile];
         uint256 paid;
@@ -631,23 +589,6 @@ contract InkGridMine {
             }
             if (share > 0) _addUnrefined(miner, share);
         }
-    }
-
-    function _pickSoloWinner(uint256 id, uint8 tile, bytes32 secret, bytes32 futureHash)
-        internal
-        view
-        returns (address)
-    {
-        uint256 total = tileDeployed[id][tile];
-        uint256 entropy = uint256(keccak256(abi.encode(secret, futureHash, SOLO_DOMAIN, id, tile)));
-        uint256 pick = entropy % total;
-        address[] storage miners = tileMiners[id][tile];
-        for (uint256 i = 0; i < miners.length; i++) {
-            uint256 stake = minerTileDeploy[id][miners[i]][tile];
-            if (pick < stake) return miners[i];
-            pick -= stake;
-        }
-        return miners[miners.length - 1];
     }
 
     function _updateStreakAndTickets(uint256 id, address miner) internal {
@@ -745,15 +686,6 @@ contract InkGridMine {
         uint8 tile = winningTileOf[id];
         uint256 total = tileDeployed[id][tile];
         if (total == 0) return;
-
-        if (isSoloTile(id, tile)) {
-            address winner = soloWinnerOf[id];
-            if (winner == address(0)) {
-                winner = tileMiners[id][tile][0];
-            }
-            hktClaimable[winner] += amount;
-            return;
-        }
 
         address[] storage miners = tileMiners[id][tile];
         uint256 paid;
