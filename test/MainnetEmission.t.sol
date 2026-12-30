@@ -23,7 +23,7 @@ contract Wiring {
 
 contract EmissionHarness is InkMainnetMine {
     constructor(address token, address vault, address adapter)
-        InkMainnetMine(token, vault, adapter, msg.sender, address(2), address(3), 1) {}
+        InkMainnetMine(token, vault, adapter, address(0xA11CE), address(2), address(3), 1) {}
 
     function settleForTest(uint8 tile, bool hit) external {
         _settle(tile, hit);
@@ -64,6 +64,7 @@ contract MainnetEmissionTest is Test {
         vault.setMine(address(m));
         gem.transfer(address(m), 90_000 ether);
         m.syncRewards();
+        vm.prank(m.owner());
         m.setPaused(false);
     }
 
@@ -104,16 +105,41 @@ contract MainnetEmissionTest is Test {
         assertEq(mother, 0.2 ether);
     }
 
-    function testRejectWrongChainAndEOAGovernance() public {
+    function testIndependentSingleSignerCanOpenAndPause() public {
+        address admin = makeAddr("single signer");
+        InkMainnetMine m = _candidate(admin);
+        assertEq(admin.code.length, 0);
+        assertEq(m.owner(), admin);
+        vault.setMine(address(m));
+        adapter.bind(address(m), address(gem));
+        gem.transfer(address(m), 90_000 ether);
+        m.syncRewards();
+        vm.expectRevert(InkGridMine.NotOwner.selector);
+        m.setPaused(false);
+        vm.prank(admin);
+        m.setPaused(false);
+        assertFalse(m.paused());
+        vm.prank(admin);
+        m.setPaused(true);
+        assertTrue(m.paused());
+    }
+
+    function testRejectInvalidOwnerAndWrongChain() public {
         vm.expectRevert(InkGridMine.BadValue.selector);
-        _candidate(address(12345));
-        vm.chainId(763373);
+        _candidate(address(0));
         vm.expectRevert(InkGridMine.BadValue.selector);
         _candidate(address(this));
+        vm.expectRevert(InkGridMine.BadValue.selector);
+        _candidate(address(2));
+        vm.expectRevert(InkGridMine.BadValue.selector);
+        _candidate(address(3));
+        vm.chainId(763373);
+        vm.expectRevert(InkGridMine.BadValue.selector);
+        _candidate(address(12345));
     }
 
     function testAllTranchesAndSingleWeiTail() public {
-        InkMainnetMine m = _candidate(address(this));
+        InkMainnetMine m = _candidate(address(0xA11CE));
         uint256 rounds;
         uint256[6] memory rates = [uint256(1.2 ether), 0.6 ether, 0.3 ether, 0.15 ether, 0.075 ether, 0.0375 ether];
         for (uint256 i; i < 6; ++i) {
@@ -155,8 +181,10 @@ contract MainnetEmissionTest is Test {
         assertEq(m.rewardPool(), 75_000 ether);
         assertEq(m.currentEmissionRate(), 0.6 ether);
         assertEq(m.motherlodePot() + m.totalUnrefined(), 1 ether);
+        vm.prank(m.owner());
         m.setPaused(true);
         vm.warp(block.timestamp + 30 days);
+        vm.prank(m.owner());
         m.setPaused(false);
         assertEq(m.currentEmissionRate(), 0.6 ether);
     }

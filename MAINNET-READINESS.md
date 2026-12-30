@@ -11,11 +11,11 @@ The [GEM draft](config/gem-draft.json) describes a possible production launch. T
 | Total supply | 100,000 GEM | 100% of issuance |
 | Initial liquidity allocation | 10,000 GEM | 10% of issuance |
 | Mining reserve | 90,000 GEM | 90% of issuance |
-| Opening target | 4 USDC per GEM | Price target pending pair and factory verification |
+| Opening target | 4 USDC per GEM | Target converted to HKT immediately before launch |
 | Implied fully diluted valuation | 400,000 USDC | 100,000 GEM × 4 USDC |
 | GEM side of the initial pool at target | 40,000 USDC | 10,000 GEM × 4 USDC |
 
-The 40,000 USDC figure values only the proposed GEM allocation. The quote asset, amount of paired capital, position range and lock terms remain open. The target does not guarantee a trade price. At Ink block 65,158,023 the read-only check allowed ETH, HKT and USDT0 and rejected direct USDC quotes. The launch fee was 0.0005 ETH before gas. Confirm the permitted pair, conversion rate and opening valuation controls before attempting to reproduce the target.
+The 40,000 USDC figure values only the proposed GEM allocation. The selected quote asset is HKT. Confirm the seed, position range and lock conditions before signing. The target does not guarantee a trade price. At Ink block 65,162,285 the read-only check allowed ETH, HKT and USDT0 and rejected direct USDC quotes. The launch fee was 0.0005 ETH before gas. Confirm the permitted pair, conversion rate and opening valuation controls before attempting to reproduce the target.
 
 The proposed **4% hook tax** is split as follows. Hookit encodes the shares in basis points of the hook tax, while the last column refers to the whole trade.
 
@@ -27,9 +27,22 @@ The proposed **4% hook tax** is split as follows. Hookit encodes the shares in b
 
 At Ink block 65,154,885 the read-only preview returned 500 bps. The [platform base fee](https://www.hookit.fun/docs) adds 1% to the hook, for a **5% combined rate**. Its 60% creator allocation adds 0.6% of turnover. Under the simulated configuration the creator was credited 7.8 on a 300 USDT0 buy, including 6 from the hook. Confirm the recipient and how fees are claimed before launch. The game protocol fee is independent.
 
-### USDT0 pricing rehearsal
+### GEM/HKT launch rehearsal
 
-A local fork of Ink at block 65,129,447 accepted the draft via [LaunchFactoryOpenV3](https://explorer.inkonchain.com/address/0x30889B9CFd9AdCDd1aF95EBA34EFce855ED55A97). It used a single GEM/USDT0 pool, tick spacing 60, an initial FDV of 400,000 USDT0, a simulated reserve recipient, the default hook, and no launch surcharge or developer buy. The 150 USDT0 budget left 120.058733 in the position. The tick-rounded opening price was 4.00816379 USDT0. Each test started from the same opening state.
+Use the [GEM/HKT test](test/HktRoute.t.sol) for this release. A single market takes the full LP allocation. Read `npm run check:ink` for the HKT spot reference and indicative FDV. For an HKT price of P USDC, the 4 USDC opening target uses 4 / P HKT per GEM and a total starting FDV of 400,000 / P HKT. Tick alignment moves the opening quote. HKT is volatile. The 150 USDC equivalent seed is an example, subject to approval, plus launch fee and gas. Never reuse historical amounts or rely on the spot reference alone when signing.
+
+| Fork block | HKT deposited | Initial USDC equivalent per GEM | QUOTRON to PrizeVault | GEM to sink |
+|---:|---:|---:|---:|---:|
+| 65,079,056 | 14,204.864484 | 4.015052 | 0.000066557648150870 | 0.222367238398183821 |
+| 65,129,447 | 15,265.278578 | 4.000192 | 0.000057666745267264 | 0.223194135793784974 |
+
+Each row models an independent local issuance, a dedicated owner EOA, a paused mine with 90,000 GEM funded, a 25 USDC round across all tiles, and settlement. The 24 USDC on losing tiles generates four swap budgets. The miner and Motherlode HKT routes use 0.24 and 0.12 USDC respectively. Buyback uses 0.96 USDC via HKT into GEM for the sink. Prize funding uses 0.24 USDC via HKT and native ETH into QUOTRON for PrizeVault. This last step needs no ETH deposit from the player. Network transactions still require gas. Either the GEM or QUOTRON leg can defer while the other succeeds. The tests check exact receipts, remaining liabilities, independent retry and zero repeat spending.
+
+The pool is simulated. Recheck the factory configuration, real GEM/HKT pool key, HKT value, minimum net outputs, creator routing and launch funding before issuing. The tests do not approve a production deployment.
+
+### Historical USDT0 pricing rehearsal
+
+A local fork of Ink at block 65,129,447 accepted an earlier USDT0 variant via [LaunchFactoryOpenV3](https://explorer.inkonchain.com/address/0x30889B9CFd9AdCDd1aF95EBA34EFce855ED55A97). It used a single GEM/USDT0 pool, tick spacing 60, an initial FDV of 400,000 USDT0, a simulated reserve recipient, the default hook, and no launch surcharge or developer buy. The 150 USDT0 budget left 120.058733 in the position. The tick-rounded opening price was 4.00816379 USDT0. Each test started from the same opening state.
 
 | Scenario | Observed result |
 |---|---|
@@ -39,9 +52,9 @@ A local fork of Ink at block 65,129,447 accepted the draft via [LaunchFactoryOpe
 | Sell 0.9 GEM per minute with no other trades | First sale 3.426671 USDT0, 34 full sales netted 116.169087, 35th rejected |
 | No quote seed or buyers | Same initial quote, first 0.9 GEM sale failed |
 
-The price is the marginal pool quote after hook processing. Internal module swaps move the price. Splitting orders, changing the seed or trading against other users changes the result. These scenarios exclude gas and routing costs. USDT0 is a separate asset from game USDC. The new candidate routes USDC through Slipstream for USDT0 before buying GEM. The contracts and quotes still require independent review.
+The price is the marginal pool quote after hook processing. Internal module swaps move the price. Splitting orders, changing the seed or trading against other users changes the result. These scenarios exclude gas and routing costs. USDT0 is a separate asset from game USDC. Only this alternative uses Slipstream before buying GEM. These market results do not predict the HKT pair. The contracts and quotes still require independent review.
 
-### Rounds with active trading
+### Historical USDT0 rounds with active trading
 
 The [active market tests](test/UsdtRoute.t.sol) start each scenario from the same pool and run 60 iterations. Each models a full grid of 25 tiles at 1 USDC per tile. The 24 losing tiles fund a 0.96 USDC buyback. The adapter swaps USDC for USDT0 and buys GEM for the burn address. An independent buyer spends the stated USDT0 amount, then the winner sells part or all of the ordinary 0.9 GEM after the claim fee. Trades use the deployed hook on a local Ink fork at block 65,129,447.
 
@@ -67,7 +80,7 @@ Each of the six budgets covers 15,000 GEM. [InkMainnetMine](src/candidate/InkMai
 | 60,000 | 0.075 | 0.0625 | 0.0125 | 200,000 |
 | 75,000 | 0.0375 | 0.03125 | 0.00625 | 400,000 |
 
-The 787,500 full rounds require 546.875 days of 60-second entry windows alone. Proof latency, settlement, empty windows, pauses and missed winning tiles extend this. There is no guaranteed dollar value. At 4 USDT0 per GEM a sole winner's ordinary third-stage 0.25 GEM becomes 0.225 GEM after the fee, worth 0.90 USDT0 before trading costs.
+The 787,500 full rounds require 546.875 days of 60-second entry windows alone. Proof latency, settlement, empty windows, pauses and missed winning tiles extend this. There is no guaranteed dollar value. At a 4 USDC equivalent per GEM a sole winner's ordinary third-stage 0.25 GEM becomes 0.225 GEM after the fee, worth 0.90 USDC before trading costs.
 
 - Empty windows and refunded rounds release zero. A missed winning tile consumes only the Motherlode share. Existing pot payouts do not consume the budget again.
 - A partial round is capped at the tranche remainder. Miners share five sixths rounded down. The rest enters Motherlode. A one-wei tail goes to the pot. A missed tile near a boundary can require several partial rounds. Sub-share dust stays in the reserve without rewinding the cumulative counter.
@@ -82,15 +95,15 @@ Live Sepolia V5 uses its original code and charges the full pending balance. Its
 
 ## Contracts and launch order
 
-1. Finish the product, economic and operational review before issuance. Confirm the actual seed minimum, role addresses, custody, governance signers, threshold and route. Complete the testnet rehearsal with the new claim rule.
+1. Finish the product, economic and operational review before issuance. Confirm the actual seed minimum, role addresses, custody, single owner control, offline recovery and route. Complete the testnet rehearsal with the new claim rule.
 2. On explicit approval, issue the fixed supply and create the market. Trading may begin immediately. Announce its status separately from mining. Reconcile genesis issuance, rounding burn, the locked position and the 90,000 GEM allocation. Use controlled custody until the mine address is verified.
 3. Deploy the [vault](src/PrizeVault.sol), [adapter](src/candidate/InkV4Adapter.sol) tied to the actual pool and paused candidate. It creates [AutoMiner](src/AutoMiner.sol), [BurnPool](src/BurnPool.sol), [QuicknetVerifier](src/drand/QuicknetVerifier.sol) and a read-only InkOpeningCheck. Round settlement, Stake, Refine, Power and the draw remain in the mine. RewardStreams is an internal library. Optional [diagnostics](src/InkMineDiagnostics.sol) observe state. No test registry, reset or faucet belongs in production.
-4. Verify the code and one-time bindings. Transfer the exact reserve and call `syncRewards()`. Every resume checks cumulative funding, both bindings, adapter GEM and separation of governance, keeper and fees. The checks cannot establish multisig membership, token provenance, price protection or liquidity adequacy.
+4. Verify the code and one-time bindings. Transfer the exact reserve and call `syncRewards()`. Every resume checks cumulative funding, both bindings, adapter GEM and separation of governance, keeper and fees. The checks cannot establish control of an address, token provenance, price protection or liquidity adequacy.
 5. Verify source, actual quotes, expiry, takeover, frontend and incident procedures before governance calls `setPaused(false)`. Continue servicing pending work and claims during maintenance. See [operator procedures](OPERATIONS.md).
 
 At blocks 65,079,056 and 65,129,447 the [USDT0 fork](test/UsdtRoute.t.sol) exercised simulated issuance, a governance stand-in, the full reserve, a 25 USDC play, Quicknet settlement, 0.9 GEM net to the sole miner, 0.1 GEM to the treasury and a 22.11 USDC refund. At the latter block 0.96 USDC bought about 0.2277 GEM for the sink after a failed minimum and successful retry. Tests also exercise the full HKT, QUOTRON and GEM batch, burning, staking and withdrawal. Never copy fixture bounds into a keeper.
 
-The pinned compiler produces 24,493 runtime bytes for the candidate, leaving 83 under the 24,576-byte limit. Creation with seven static arguments uses 43,325 bytes. Recheck the exact release build.
+The pinned compiler produces 24,493 runtime bytes for the candidate, leaving 83 under the 24,576-byte limit. Creation with seven static arguments uses 43,393 bytes. Recheck the exact release build.
 
 ## Reproduce the checks
 
@@ -104,6 +117,7 @@ forge build
 forge test --no-match-test testFork_ --fuzz-runs 512 --summary
 npm run test:js
 npm run test:ink-fork
+npm run test:hkt-fork
 npm run test:usdt-fork
 npm run probe:ink
 npm run check:ink
@@ -116,7 +130,7 @@ The read-only check pins calls to one recent block. It checks chain, code, token
 
 ## Historical fork rehearsal
 
-The figures below describe the original rehearsal at Ink block **65,079,056**. The separate USDT0 test above covers the new draft. Repeat the integration rehearsal with the final identities and production quote policy.
+The figures below describe the original rehearsal at Ink block **65,079,056**. The separate GEM/HKT test above covers the 100,000 GEM draft. Repeat the integration rehearsal with the final identities and production quote policy.
 
 - Both ETH and HKT market fixtures call Hookit's deployed Open V3 factory, with a 100% single market, tick spacing 60, factory default hook, no dev buy, no additional opening tax, no quote seed and default FDV. These are rehearsal parameters. Reconfirm every one before signing.
 - The test uses 1,000,000 GEM, 18 decimals, a 900,000 reserve and a 100,000 pool budget. It reconciles issuance, pool deposits, the factory rounding burn and the exact reserve transfer to the mine. The ETH fixture burned 16 base units, the HKT fixture zero. The allocation address is temporary in the test. Establish a reviewed custody or atomic funding plan before issuance.
@@ -133,7 +147,7 @@ The Open factory read 0.0005 ETH for launch and a 5,000 USD default FDV during t
 ## Conditions before production
 
 1. Confirm the supply, the 90/10 allocation, pair, position lock, opening valuation, quote liquidity, metadata and creator payout. Review the six-stage release, custody and redemption stress. Players still enter with USDC.
-2. Rotate all exposed credentials. Use new production identities for issuance and fees, a dedicated keeper, and verified multisig governance. The new mine takes an explicit governance contract. The original V5 sets owner to the constructor caller. Verify the selected code and governance before funding. Never use the test season factory, reset control, mock faucet or test signer in production.
+2. Rotate all exposed credentials. Use new production identities for issuance and fees, a dedicated keeper and a separate single-signature owner. The candidate accepts an EOA and requires four distinct addresses at construction. Owner replacement is unavailable. Confirm the address, control and backup before funding. See the [local account workflow](OPERATIONS.md#local-accounts). The original V5 sets owner to the constructor caller. Verify the selected code and governance before funding. Never use the test season factory, reset control, mock faucet or test signer in production.
 3. Have the candidate adapter, mine, vault, AutoMiner and upstream experimental BLS verifier independently reviewed. Validate all contract addresses, runtime identities, exact permissions, final routes and price impact. Spot prices and sequential quoter calls are informational. Use a size-aware quote policy with independent reference data, expiry, slippage and deviation bounds. Stop quoting rather than accepting stale prices. Set alerts on old pending buys, missed beacons, low keeper balance, RPC disagreement and claim failures.
 4. Rehearse all operations using production-like infrastructure. The current keeper refuses mainnet and sets rates only for explicit mocks. The Sepolia RPC fallback handles only public reads and does not forward signed writes. Production needs redundant monitored relayers with coordinated nonce ownership. Verify refunds during service outages, recovery of every pending budget, reservation of user liabilities and draw expiry.
 5. Prepare a dedicated production build with no test controls, fixed chain and deployment checks, verified ABI and explorer links. The current GEM footer and Motherlode use mock rates. Connect a verified pool only after issuance. Keep the Sepolia site and prior claims available. Verify the final source hash and published bytecode, including compiler settings and the EIP-170 size check.

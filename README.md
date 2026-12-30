@@ -10,7 +10,7 @@
 
 [InkMainnetMine](src/candidate/InkMainnetMine.sol) starts paused on Ink chain 57073. The proposed 100,000 GEM supply allocates 10,000 to the pool and 90,000 to mining. A fully awarded first round releases 1 GEM for winning miners and 0.2 GEM for Motherlode. Every 15,000 GEM released halves both amounts, for six budgets in total. See the [schedule and launch order](MAINNET-READINESS.md#mainnet-emissions).
 
-The [USDT0 fork test](test/UsdtRoute.t.sol) simulates issuance, funding, settlement and buybacks with historical pools in a local EVM. It cannot issue a public token. The existing keeper and public app use test networks.
+The [GEM/HKT fork test](test/HktRoute.t.sol) uses a separate single-signer owner. The buyback spends USDC through HKT for GEM. A separate 1% of losing deployments buys QUOTRON via HKT and ETH for PrizeVault. Run `npm run test:hkt-fork` to rehearse both on a local Ink fork. The [operator guide](OPERATIONS.md#local-accounts) covers address setup and the [Debian monitor](ops/README.md) is read-only. The existing keeper and public app use test networks.
 
 ## Play on Ink Sepolia
 

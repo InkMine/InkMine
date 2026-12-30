@@ -49,6 +49,11 @@
     "openHook": "0x8C7bcD647CC0A0fC98bee8574D602Be5BC9b7fFf",
     "launchpads": "0xE2a72642680fC50D401Af7182c50333ac75558FC",
     "hkt": "0xcf010BA185Fd6ee6027b141e2C32614D673f8258",
+    "routes": {
+      "miningAndMotherlode": ["USDC", "HKT"],
+      "buyback": ["USDC", "HKT", "GEM"],
+      "prizeVault": ["USDC", "HKT", "ETH", "QUOTRON"]
+    },
     "quotron": "0xfe858a0Dd13DB45Cc11E89902B44e139865e2012",
     "quotronName": "QUOTRONS",
     "quotronSymbol": "QUOTRON",
