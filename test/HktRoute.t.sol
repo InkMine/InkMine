@@ -14,12 +14,18 @@ interface IHktStateView {
     function getSlot0(bytes32 id) external view returns (uint160, int24, uint24, uint24);
 }
 
+interface ILaunchIdentity {
+    function creator() external view returns (address);
+}
+
 /// @dev Local historical fixtures at Ink blocks 65,079,056 and 65,129,447.
 /// Spot is used solely to size a hypothetical launch. All funds and swaps live in Forge.
 contract HktRouteTest is Test {
     IOpen constant FACTORY = IOpen(0x30889B9CFd9AdCDd1aF95EBA34EFce855ED55A97);
     IHktStateView constant VIEW = IHktStateView(0x76Fd297e2D437cd7f76d50F01AfE6160f86e9990);
     bytes32 constant USDC_HKT = 0xf0b0751f8b4cc7778bd8238a1eeb50537137a82b0c78161b4a812c6a2216dbed;
+    bytes32 constant ETH_USDC = 0x45a5aed4efc11ff55290b5504f357d6204f7027d14de4af56c1c23faecfb2583;
+    bytes32 constant ETH_HKT = 0xdc2f8c6d0a436fd2fb35c1003caf4acb25da7b58bd1475c7039917a30cb3ad59;
     IERC20 constant HKT = IERC20(C.HKT_INK);
     IERC20 constant USD = IERC20(C.USDC_INK);
     IERC20 constant QUOTRON = IERC20(C.QUOTRON_INK);
@@ -27,6 +33,7 @@ contract HktRouteTest is Test {
     address constant OWNER = address(0xAA01);
     address constant KEEPER = address(0xAA02);
     address constant TREASURY = address(0xAA03);
+    address constant FEE_ESCROW = 0xC099bD7D9Cb55A41A04bfD232394895694318fc0;
     IERC20 gem;
     InkV4Adapter adapter;
     PrizeVault vault;
@@ -39,6 +46,12 @@ contract HktRouteTest is Test {
     }
 
     function _launch() private {
+        _launchAs(LAUNCHER);
+    }
+
+    // The Open V3 sender earns creator credit. The mine deployer always receives
+    // the allocation and independently deploys and binds the three contracts.
+    function _launchAs(address issuer) private {
         (uint160 root,,,) = VIEW.getSlot0(USDC_HKT);
         assertLt(root, 1 << 128);
         uint256 squared = uint256(root) * root;
@@ -61,21 +74,25 @@ contract HktRouteTest is Test {
         emit log_named_decimal_uint("Target FDV in HKT", t.startFdvQuote, 18);
         emit log_named_decimal_uint("Seed budget in HKT", t.quoteSeed, 18);
         vm.deal(LAUNCHER, 1 ether);
-        deal(address(HKT), LAUNCHER, t.quoteSeed);
+        vm.deal(TREASURY, 1 ether);
+        deal(address(HKT), issuer, t.quoteSeed);
         uint256 fee = FACTORY.launchFee();
-        vm.startPrank(LAUNCHER);
+        vm.startPrank(issuer);
         assertTrue(HKT.approve(address(FACTORY), t.quoteSeed));
         (uint256 id, address token, bytes32 pool) = FACTORY.launchOpen{value: fee}(p, t);
+        assertTrue(HKT.approve(address(FACTORY), 0));
         vm.stopPrank();
 
         gem = IERC20(token);
+        assertEq(ILaunchIdentity(token).creator(), issuer);
+        assertEq(HKT.allowance(issuer, address(FACTORY)), 0);
         (uint256 lp, uint256 reserve, uint256 fdv, uint256 used) = FACTORY.openInfo(id);
         assertEq(lp, 10_000 ether);
         assertEq(reserve, 90_000 ether);
         assertEq(gem.balanceOf(LAUNCHER), reserve);
         assertEq(fdv, t.startFdvQuote);
         assertGt(used, 0);
-        assertEq(HKT.balanceOf(LAUNCHER) + used, t.quoteSeed);
+        assertEq(HKT.balanceOf(issuer) + used, t.quoteSeed);
         emit log_named_decimal_uint("HKT deposited", used, 18);
         IOpen.PoolKey memory key = FACTORY.poolKeyOfMarket(id, 0);
         assertEq(keccak256(abi.encode(key)), pool);
@@ -223,6 +240,74 @@ contract HktRouteTest is Test {
 
     function testFork_HktGemFullBatch() external {
         _run(false, false);
+    }
+
+    function _checkRevenue(address issuer) private {
+        vm.skip(block.chainid != C.INK_MAINNET_CHAIN_ID);
+        _launchAs(issuer);
+        _settle();
+        assertEq(mine.protocolFeeRecipient(), TREASURY);
+        assertEq(mine.protocolFeesAccrued(), 250_000);
+        vm.prank(KEEPER);
+        mine.setSwapBounds(address(gem), 0.2 ether, vm.getBlockTimestamp() + 60);
+        vm.recordLogs();
+        mine.executeBuys();
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        uint256 credit;
+        for (uint256 i; i < logs.length; ++i) {
+            Vm.Log memory entry = logs[i];
+            if (entry.emitter != FEE_ESCROW || entry.topics.length != 3) continue;
+            if (entry.topics[0] != keccak256("Credited(address,address,uint256)")) continue;
+            if (address(uint160(uint256(entry.topics[2]))) != C.HKT_INK) continue;
+            address recipient = address(uint160(uint256(entry.topics[1])));
+            if (recipient == issuer) credit += abi.decode(entry.data, (uint256));
+            else assertTrue(recipient != LAUNCHER && recipient != TREASURY);
+        }
+        assertGt(credit, 0);
+        emit log_named_decimal_uint("Issuing wallet HKT credit", credit, 18);
+        assertEq(mine.pendingBuybackUsdc(), 0);
+        assertEq(mine.pendingQuotronUsdc(), 240_000);
+        uint256 beforeUsdc = USD.balanceOf(TREASURY);
+        vm.prank(TREASURY);
+        mine.claimProtocolFees();
+        assertEq(USD.balanceOf(TREASURY), beforeUsdc + 250_000);
+        assertEq(mine.protocolFeesAccrued(), 0);
+        assertEq(mine.usdcClaimable(address(this)), 22_110_000);
+        assertEq(USD.balanceOf(address(mine)), mine.totalUsdcLiabilities());
+    }
+
+    function testFork_CreatorCreditToLauncher() external {
+        _checkRevenue(LAUNCHER);
+    }
+
+    function testFork_CreatorCreditToDevWhenDevLaunches() external {
+        _checkRevenue(TREASURY);
+    }
+
+    function testFork_QuotronOnlyUsesEthUsdcWithoutHkt() external {
+        vm.skip(block.chainid != C.INK_MAINNET_CHAIN_ID);
+        _launch();
+        _settle();
+        (uint160 directBefore,,,) = VIEW.getSlot0(ETH_USDC);
+        (uint160 hktBefore,,,) = VIEW.getSlot0(USDC_HKT);
+        (uint160 ethHktBefore,,,) = VIEW.getSlot0(ETH_HKT);
+        // Only fund the prize leg. No HKT or GEM quote is set.
+        vm.prank(KEEPER);
+        mine.setSwapBounds(C.QUOTRON_INK, 0.0001 ether, vm.getBlockTimestamp() + 60);
+        _execute(240_000);
+        (uint160 directAfter,,,) = VIEW.getSlot0(ETH_USDC);
+        (uint160 hktAfter,,,) = VIEW.getSlot0(USDC_HKT);
+        (uint160 ethHktAfter,,,) = VIEW.getSlot0(ETH_HKT);
+        assertGt(directBefore, 0);
+        assertGt(directAfter, directBefore);
+        assertEq(hktAfter, hktBefore);
+        assertEq(ethHktAfter, ethHktBefore);
+        assertGt(vault.quotronBalance(), 0);
+        assertEq(mine.pendingQuotronUsdc(), 0);
+        assertEq(mine.pendingHktUsdc(), 240_000);
+        assertEq(mine.pendingMotherlodeHktUsdc(), 120_000);
+        assertEq(mine.pendingBuybackUsdc(), 960_000);
+        _execute(0);
     }
 
     function testFork_HktGemRetryQuotronOnly() external {

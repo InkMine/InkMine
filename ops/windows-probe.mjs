@@ -41,6 +41,37 @@ export function sshArgs(host,port,mode){
     "-p",port,"root@"+host,remoteCommand(mode)];
 }
 
+// Windows OpenSSH 9.5p2 can exit 255 before printing anything when ProgramData
+// is missing, even for an offline -G. Keep the allowlist small and explicit.
+export function windowsSshEnv(source=process.env) {
+  const env={};
+  for(const key of ["SystemRoot","ProgramData","USERPROFILE","TEMP","TMP"]) {
+    const value=source[key];
+    if(value) env[key]=value;
+    else if(key!=="TEMP" && key!=="TMP")
+      throw Error("Windows 缺少系统变量 "+key+"，请从普通终端重新打开安装器。");
+  }
+  return env;
+}
+
+export function runWindowsSsh(args,source=process.env,invoke=spawnSync) {
+  const env=windowsSshEnv(source);
+  const ssh=join(env.SystemRoot,"System32","OpenSSH","ssh.exe");
+  // Validate the exact options offline. Discard the local configuration dump
+  // and leave errors on the console. No password prompts are needed for -G.
+  const check=invoke(ssh,["-G",...args],{env,shell:false,stdio:["ignore","ignore","inherit"]});
+  if(check.error || check.status!==0) {
+    const reason=check.error?.code || check.signal || check.status;
+    throw Error("本机 OpenSSH 自检失败（"+reason+"），尚未连接 VPS。请在终端检查 ssh -V 和 Windows 的 ProgramData 变量。");
+  }
+  // Keep the original console for host verification, hidden password input and
+  // error output. Only the five reviewed public sources travel in the command.
+  const child=invoke(ssh,args,{env,shell:false,stdio:"inherit"});
+  if(child.error || child.status===null)
+    throw Error("OpenSSH 启动失败或已中断（"+(child.error?.code || child.signal || "unknown")+"）。");
+  return child.status;
+}
+
 if(process.argv[1] && pathToFileURL(process.argv[1]).href===import.meta.url) {
   try {
     const [mode,host,port]=process.argv.slice(2);
@@ -52,10 +83,9 @@ if(process.argv[1] && pathToFileURL(process.argv[1]).href===import.meta.url) {
     console.log("服务商 VNC 控制台核对命令   ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub");
     console.log("相符才输入 yes。密码仅在 OpenSSH 的 password 提示下输入，不会回显。");
     console.log(mode==="install"?"即将安装 Debian 12 只读探针、缺失的 Node.js 与证书。不会配置钱包或开放端口。":"读取探针报告，未满一天可显示 partial。");
-    const child=spawnSync(join(process.env.SystemRoot,"System32","OpenSSH","ssh.exe"),args,
-      {shell:false,stdio:"inherit",env:{SystemRoot:process.env.SystemRoot,USERPROFILE:process.env.USERPROFILE,TEMP:process.env.TEMP}});
-    if(child.error || child.status===null) throw Error("OpenSSH failed to start");
-    if(child.status!==0) console.error("请留意上面的 SSH 或采样结果，退出码",child.status);
-    process.exitCode=child.status;
+    const status=runWindowsSsh(args);
+    if(status===255) console.error("本机 OpenSSH 自检通过，SSH 返回 255。请查看上方提示。超时请核对地址和端口，Permission denied 请核对登录方式。主机指纹不符时请停止连接。");
+    else if(status!==0) console.error("请查看上面的远端安装或采样结果，退出码",status);
+    process.exitCode=status;
   } catch(e) {console.error(e.message);process.exitCode=1;}
 }

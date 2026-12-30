@@ -23,7 +23,7 @@ test("the launch proposal prices the GEM side separately from any quote seed",()
   assert.deepEqual(report.routes,{
     miningAndMotherlode:["USDC","HKT"],
     buyback:["USDC","HKT","GEM"],
-    prizeVault:["USDC","HKT","ETH","QUOTRON"]
+    prizeVault:["USDC","ETH","QUOTRON"]
   });
   assert.equal(draft.supplyConfirmed,false);
   assert.equal(report.hookTaxBps,400);
@@ -147,4 +147,14 @@ test("Sepolia failover is bounded to chain-checked public reads",async()=>{
   }
   const reverted=[{id:4,error:{code:3,message:"reverted"}}];
   assert.equal(await withReadFallback(read,async()=>reverted,backup),reverted);
+});
+
+test("metadata draft matches the proposal, published image location and local icon",()=>{
+  const metadata=JSON.parse(readFileSync(new URL("../config/gem-metadata.draft.json",import.meta.url)));
+  assert.equal(metadata.name,draft.name);
+  assert.equal(metadata.symbol,draft.symbol);
+  assert.equal(metadata.external_url,"https://inkmine.ink/");
+  assert.equal(metadata.image,"https://inkmine.ink/assets/gem-icon.png");
+  const icon=readFileSync(new URL("../frontend/assets/gem-icon.png",import.meta.url));
+  assert.equal(icon.subarray(0,8).toString("hex"),"89504e470d0a1a0a");
 });

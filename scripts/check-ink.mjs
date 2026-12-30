@@ -119,7 +119,7 @@ export function sizes(artifact, staticArguments=11) {
 
 export async function rpc(url, calls) {
   const payload=calls.map(([method,...params],id)=>{
-    requireCheck(["eth_chainId","eth_getBlockByNumber","eth_getCode","eth_call"].includes(method),"Read-only RPC");
+    requireCheck(["eth_chainId","eth_getBlockByNumber","eth_getCode","eth_getBalance","eth_call"].includes(method),"Read-only RPC");
     return {jsonrpc:"2.0",id,method,params};
   });
   const res=await fetch(url,{method:"POST",headers:{"content-type":"application/json"},
@@ -133,15 +133,26 @@ export async function rpc(url, calls) {
   });
 }
 
+// Retry a read once on the same endpoint with the exact same call list. Never
+// retry an RPC error, disagreement or decoded price/identity check.
+export async function readWithRetry(read,url,calls) {
+  try { return await read(url,calls); }
+  catch (e) {
+    if (!(e instanceof TypeError && e.message==="fetch failed") && e.name!=="TimeoutError") throw e;
+    return read(url,calls);
+  }
+}
+
 async function check(url, draft) {
-  const [chain,block]=await rpc(url,[["eth_chainId"],["eth_getBlockByNumber","latest",false]]);
+  const readPinned=calls=>readWithRetry(rpc,url,calls);
+  const [chain,block]=await readPinned([["eth_chainId"],["eth_getBlockByNumber","latest",false]]);
   requireCheck(BigInt(chain)===57073n,"Expected Ink");
   const tag=block.number;
   requireCheck(Math.abs(Date.now()/1000-Number(block.timestamp))<180,"Stale RPC head or local clock");
   const addresses={usdc:net.usdc,hkt:net.hkt,quotron:net.quotron,openFactory:net.openFactory,
     openHook:net.openHook,launchpads:net.launchpads,stateView:STATE_VIEW};
   const contracts=Object.values(addresses).map(a=>getAddress(a));
-  const code=await rpc(url,contracts.map(a=>["eth_getCode",a,tag]));
+  const code=await readPinned(contracts.map(a=>["eth_getCode",a,tag]));
   requireCheck(code.every(s=>s.length>2),"Missing contract code");
   const hashes=Object.fromEntries(Object.keys(addresses).map((key,i)=>[key,keccak256(code[i])]));
   async function read(list) {
@@ -150,7 +161,7 @@ async function check(url, draft) {
       const fn=iface.fragments[0];
       return {iface,fn,call:["eth_call",{to,data:iface.encodeFunctionData(fn,args)},tag]};
     });
-    const results=await rpc(url,specs.map(x=>x.call));
+    const results=await readPinned(specs.map(x=>x.call));
     return results.map((v,i)=>specs[i].iface.decodeFunctionResult(specs[i].fn,v)[0]);
   }
   const tokens = {};
@@ -161,7 +172,7 @@ async function check(url, draft) {
     tokens[symbol]={address:token,decimals,supplyRaw:String(supply)};
   }
   if (draft.owner) {
-    const [ownerCode]=await rpc(url,[["eth_getCode",getAddress(draft.owner),tag]]);
+    const [ownerCode]=await readPinned([["eth_getCode",getAddress(draft.owner),tag]]);
     // A code-free address still needs independent proof of control.
     requireCheck(ownerCode==="0x","Expected a dedicated owner EOA without deployed or delegated code");
   }
@@ -194,17 +205,17 @@ async function check(url, draft) {
     return result;
   }
   const hktOut=await quote(quoter,[net.usdc,net.hkt,21000,210,ZeroAddress],true,1000000n,HKT_POOL);
-  const ethOut=await quote(quoter,[ZeroAddress,net.hkt,0,60,"0xBD7E7815C640a67cAbD9a93A15D1f250AAeeaAc8"],
-    false,hktOut,"0xdc2f8c6d0a436fd2fb35c1003caf4acb25da7b58bd1475c7039917a30cb3ad59");
+  const ethOut=await quote(quoter,[ZeroAddress,net.usdc,3000,60,ZeroAddress],
+    false,1000000n,"0x45a5aed4efc11ff55290b5504f357d6204f7027d14de4af56c1c23faecfb2583");
   const prizeOut=await quote(calamari,[ZeroAddress,net.quotron,8388608,60,"0x4430996A106caF74658c4D6F62b4336fb263e5DC"],
     true,ethOut,"0x2edb48a4d01bf1cccd40410c6ed38efdc955bc8d8e8e73c535b7236611df4a5a");
   const probe=json("out/InkReadProbe.sol/InkReadProbe.json");
   const data=probe.bytecode.object + abi.encode(["address"],[net.quotron]).slice(2);
-  const [reply]=await rpc(url,[["eth_call",{data},tag]]);
+  const [reply]=await readPinned([["eth_call",{data},tag]]);
   const [digest,skipNFT,vaultBalance]=abi.decode(["bytes32","bool","uint256"],reply);
   requireCheck(digest===sha256("0x8d2c8bbc37170dbacc5e280a21d4e195cff5f32a19fd6a58633fa4e4670478b5fb39bc13dd8f8c4372c5a76191198ac5"),"Quicknet proof failed");
   return {block:Number(tag),blockHash:block.hash,time:new Date(Number(block.timestamp)*1000).toISOString(),tokens,hashes,
-    hktSpotUSDC:hktPrice(sqrt),hktReference:hktReference(sqrt,policy),
+    hktSpotUSDC:hktPrice(sqrt),hktSqrtPriceX96:String(sqrt),hktReference:hktReference(sqrt,policy),
     indicativeFromOneUSDC:{HKT:formatEther(hktOut),viaETH:formatEther(ethOut),QUOTRON:formatEther(prizeOut),
       GEM:null,gemQuoteStatus:"Pending deployed GEM/HKT pool and verified pool key"},
     quicknetRound:20791007,optionalSkipNFTConfirmed:skipNFT,ephemeralBalance:String(vaultBalance),

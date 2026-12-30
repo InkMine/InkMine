@@ -153,14 +153,21 @@ contract InkV4Adapter is ISwapAdapter {
             UNI.take(gem, recipient, result);
             return abi.encode(result);
         }
-        IV4Manager.Key memory hkt = IV4Manager.Key(USDC, C.HKT_INK, 21000, 210, address(0));
-        uint256 out = _swap(UNI, hkt, true, amount);
-        if (output == C.QUOTRON_INK || (output == gem && quote == address(0))) {
-            IV4Manager.Key memory native =
-                IV4Manager.Key(address(0), C.HKT_INK, 0, 60, 0xBD7E7815C640a67cAbD9a93A15D1f250AAeeaAc8);
-            out = _swap(UNI, native, false, out);
+        uint256 out;
+        if (output == C.QUOTRON_INK) {
+            // Prize funding only. Native ETH is currency0, so USDC input is one-for-zero.
+            IV4Manager.Key memory direct = IV4Manager.Key(address(0), USDC, 3000, 60, address(0));
+            out = _swap(UNI, direct, false, amount);
+        } else {
+            IV4Manager.Key memory hkt = IV4Manager.Key(USDC, C.HKT_INK, 21000, 210, address(0));
+            out = _swap(UNI, hkt, true, amount);
+            if (output == gem && quote == address(0)) {
+                IV4Manager.Key memory native =
+                    IV4Manager.Key(address(0), C.HKT_INK, 0, 60, 0xBD7E7815C640a67cAbD9a93A15D1f250AAeeaAc8);
+                out = _swap(UNI, native, false, out);
+            }
+            if (output == gem) out = _swap(UNI, _gemKey(), quote < gem, out);
         }
-        if (output == gem) out = _swap(UNI, _gemKey(), quote < gem, out);
         UNI.sync(USDC);
         if (!IUSDCIn(USDC).transferFrom(mine, address(UNI), amount) || UNI.settle() != amount) revert PartialFill();
         if (output == C.QUOTRON_INK) UNI.take(address(0), address(this), out);

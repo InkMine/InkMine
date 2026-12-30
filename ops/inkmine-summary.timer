@@ -1,0 +1,10 @@
+[Unit]
+Description=Refresh the InkMine report one minute after each five-minute sample
+
+[Timer]
+OnCalendar=*-*-* *:01/5:00 UTC
+AccuracySec=1s
+Persistent=false
+
+[Install]
+WantedBy=timers.target

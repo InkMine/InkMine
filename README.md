@@ -10,7 +10,22 @@
 
 [InkMainnetMine](src/candidate/InkMainnetMine.sol) starts paused on Ink chain 57073. The proposed 100,000 GEM supply allocates 10,000 to the pool and 90,000 to mining. A fully awarded first round releases 1 GEM for winning miners and 0.2 GEM for Motherlode. Every 15,000 GEM released halves both amounts, for six budgets in total. See the [schedule and launch order](MAINNET-READINESS.md#mainnet-emissions).
 
-The [GEM/HKT fork test](test/HktRoute.t.sol) uses a separate single-signer owner. The buyback spends USDC through HKT for GEM. A separate 1% of losing deployments buys QUOTRON via HKT and ETH for PrizeVault. Run `npm run test:hkt-fork` to rehearse both on a local Ink fork. The [operator guide](OPERATIONS.md#local-accounts) covers address setup and the [Debian monitor](ops/README.md) is read-only. The existing keeper and public app use test networks.
+The [GEM/HKT fork test](test/HktRoute.t.sol) uses a separate single-signer owner. The buyback spends USDC through HKT for GEM. A separate 1% of losing deployments buys QUOTRON via the direct USDC/native ETH pool and Calamari for PrizeVault. Run `npm run test:hkt-fork` to rehearse both on a local Ink fork. The [operator guide](OPERATIONS.md#local-accounts) covers address setup and the [Debian monitor](ops/README.md) is read-only. The existing keeper and public app use test networks.
+
+### Read-only launch tools
+
+After `forge build`, run `npm run check:release` to combine the offline deployment plan, market preview and quotes. Append `-- --accounts` to include a redacted funding check that sends the four public addresses to both Ink RPCs. Each section uses its own block. Exit 1 indicates a missing observation. Exit 2 indicates all selected checks ran and release is still blocked. Neither result permits signing.
+
+| Task | Command | Scope |
+|---|---|---|
+| [Check issuance and fees](PREPARE-HKT.md) | `npm run prepare:hkt -- --current --dev-issuer` | Synthetic identities. Dev issues, Deployer receives the mining reserve. |
+| [Verify funding](OPERATIONS.md#local-accounts) | `npm run funding:ink -- --accounts` | Queries the four public addresses at a common block on two public RPCs. |
+| [Rehearse deployment](PLAN-INK.md) | `npm run plan:ink -- --demo` | Seven offline steps using synthetic addresses. Ends paused. |
+| [Review swap quotes](KEEPER-QUOTES.md) | `npm run quotes:ink` | Dual RPC simulation. GEM awaits a verified pool. |
+| [Exercise upkeep](KEEPER-REHEARSAL.md) | `npm run rehearse:keeper` | Offline scenarios for settlement, refunds and deferred swaps. |
+| [Preview production data](INK-PREVIEW.md) | `npm run preview:ink -- --serve` | Local read-only preview with no wallet connection. |
+
+Build with Foundry first. These checks never authorize a launch. The public app remains on Sepolia.
 
 ## Play on Ink Sepolia
 

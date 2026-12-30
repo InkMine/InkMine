@@ -276,8 +276,7 @@ contract HookitForkTest is Test {
         uint256 before = gasleft();
         mine.executeBuys();
         emit log_named_uint("First executeBuys gas", before - gasleft());
-        // ETH-paired GEM and QUOTRON both sell HKT. A hook may defer the second
-        // conversion. Retry the original pending budget on a later block.
+        // A deferred GEM conversion can be retried independently of prize funding.
         if (mine.pendingBuybackUsdc() != 0) {
             assertEq(mine.pendingBuybackUsdc(), 960_000);
             assertEq(IERC20(usd).allowance(address(mine), address(mine.swapAdapter())), 0);
