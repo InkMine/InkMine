@@ -4,8 +4,8 @@ import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {spawnSync} from "node:child_process";
 import {fileURLToPath} from "node:url";
-import {AbiCoder,ZeroAddress} from "ethers";
-import {inspectDraft,hookPreviewConfig,sizes,rpc,emissionPlan} from "../scripts/check-ink.mjs";
+import {AbiCoder,ZeroAddress,parseEther} from "ethers";
+import {inspectDraft,hookPreviewConfig,sizes,rpc,emissionPlan,hktReference} from "../scripts/check-ink.mjs";
 
 const draft=JSON.parse(readFileSync(new URL("../config/gem-draft.json",import.meta.url)));
 test("the launch proposal prices the GEM side separately from any quote seed",()=>{
@@ -16,7 +16,15 @@ test("the launch proposal prices the GEM side separately from any quote seed",()
   assert.equal(report.targetPriceUsdc,"4");
   assert.equal(report.impliedFdvUsdc,"400000");
   assert.equal(report.lpGemValueUsdc,"40000");
-  assert.equal(draft.quoteToken,null);
+  assert.equal(report.pair,"GEM/HKT");
+  assert.equal(report.quoteToken,"0xcf010BA185Fd6ee6027b141e2C32614D673f8258");
+  assert.equal(report.illustrativeSeedUsdc,"150");
+  assert.equal(report.ownerMode,"single-signer");
+  assert.deepEqual(report.routes,{
+    miningAndMotherlode:["USDC","HKT"],
+    buyback:["USDC","HKT","GEM"],
+    prizeVault:["USDC","HKT","ETH","QUOTRON"]
+  });
   assert.equal(draft.supplyConfirmed,false);
   assert.equal(report.hookTaxBps,400);
   assert.equal(report.assumedBaseFeeBps,100);
@@ -26,6 +34,32 @@ test("the launch proposal prices the GEM side separately from any quote seed",()
   for (const field of ["supply","emission","4 USDC","platform base","dev address","opening pair",
       "production owner","production launcher","production feeRecipient","production keeper"])
     assert.ok(report.missing.some(reason=>reason.includes(field)),field);
+});
+
+test("the HKT spot conversion respects decimals and floors each estimate independently",()=>{
+  const policy=inspectDraft(draft);
+  const q96=1n<<96n;
+  const atOneCent=hktReference(q96*10_000_000n,policy);
+  assert.equal(atOneCent.executable,false);
+  assert.equal(atOneCent.hktPerGem,"400.0");
+  assert.equal(atOneCent.startFdvQuoteHkt,"40000000.0");
+  assert.equal(atOneCent.illustrativeSeedHkt,"15000.0");
+  const sqrt=q96*10_000_000n+q96/3n;
+  const ref=hktReference(sqrt,policy);
+  for(const [value,usd] of [[ref.hktPerGem,4n],[ref.startFdvQuoteHkt,400000n],[ref.illustrativeSeedHkt,150n]]){
+    const raw=parseEther(value);
+    const numerator=usd*1_000_000n*sqrt*sqrt;
+    assert.ok(raw*q96*q96<=numerator && (raw+1n)*q96*q96>numerator);
+  }
+  for (const invalid of [0n,-1n,1n,1n<<160n,1.2,null]) assert.throws(()=>hktReference(invalid,policy),/HKT/);
+});
+
+test("reject a different quote asset, incorrect owner mode or malformed seed illustration",()=>{
+  for(const quoteToken of [null,ZeroAddress,"0x0200C29006150606B650577BBE7B6248F58470c1"])
+    assert.throws(()=>inspectDraft({...draft,quoteToken}),/HKT/);
+  assert.throws(()=>inspectDraft({...draft,ownerMode:"multisig"}),/single-signer/);
+  for(const illustrativeSeedUsdc of [null,150,"0","-1","1e6"])
+    assert.throws(()=>inspectDraft({...draft,illustrativeSeedUsdc}),/seed/);
 });
 
 test("the local draft check stays blocked and supports strict exit codes",()=>{

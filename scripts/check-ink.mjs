@@ -10,6 +10,27 @@ const draft = json("config/gem-draft.json");
 const blocked = "0x3fdd1b1592c50d998a19d881195efe795c631ecb";
 const requireCheck = (ok, message) => { if (!ok) throw Error(message); };
 const abi = AbiCoder.defaultAbiCoder();
+
+// USDC (6 decimals) is token0. HKT (18 decimals) is token1. Keep the price
+// ratio in base units until the final division, independently for each amount.
+export function hktReference(sqrtPriceX96, policy) {
+  requireCheck(typeof sqrtPriceX96==="bigint" && sqrtPriceX96>0n && sqrtPriceX96<(1n<<160n),
+    "Invalid HKT spot");
+  const convert = usdc => {
+    const raw=BigInt(usdc)*1_000_000n*sqrtPriceX96**2n/(1n<<192n);
+    requireCheck(raw>0n,"HKT reference rounded to zero");
+    return formatEther(raw);
+  };
+  return {
+    basis:"USDC/HKT pool spot at the reported block. Indicative HKT units only. Requote before signing.",
+    executable:false,
+    hktPerGem:convert(policy.targetPriceUsdc),
+    startFdvQuoteHkt:convert(policy.impliedFdvUsdc),
+    illustrativeSeedUsdc:policy.illustrativeSeedUsdc,
+    illustrativeSeedHkt:convert(policy.illustrativeSeedUsdc)
+  };
+}
+
 export function emissionPlan(d) {
   const e=d.emission;
   requireCheck(e?.firstRateGem==="1.2" && e.tranches===6 && e.trancheGem==="15000"
@@ -40,6 +61,10 @@ export function inspectDraft(d, poolMinimum = 1000) {
   requireCheck(reserve+lp===total && lp*10000n>=total*BigInt(poolMinimum), "Allocation exceeds pool limit");
   requireCheck(total===100000n && reserve===90000n && lp===10000n, "GEM launch allocation mismatch");
   requireCheck(d.targetPriceUsdc==="4","Opening target must be 4 USDC per GEM");
+  requireCheck(d.quoteToken && getAddress(d.quoteToken)===getAddress(net.hkt),"Expected HKT opening pair");
+  requireCheck(d.ownerMode==="single-signer","Expected single-signer owner");
+  requireCheck(typeof d.illustrativeSeedUsdc==="string" && /^[1-9][0-9]{0,8}$/.test(d.illustrativeSeedUsdc),
+    "Invalid illustrative seed");
   const price = BigInt(d.targetPriceUsdc);
   const split = d.splitBps;
   requireCheck(d.hookTaxBps===400 && d.baseFeeBps===100 && d.baseFeeSource==="historical-preview" &&
@@ -51,8 +76,8 @@ export function inspectDraft(d, poolMinimum = 1000) {
   missing.push("Review the six-tranche emission schedule and signed allocation plan",
     "Verify a launch configuration that targets 4 USDC per GEM",
     "Recheck the platform base fee and confirm the hook creator payout reaches the dev address");
-  if (!d.quoteToken) missing.push("Choose an allowed opening pair and review liquidity");
-  else getAddress(d.quoteToken);
+  missing.push("Confirm GEM/HKT opening pair, fresh market quotes, seed amount, LP range and custody",
+    "Verify control, backups and recovery for the four independent signers");
   for (const field of ["owner","launcher","feeRecipient","keeper"]) {
     if (!d[field]) { missing.push("Provide production " + field); continue; }
     const a = getAddress(d[field]).toLowerCase();
@@ -62,6 +87,8 @@ export function inspectDraft(d, poolMinimum = 1000) {
   requireCheck(new Set(roles).size===roles.length,"Use separate owner, launcher, fee recipient and keeper addresses");
   return {
     missing, totalSupply:d.totalSupply, miningReserve:d.miningReserve, liquidity:d.liquidity,
+    ownerMode:d.ownerMode, pair:"GEM/HKT", quoteToken:getAddress(d.quoteToken),
+    illustrativeSeedUsdc:d.illustrativeSeedUsdc, routes:net.routes,
     emission:emissionPlan(d),
     targetPriceUsdc:d.targetPriceUsdc, impliedFdvUsdc:String(total*price), lpGemValueUsdc:String(lp*price),
     hookTaxBps:d.hookTaxBps, assumedBaseFeeBps:d.baseFeeBps, baseFeeSource:d.baseFeeSource,
@@ -106,12 +133,12 @@ export async function rpc(url, calls) {
   });
 }
 
-async function check(url) {
+async function check(url, draft) {
   const [chain,block]=await rpc(url,[["eth_chainId"],["eth_getBlockByNumber","latest",false]]);
   requireCheck(BigInt(chain)===57073n,"Expected Ink");
   const tag=block.number;
   requireCheck(Math.abs(Date.now()/1000-Number(block.timestamp))<180,"Stale RPC head or local clock");
-  const addresses={usdc:net.usdc,usdt0:net.usdt0,stablePool:net.stablePool,hkt:net.hkt,quotron:net.quotron,openFactory:net.openFactory,
+  const addresses={usdc:net.usdc,hkt:net.hkt,quotron:net.quotron,openFactory:net.openFactory,
     openHook:net.openHook,launchpads:net.launchpads,stateView:STATE_VIEW};
   const contracts=Object.values(addresses).map(a=>getAddress(a));
   const code=await rpc(url,contracts.map(a=>["eth_getCode",a,tag]));
@@ -133,9 +160,11 @@ async function check(url) {
     requireCheck(ticker===symbol && Number(places)===decimals && supply>0n,"Unexpected asset "+symbol+" ("+ticker+", "+places+")");
     tokens[symbol]={address:token,decimals,supplyRaw:String(supply)};
   }
-  const [stable0,stable1,places]=await read([[net.stablePool,"token0() view returns(address)"],
-    [net.stablePool,"token1() view returns(address)"],[net.usdt0,"decimals() view returns(uint8)"]]);
-  requireCheck(stable0===getAddress(net.usdt0) && stable1===getAddress(net.usdc) && places===6n,"USDT0 route mismatch");
+  if (draft.owner) {
+    const [ownerCode]=await rpc(url,[["eth_getCode",getAddress(draft.owner),tag]]);
+    // A code-free address still needs independent proof of control.
+    requireCheck(ownerCode==="0x","Expected a dedicated owner EOA without deployed or delegated code");
+  }
   const factory = net.openFactory;
   const [minimum,fee,fdv,hookId,pads,bond,sqrt]=await read([
     ...["MIN_POOL_BPS","launchFee","launchFdvUsdX18","defaultHookId"].map(name=>[factory,name+"() view returns(uint256)"]),
@@ -143,10 +172,10 @@ async function check(url) {
     [STATE_VIEW,"getSlot0(bytes32) view returns(uint160,int24,uint24,uint24)",HKT_POOL]
   ]);
   requireCheck(pads===getAddress(net.launchpads) && minimum>0n && minimum<=10000n, "Factory configuration changed");
-  const candidates={ETH:ZeroAddress,USDC:net.usdc,USDT0:net.usdt0,HKT:net.hkt,...(draft.quoteToken?{draft:draft.quoteToken}:{})};
+  const candidates={ETH:ZeroAddress,USDC:net.usdc,USDT0:net.usdt0,HKT:net.hkt};
   const allowed=await read(Object.values(candidates).map(a=>[factory,"isQuoteAllowed(address) view returns(bool)",a]));
   const pairs=Object.fromEntries(Object.keys(candidates).map((k,i)=>[k,allowed[i]]));
-  requireCheck(pairs.draft!==false,"Draft pair is unavailable");
+  requireCheck(pairs.HKT===true,"GEM/HKT draft pair is unavailable");
   const policy=inspectDraft(draft,Number(minimum));
   const [preview]=await read([[net.openHook,
     "previewLaunch(bytes,bool,uint8) view returns(tuple(uint24,bool,uint256,uint256,uint16))",
@@ -175,15 +204,17 @@ async function check(url) {
   const [digest,skipNFT,vaultBalance]=abi.decode(["bytes32","bool","uint256"],reply);
   requireCheck(digest===sha256("0x8d2c8bbc37170dbacc5e280a21d4e195cff5f32a19fd6a58633fa4e4670478b5fb39bc13dd8f8c4372c5a76191198ac5"),"Quicknet proof failed");
   return {block:Number(tag),blockHash:block.hash,time:new Date(Number(block.timestamp)*1000).toISOString(),tokens,hashes,
-    hktSpotUSDC:hktPrice(sqrt),indicativeFromOneUSDC:{HKT:formatEther(hktOut),viaETH:formatEther(ethOut),QUOTRON:formatEther(prizeOut)},
+    hktSpotUSDC:hktPrice(sqrt),hktReference:hktReference(sqrt,policy),
+    indicativeFromOneUSDC:{HKT:formatEther(hktOut),viaETH:formatEther(ethOut),QUOTRON:formatEther(prizeOut),
+      GEM:null,gemQuoteStatus:"Pending deployed GEM/HKT pool and verified pool key"},
     quicknetRound:20791007,optionalSkipNFTConfirmed:skipNFT,ephemeralBalance:String(vaultBalance),
     hookit:{minimumPoolBps:Number(minimum),launchFeeETH:formatEther(fee),defaultFdvUSD:formatEther(fdv),
       defaultHookId:Number(hookId),previewMaxFeeBps:Number(preview[4]),registrationBondETH:formatEther(bond),pairs},policy};
 }
 
-export async function inspect() {
+export async function inspect(configured = draft) {
   requireCheck(net.chainId===57073 && net.enabled===false,"Keep mainnet disabled");
-  inspectDraft(draft);
+  inspectDraft(configured);
   const build={
     mainnetMine:sizes(json("out/InkMainnetMine.sol/InkMainnetMine.json"),7),
     openingCheck:sizes(json("out/InkMainnetMine.sol/InkOpeningCheck.json"),0),
@@ -193,12 +224,12 @@ export async function inspect() {
   const errors=[];
   for (const url of [net.rpcUrl,net.rpcUrlSecondary]) {
     try {
-      const live=await check(url);
+      const live=await check(url,configured);
       return {status:"BLOCKED",mode:"read-only",chainId:57073,build,...live,
         blockers:[...live.policy.missing,
           "Verify launch permissions, selected hook and final payout recipients",
           "Verify live GEM allocation, pool, authenticated quotes and all three swap routes",
-          "Rehearse production UI, keeper, multisig deployment, monitoring and recovery",
+          "Rehearse production UI, keeper, single-signer deployment, monitoring and recovery",
           "Independent review and explicit release approval"]};
     } catch (e) { errors.push(new URL(url).hostname+" "+e.message.slice(0,190)); }
   }
@@ -208,7 +239,9 @@ export async function inspect() {
 if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
   const local = process.argv.includes("--draft");
   try {
-    const report=local ? {status:"BLOCKED",mode:"draft-only",policy:inspectDraft(draft)} : await inspect();
+    const configured=process.argv.includes("--accounts")
+      ? {...draft,...(await import("./ink-accounts.mjs")).localRoles()} : draft;
+    const report=local ? {status:"BLOCKED",mode:"draft-only",policy:inspectDraft(configured)} : await inspect(configured);
     console.log(JSON.stringify(report,null,2));
     if (process.argv.includes("--strict")) process.exitCode=2;
   } catch (e) {

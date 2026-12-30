@@ -49,7 +49,7 @@ contract InkOpeningCheck {
 }
 
 /// @notice Ink-only review candidate. Does not change the V5 deployment or its emission table.
-/// @dev Starts paused. Use a verified governance contract for owner, independent of the deployer.
+/// @dev Starts paused. The dedicated owner may be a single signer or a contract wallet.
 contract InkMainnetMine is InkGridMine {
     InkOpeningCheck private immutable opening = new InkOpeningCheck();
 
@@ -63,7 +63,8 @@ contract InkMainnetMine is InkGridMine {
         uint256 minimumPerTile
     ) InkGridMine(gem, C.HKT_INK, C.QUOTRON_INK, C.USDC_INK, vault, adapter, treasury, relayer, 60, 256, minimumPerTile) {
         if (
-            block.chainid != C.INK_MAINNET_CHAIN_ID || governance.code.length == 0 || adapter.code.length == 0
+            block.chainid != C.INK_MAINNET_CHAIN_ID || governance == address(0) || adapter.code.length == 0
+                || msg.sender == governance || msg.sender == treasury || msg.sender == relayer
                 || governance == relayer || governance == treasury || treasury == relayer || minimumPerTile == 0
                 || prizeVault.quotron() != C.QUOTRON_INK || IOpeningGem(gem).decimals() != 18
         ) revert BadValue();
