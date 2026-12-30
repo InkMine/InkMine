@@ -1,5 +1,6 @@
 const DAY = 86400;
-const WEEK = 7 * DAY;
+const INTERVAL = 4 * 3600;
+export const APR_REFRESH_MS = 30 * 60 * 1000;
 const MULTICALL = "0xcA11bde05977b3631167028862bE2a173976CA11";
 
 // Split-pool mines only. Read all three denominators and cumulative counters
@@ -51,7 +52,7 @@ function period(kind, before, after, seconds, gemRate) {
   const result = {principal, rewards, apr:null};
   if (rewards == null) return {...result, status:"unavailable"};
   if (principal === 0n) return {...result, status:"empty"};
-  if (seconds < DAY) return {...result, status:"warming"};
+  if (!seconds) return {...result, status:"new"};
   const inGem = kind === "refine";
   if (!inGem && !(gemRate > 0n)) return {...result, status:"no-quote"};
   // Both GEM and the test swap quote use token wei. USDC has 6 decimals.
@@ -61,8 +62,8 @@ function period(kind, before, after, seconds, gemRate) {
   return {...result, status:"ready", apr:Number(numerator)/Number(denominator)};
 }
 
-// Headline: trailing seven days (since launch for younger mines), divided by
-// today's pool size. Points: complete 24h intervals with each closing pool size.
+// Headline: trailing 24h or the exact time since launch, using current balances.
+// Points: up to six complete 4h intervals with each closing pool size.
 // Both use the supplied current test quote. Times are Unix seconds, APR is %.
 export async function loadApr(options) {
   const {rpc, chainId, gemRate} = options;
@@ -73,12 +74,14 @@ export async function loadApr(options) {
   const now = await read(head.number, asOf);
   const age = asOf - now.startedAt;
   if (!Number.isSafeInteger(age) || age < 0) throw Error("Invalid APR start time");
-  const seconds = Math.min(age, WEEK);
+  const seconds = Math.min(age, DAY);
   const launch = {stake:{vested:0n}, burn:{vested:0n}, refine:{vested:0n}};
   // Ink produces one block per second. Never silently use a newer block when
   // archive state is missing or a local time jump broke this correspondence.
-  const history = await Promise.all(Array.from({length:Math.floor(seconds/DAY)}, async (_, i) => {
-    const offset = (i+1)*DAY;
+  // Before two points are possible, the headline needs only the current state.
+  const buckets = seconds < 2*INTERVAL ? 0 : Math.floor(seconds/INTERVAL);
+  const history = await Promise.all(Array.from({length:buckets}, async (_, i) => {
+    const offset = (i+1)*INTERVAL;
     if (offset === age) return launch;
     if (offset > head.number) return null;
     try {
@@ -88,13 +91,13 @@ export async function loadApr(options) {
       return null;
     }
   }));
-  const baseline = age <= WEEK ? launch : history.at(-1);
+  const baseline = age <= DAY ? launch : history.at(-1);
   const samples = [now, ...history];
   const report = {asOf, seconds};
   for (const kind of ["stake", "burn", "refine"]) {
     const points = history.map((before, i) => ({
-      time: asOf-i*DAY,
-      apr: period(kind, before, samples[i], DAY, gemRate).apr
+      time: asOf-i*INTERVAL,
+      apr: period(kind, before, samples[i], INTERVAL, gemRate).apr
     })).reverse();
     report[kind] = {...period(kind, baseline, now, seconds, gemRate), points};
   }
