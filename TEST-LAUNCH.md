@@ -4,11 +4,13 @@ The [test site](https://inkmine.ink) runs on Ink Sepolia with mock assets. Broad
 
 ## Resetting a test season
 
-The season registry is [0xaa50dB5eF53b8D41cF1D5fFcb557DD2C5719Cc4D](https://explorer-sepolia.inkonchain.com/address/0xaa50dB5eF53b8D41cF1D5fFcb557DD2C5719Cc4D). The first mine is [0xdE84d4Ce8F322eAeF0fC4E1416Fd498751d4aBD9](https://explorer-sepolia.inkonchain.com/address/0xdE84d4Ce8F322eAeF0fC4E1416Fd498751d4aBD9).
+The V4 season registry is [0x4566e2942516c12b3b5FAfb9Df9C1D8a28F24b4F](https://explorer-sepolia.inkonchain.com/address/0x4566e2942516c12b3b5FAfb9Df9C1D8a28F24b4F). The first mine is [0x19F70265Ae48d2C473F29ADF876f318f12e23d40](https://explorer-sepolia.inkonchain.com/address/0x19F70265Ae48d2C473F29ADF876f318f12e23d40).
 
-Connect the registry operator wallet. Choose **Reset test** next to **Test history** in the footer, confirm the dialog and sign on Ink Sepolia. This starts new contracts for everyone and costs test ETH. The transaction checks the expected season. Active rounds, prize draws, queued purchases and allocations must finish first. Previously credited rewards and stakes stay on the old contracts. Use **Test history** to claim or unstake. Power does not transfer. [V1](https://inkmine.ink/?season=v1#mine) and [V2](https://inkmine.ink/?season=v2-1#mine) remain independent. After a reset, use Stop & refund in the archived season to retrieve any unspent AutoMiner budget.
+Season 1 opened at block 69640138. The [Burn pool](https://explorer-sepolia.inkonchain.com/address/0xC2b87B869722DfD5804258cfBF53A831b2061744) burns [test GEM](https://explorer-sepolia.inkonchain.com/address/0x52C5507B0Da63a115Ee6E84A997b909a8E930f18) directly. Confirm `useBurnSink() == false`. Approve the pool only for a burn, and the mine only for ordinary staking. The [Stake screen](https://inkmine.ink/#stake) tracks each USDC stream separately. [Mine](https://inkmine.ink/#mine) shows Refine APR under unrefined GEM. APR requires at least one day of history and a nonzero pool.
 
-Each V3 season has 60-second entry windows and its own AutoMiner. The initial [AutoMiner](https://explorer-sepolia.inkonchain.com/address/0xaDBC8A11B5D3ce717020B33529c98c99622CF8BD) accepts mock USDC only. The keeper pays test gas for automated batches. Check the current mine's `autoMiner()` address after every reset.
+Connect the registry operator wallet. Choose **Reset test** next to **Test history** in the footer, confirm the dialog and sign on Ink Sepolia. This starts new contracts for everyone and costs test ETH. The transaction checks the expected season. Active rounds, prize draws, queued purchases and allocations must finish first. Previously credited rewards and stakes stay on the old contracts. Use **Test history** to claim or unstake. Power and burn positions do not transfer. [V1](https://inkmine.ink/?season=v1#mine), [V2](https://inkmine.ink/?season=v2-1#mine) and [V3](https://inkmine.ink/?season=v3-1#mine) remain independent. After a reset, use Stop & refund in the archived season to retrieve any unspent AutoMiner budget.
+
+Each V4 season has 60-second entry windows and its own AutoMiner. The initial [AutoMiner](https://explorer-sepolia.inkonchain.com/address/0x3Ea0c3A19041a084c877BBEA2f2Cc1EfA77e1B3f) accepts mock USDC only. The keeper pays test gas for automated batches. Check the current mine's `autoMiner()` address after every reset.
 
 For the current mine, read `mines(season())` from the registry. The site and relayer follow it automatically. Do not rerun the deployment script to reset.
 
@@ -19,7 +21,7 @@ Product: **InkMine**. Token: **Gem** / **GEM**. Players deploy mock USDC in this
 | Network | Chain ID | RPC placeholder | Role |
 |---|---|---|---|
 | Anvil local | 31337 | `http://127.0.0.1:8545` | Current playable stack |
-| Ink Sepolia | 763373 | `https://rpc-gel-sepolia.inkonchain.com` or `INK_SEPOLIA_RPC_URL` | Test-launch target after approval |
+| Ink Sepolia | 763373 | `https://rpc-gel-sepolia.inkonchain.com` or `INK_SEPOLIA_RPC_URL` | Active V4 test deployment |
 | Ink mainnet | 57073 | `https://rpc-gel.inkonchain.com` | Documented only. Disabled. |
 
 Official Ink network details: [docs.inkonchain.com/general/network-information](https://docs.inkonchain.com/general/network-information).
@@ -28,7 +30,7 @@ Official Ink network details: [docs.inkonchain.com/general/network-information](
 
 | Asset | Local | Ink Sepolia package | Ink mainnet |
 |---|---|---|---|
-| GEM | Local fixed-supply Gem, 1,000,000 supply, 900,000 mining reserve | Test Gem deployed with the mine after approval | Not launched |
+| GEM | Local burnable Gem, 1,000,000 supply, 900,000 mining reserve | Burnable test GEM with 1,000,000 initial supply | Not launched |
 | USDC | Mock USDC, 6 decimals | Mock USDC, 6 decimals | No canonical Ink USDC address is documented in this repo |
 | HKT | Mock HKT | Mock HKT | `0xcf010BA185Fd6ee6027b141e2C32614D673f8258` unused |
 | QUOTRON | Mock QUOTRON | Mock QUOTRON | `0xfe858a0Dd13DB45Cc11E89902B44e139865e2012` unused |
@@ -40,17 +42,17 @@ The HKT and QUOTRON addresses in this repo are Ink **mainnet** tokens. This pack
 
 Use Node 22+, Foundry and Solidity 0.8.28. Install the locked JavaScript dependencies. In this checkout the Windows launcher also detects the sibling validation-tools directory. Keep the local .env file out of version control. Use a dedicated test-only account funded with [Ink Sepolia ETH](https://docs.inkonchain.com/tools/faucets).
 
-1. Copy .env.example to .env if it does not already exist. Set INK_SEPOLIA_RPC_URL (HTTPS) and INK_SEPOLIA_DEPLOYER_KEY locally. A separate KEEPER_KEY can be set for a second funded test account. ADMIN is the protocol fee recipient. The deployer owns the mine. Never paste secret values into a chat or a web form.
+1. Copy .env.example to .env if it does not already exist. Set INK_SEPOLIA_RPC_URL (HTTPS) and INK_SEPOLIA_DEPLOYER_KEY locally. A separate KEEPER_KEY can be set for a second funded test account. ADMIN is the protocol fee recipient. The deployer operates the registry, which owns the mine. Never paste secret values into a chat or a web form.
 2. Run `npm run check:sepolia`. This checks chain 763373, balances and Quicknet reachability, then simulates on the RPC fork. Confirm sufficient funds for the estimate. No broadcast.
 3. For an approved test launch only, temporarily set INK_SEPOLIA_BROADCAST_APPROVED=true and run `npm run deploy:sepolia`. Clear the flag immediately afterward. Check deployment receipts before retrying any interrupted run. Do not redeploy a partially broadcast stack.
-4. The Foundry script only writes an unready plan. After confirmation the launcher validates the live contracts, vault, swap inventory, reward reserve and a real Quicknet proof before generating frontend/deployments/ink-sepolia-v3.json and dist-sepolia. Use `npm run verify:sepolia` to repeat that step with the original plan. Never overwrite it with another simulation before verification.
+4. The Foundry script only writes an unready plan. After confirmation the launcher validates the live contracts, vault, swap inventory, reward reserve and a real Quicknet proof before generating frontend/deployments/ink-sepolia-v4.json and dist-sepolia. Use `npm run verify:sepolia` to repeat that step with the original plan, Foundry receipts and an RPC that serves the launch block. Never overwrite it with another simulation before verification.
 5. Run `npm run keeper:sepolia` on a persistent host. Publish only dist-sepolia. No key or private RPC endpoint belongs in the public site. Each test wallet can claim 100 mock USDC once and needs separate test ETH for gas.
 
 The public relay and Explore verification use the drand Quicknet HTTP API. Anyone can submit a proof. Test the manual button, timeout refunds, split Power entries and staking before inviting players. There is no mainnet path.
 
 ## Local simulation
 
-With local Anvil on 31337 and Foundry on PATH, `npm run dry-run:sepolia` simulates the script without broadcasting. Use a fresh local checkout so a public deployment plan is never overwritten. Run `node --test test/runtime.test.mjs` and `forge test` for the automated checks.
+With local Anvil on 31337 and Foundry on PATH, `npm run dry-run:sepolia` simulates the script without broadcasting. Use a fresh local checkout so a public deployment plan is never overwritten. Run `npm run test:js` and `forge test` for the automated checks.
 
 ## Porkbun Static Hosting for inkmine.ink
 

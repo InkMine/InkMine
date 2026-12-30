@@ -1,5 +1,8 @@
 import { phase, quotron, rewardQuote, enrichRows, hktPrice, HKT_POOL, STATE_VIEW } from "./ledger.mjs";
 import { fetchProof, beaconTime, beaconURL } from "./quicknet.mjs";
+import { installDiagnostics } from "./diagnostics.mjs";
+import { loadApr } from "./apr.mjs";
+import { renderApr } from "./rates.mjs";
 const LOCAL_CHAIN_ID = 31337n;
 const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
 const INK_SEPOLIA_CHAIN_ID = 763373n;
@@ -15,12 +18,26 @@ const USDC_ABI = [
 const GEM_ABI = USDC_ABI;
 const stakeAmtInput = document.getElementById("stakeAmt");
 const selected = new Set();
+let burnMode = false;
 
 const honey = document.getElementById("honey");
 const amtInput = document.getElementById("amt");
 const selection = document.getElementById("selection");
 const countEl = document.getElementById("count");
 const toastEl = document.getElementById("toast");
+// Both bars can change height on connection, overflow, rotation or safe-area changes.
+const dock = document.querySelector("footer");
+const navigation = document.querySelector("header nav");
+function measureDock() {
+  const barHeight = getComputedStyle(navigation).position === "fixed" ? navigation.offsetHeight : 0;
+  document.documentElement.style.setProperty("--nav-h", barHeight+"px");
+  document.documentElement.style.setProperty("--dock-h", dock.offsetHeight+"px");
+}
+const dockObserver = new ResizeObserver(measureDock);
+dockObserver.observe(dock);
+dockObserver.observe(navigation);
+window.addEventListener("resize",measureDock);
+measureDock();
 
 let chain = null;
 let state = null;
@@ -62,7 +79,7 @@ const set = (id, value) => {
   const next = String(value ?? "—");
   if (node.textContent === next) return;
   node.textContent = next;
-  if (["volume", "total", "count", "jackpotBal", "motherlode"].includes(id)) {
+  if (["volume", "total", "count", "jackpotBal", "motherlode", "hktPrice", "gemPrice", "addedWeight"].includes(id)) {
     node.classList.remove("roll");
     void node.offsetWidth;
     node.classList.add("roll");
@@ -100,12 +117,32 @@ const cards = Array.from({ length: 25 }, (_, i) => {
   el.onclick = () => {
     if (busy) return;
     if (selected.has(i)) selected.delete(i);
-    else selected.add(i);
+    else {
+      selected.add(i);
+      chipOre(el);
+    }
     render();
   };
   honey.append(el);
   return el;
 });
+function chipOre(el) {
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const layer = document.createElement("i");
+  layer.className = "oreDust";
+  layer.setAttribute("aria-hidden","true");
+  layer.style.left = (el.offsetLeft+el.offsetWidth/2)+"px";
+  layer.style.top = (el.offsetTop+el.offsetHeight*.46)+"px";
+  for (let i=0; i<8; i++) {
+    const particle = document.createElement("i");
+    const angle = i*Math.PI/4, distance = el.offsetWidth*(.4 + Math.random()*.28);
+    particle.style.setProperty("--x",Math.cos(angle)*distance+"px");
+    particle.style.setProperty("--y",Math.sin(angle)*distance-10+"px");
+    layer.append(particle);
+  }
+  honey.append(layer);
+  setTimeout(()=>layer.remove(),700);
+}
 function renderBoard() {
   const winner = state?.winningIndex ?? -1;
   const result = winner >= 0 ? state.roundId : null;
@@ -402,9 +439,7 @@ function render() {
   set("accountLine", logged ? shortAddr(s.account) : "Connect wallet");
   for (const id of ["gemBal", "stakedBal", "usdcClaim", "unrefined", "hktClaim"])
     set(id, logged ? label(s[id]) : "—");
-  set("stakeYield", (logged ? label(s.stakeYield) : "—") + " USDC");
-  set("stakeShare", logged ? share(s.stakedRaw, s.poolRaw) : "—");
-  set("poolStake", s ? label(E.formatEther(s.poolRaw)) + " GEM" : "—");
+  set("burnedBal", logged && s.hasBurn ? label(E.formatEther(s.burned)) : "—");
   for (const id of ["potGem", "motherlode"]) set(id, label(s?.motherlode, 4));
   for (const id of ["potHkt", "motherlodeHkt"]) set(id, label(s?.motherlodeHkt, 4));
   paintPrices(s);
@@ -497,7 +532,7 @@ function render() {
   }
   if (s?.account && clock && clock.end <= performance.now()) $("deploy").disabled = true;
   $("unstakeAll").disabled = $("unstakeBtn").disabled = pending || !logged || !s.stakedRaw;
-  $("claimYield").disabled = pending || !logged || Number(s.stakeYield) <= 0;
+  paintStake();
   paintDraw();
 }
 let connecting = false;
@@ -583,20 +618,24 @@ async function chooseSeason(d) {
   const registry = new E.Contract(d.registry, registryABI, rpc);
   const v2 = new E.Contract("0x76cc80A2143597Db8719CFF4359B79cD41a43Ee8",registryABI,rpc);
   const ctx = {deployment:d};
-  const [latest, operator, oldCount] = await batch(ctx, [[registry,"season"],[registry,"operator"],[v2,"season"]]);
+  const v3 = new E.Contract("0xaa50dB5eF53b8D41cF1D5fFcb557DD2C5719Cc4D",registryABI,rpc);
+  const [latest, operator, oldCount, v3Count=0n] = await batch(ctx, [[registry,"season"],[registry,"operator"],
+    [v2,"season"],...(d.version===4 ? [[v3,"season"]] : [])]);
   const requested = query.get("season");
   const legacy = requested === "v1";
-  const previous = /^v2-\d+$/.test(requested) ? Number(requested.slice(3)) : 0;
-  const isV2 = previous > 0 && previous <= Number(oldCount);
+  const previous = /^v[23]-\d+$/.test(requested) ? Number(requested.slice(3)) : 0;
+  const isV2 = previous > 0 && requested.startsWith("v2-") && previous <= Number(oldCount);
+  const isV3 = previous > 0 && requested.startsWith("v3-") && previous <= Number(v3Count);
   const index = Number(requested);
-  const season = isV2 ? previous : Number.isSafeInteger(index) && index > 0 && index <= Number(latest) ? index : Number(latest);
-  const archive = legacy || isV2 || season !== Number(latest);
+  const season = isV2 || isV3 ? previous : Number.isSafeInteger(index) && index > 0 && index <= Number(latest) ? index : Number(latest);
+  const archive = legacy || isV2 || isV3 || season !== Number(latest);
   const menu = $("seasons");
   menu.replaceChildren(new Option("Live · Season " + latest, ""));
   for (let i = Number(latest)-1; i > 0; i--) menu.add(new Option("Season " + i, i));
+  for (let i = Number(v3Count); i > 0; i--) menu.add(new Option("V3 · Season " + i, "v3-" + i));
   for (let i = Number(oldCount); i > 0; i--) menu.add(new Option("V2 · Season " + i, "v2-" + i));
   menu.add(new Option("Original V1", "v1"));
-  menu.value = legacy ? "v1" : isV2 ? "v2-" + previous : archive ? String(season) : "";
+  menu.value = legacy ? "v1" : isV2 || isV3 ? requested : archive ? String(season) : "";
   menu.onchange = () => location.assign((menu.value ? "?season=" + menu.value : "./") + "#mine");
   $("archives").hidden = false;
   $("archiveNote").hidden = !archive;
@@ -607,13 +646,15 @@ async function chooseSeason(d) {
     if (old.mine.toLowerCase() !== "0x4400c5c045909dbf49f1c573b13491732bbbdd41") throw Error("Wrong V1");
     return {...old, legacy, archive};
   }
-  const source = isV2 ? v2 : registry;
+  const source = isV2 ? v2 : isV3 ? v3 : registry;
   const [mine] = await batch(ctx,[[source,"mines",season]]);
   const fields = {usdc:"usdc",gameToken:"gameToken",hkt:"hkt",quotron:"quotron",vault:"prizeVault",swap:"swapAdapter",verifier:"verifier"};
   if (!isV2) fields.autoMiner = "autoMiner";
   const contract = new E.Contract(mine,Object.values(fields).map(m=>"function "+m+"() view returns(address)"),rpc);
   const values = await batch(ctx,Object.values(fields).map(m=>[contract,m]));
-  return {...d,registry:source.target,autoMiner:null,...Object.fromEntries(Object.keys(fields).map((key,i)=>[key,values[i]])),mine,season,operator,archive};
+  const {burnPool,useBurnSink,startedAt,deployedAtBlock,...base} = d;
+  const config = isV2 || isV3 ? {...base,version:isV2 ? 2 : 3} : season === 1 ? d : base;
+  return {...config,registry:source.target,autoMiner:null,...Object.fromEntries(Object.keys(fields).map((key,i)=>[key,values[i]])),mine,season,operator,archive};
 }
 
 function calibrate(session, id, deadline, now, received, duration, active, processing) {
@@ -722,7 +763,7 @@ async function connectLocal(deployment) {
     throw new Error("Connect an injected wallet for this network");
   }
   const ethers = window.ethers;
-  const abi = await (await fetch("./abi/InkGridMine.json?v=3")).json();
+  const abi = await (await fetch("./abi/InkGridMine.json?v=6")).json();
   const provider = new ethers.JsonRpcProvider(deployment.rpcUrl);
   if ((await provider.getNetwork()).chainId !== LOCAL_CHAIN_ID) throw new Error("Local RPC chain mismatch");
   await provider.getBlockNumber();
@@ -745,7 +786,7 @@ async function connectInjected(deployment) {
   assertPlayableDeployment(deployment);
   if (!window.ethereum) throw new Error("No injected wallet");
   const ethers = window.ethers;
-  const abi = await (await fetch("./abi/InkGridMine.json?v=3")).json();
+  const abi = await (await fetch("./abi/InkGridMine.json?v=6")).json();
   let provider = new ethers.BrowserProvider(window.ethereum);
   await provider.send("eth_requestAccounts", []);
   const expected = BigInt(deployment.chainId);
@@ -803,6 +844,58 @@ async function connectInjected(deployment) {
   };
 }
 
+const BURN_ABI = [
+  "function mine() view returns(address)", "function gameToken() view returns(address)",
+  "function usdc() view returns(address)", "function useBurnSink() view returns(bool)",
+  "function burnedOf(address) view returns(uint256)", "function earned(address) view returns(uint256)",
+  "function totalBurned() view returns(uint256)", "function totalFundedUsdc() view returns(uint256)",
+  "function burn(uint256)", "function claim()"
+];
+
+async function attachBurnPool(session) {
+  if (session.hasBurn != null) return;
+  const {deployment:d, mine, wallet, provider} = session;
+  if (d.version !== 4 && BigInt(d.chainId) !== LOCAL_CHAIN_ID) {
+    session.hasBurn = false;
+    return;
+  }
+  const [address] = await batch(session, [[mine,"burnPool"]]);
+  const pool = new E.Contract(address, BURN_ABI, wallet || provider);
+  const [owner, gem, usd, sink] = await batch(session,
+    ["mine","gameToken","usdc","useBurnSink"].map(method=>[pool,method]));
+  if (owner !== E.getAddress(d.mine) || gem !== E.getAddress(d.gameToken) || usd !== E.getAddress(d.usdc) ||
+      (d.burnPool && E.getAddress(d.burnPool) !== address) || (d.useBurnSink != null && d.useBurnSink !== sink))
+    throw Error("Wrong Burn pool for this season");
+  d.burnPool = address;
+  d.useBurnSink = sink;
+  session.burnPool = pool;
+  session.hasBurn = true;
+}
+
+// APR uses historical blocks. Slow archive nodes must never block live rounds or claims.
+function refreshRates(session, s) {
+  $("poolRates").hidden = $("refineApr").hidden = !session.hasBurn;
+  if (!session.hasBurn) return;
+  const key = [s.poolRaw, s.poolBurned, s.gemRate, s.lastPlayed, s.unrefined, Math.floor(s.now/300)].join("/");
+  if (session.readingRates || (key === session.rateKey && Date.now() < session.rateNext)) return;
+  const paint = result => {
+    if (session !== chain) return;
+    for (const kind of ["stake","burn","refine"]) renderApr($(kind+"Apr"),kind,result);
+  };
+  if (!session.rateKey) paint(null);
+  session.readingRates = true;
+  session.rateKey = key;
+  const d = session.deployment;
+  publicRead(d, rpc=>loadApr({ethers:E, rpc, mine:session.mine, pool:session.burnPool,
+    chainId:d.chainId, gemRate:s.gemRate})).then(result=>{
+    session.rateNext = Date.now()+300000;
+    paint(result);
+  }).catch(()=>{
+    session.rateNext = Date.now()+30000;
+    paint(false);
+  }).finally(()=>{ session.readingRates = false; });
+}
+
 async function refreshChain() {
   if (!chain || busy || refreshInFlight) return;
   refreshInFlight = true;
@@ -835,6 +928,7 @@ async function refreshChain() {
     const showBoard = roundOpen || (d.archive && roundId>0n);
     const showResult = !roundOpen && roundId>0n && (d.archive || !state || state.active);
     session.swap ??= new E.Contract(d.swap,["function tokensPerUsdc(address) view returns(uint256)"],session.provider);
+    await attachBurnPool(session);
     const calls = [[mine,"epochTotalWeight",epoch],[session.swap,"tokensPerUsdc",d.gameToken],
       [session.swap,"tokensPerUsdc",d.hkt],[mine,"drawVoided",epoch-1n]];
     if (showBoard) calls.push(...["getTileTotals","getTileMinerCounts","roundMinerCount","roundDeployed"]
@@ -851,7 +945,17 @@ async function refreshChain() {
       session.auto ??= new E.Contract(d.autoMiner,AUTO_ABI,wallet);
       calls.push([session.auto,"plan",account]);
     }
+    if (session.hasBurn) {
+      const pool = session.burnPool;
+      calls.push([mine,"totalStakingFundedUsdc"],[pool,"totalFundedUsdc"],[pool,"totalBurned"]);
+      if (hasWallet) calls.push([pool,"burnedOf",account],[pool,"earned",account]);
+    }
     const values = await batch(session, calls);
+    const burnYield = session.hasBurn && hasWallet ? usdc(values.pop()) : "0";
+    const burned = session.hasBurn && hasWallet ? values.pop() : 0n;
+    const poolBurned = session.hasBurn ? values.pop() : 0n;
+    const burnFunds = session.hasBurn ? values.pop() : 0n;
+    const stakeFunds = session.hasBurn ? values.pop() : 0n;
     const plan = session.auto ? values.pop() : null;
     const [totalWeight,gemRate,hktRate,drawRefunded] = values.splice(0,4);
     const [totals,counts,players=0n,volume=0n] = showBoard ? values.splice(0,4) : [];
@@ -902,6 +1006,7 @@ async function refreshChain() {
       totalWeight,
       balance,
       poolRaw,
+      poolBurned, burned, burnYield, burnFunds, stakeFunds, hasBurn:session.hasBurn,
       players,
       stakedRaw: stakedBal,
       processing,
@@ -920,6 +1025,7 @@ async function refreshChain() {
     }
     $("chainBanner").hidden = true;
     render();
+    refreshRates(session, state);
     updateHistory();
     updateRecent();
     settlementChange(previous,state,session).catch(()=>{});
@@ -951,7 +1057,7 @@ async function transact(make, message) {
     const tx = await make(session, state);
     await tx.wait();
     if (session === chain) {
-      $("powerAmt").value = "";
+      if (route === "prize") $("powerAmt").value = "";
       toast(message);
     }
   } catch (err) {
@@ -1081,14 +1187,111 @@ $("minus").onclick = () => {
   if (ids.length) selected.delete(ids[0]);
   render();
 };
-async function ensureGemApproval(amount) {
-  const account = chain.account || chain.wallet.address || (await chain.wallet.getAddress());
-  const allowance = await chain.gem.allowance(account, chain.deployment.mine);
+async function ensureGemApproval(session, amount, spender = session.deployment.mine) {
+  const allowance = await session.gem.allowance(session.account, spender);
   if (allowance !== amount) {
-    const approveTx = await chain.gem.approve(chain.deployment.mine, amount);
+    if (chain !== session) throw Error("Wallet changed");
+    const approveTx = await session.gem.approve(spender, amount);
     await approveTx.wait();
   }
+  if (session !== chain || stale) throw Error("Reconnect and review your position");
 }
+
+function stakeAmount() {
+  const value = stakeAmtInput.value.trim();
+  if (!/^(?:\d+\.?\d*|\.\d+)$/.test(value) || value.length > 42) return 0n;
+  try { return E.parseEther(value); } catch { return 0n; }
+}
+function paintStake() {
+  const s = state;
+  const amount = stakeAmount();
+  const pending = busy || connecting || stale;
+  const insufficient = s?.account && amount > E.parseEther(s.gemBal);
+  $("flexMode").disabled = $("burnMode").disabled = busy;
+  $("flexMode").setAttribute("aria-pressed",String(!burnMode));
+  $("burnMode").setAttribute("aria-pressed",String(burnMode));
+  $("flexActions").hidden = $("unstakeAll").hidden = burnMode;
+  $("reviewBurn").hidden = !burnMode;
+  $("stakeAmt").setAttribute("aria-invalid",String(!!stakeAmtInput.value && !amount));
+  $("stakeBtn").disabled = pending || !!s?.archive || !!(s?.account && (!amount || insufficient));
+  $("unstakeBtn").disabled = pending || !s?.account || !amount || amount > s.stakedRaw;
+  $("reviewBurn").disabled = pending || !s?.hasBurn || !!s.archive || !!(s.account && (!amount || insufficient));
+  set("reviewBurn", !s?.hasBurn || s.archive ? "Burn unavailable" : s.account ? "Review burn" : "Connect wallet");
+  const position = burnMode ? s?.burned : s?.stakedRaw;
+  const pool = burnMode ? s?.poolBurned : s?.poolRaw;
+  const earned = burnMode ? s?.burnYield : s?.stakeYield;
+  const funded = burnMode ? s?.burnFunds : s?.stakeFunds;
+  const name = burnMode ? "Burn" : "Stake";
+  const available = !!s && (!burnMode || s.hasBurn);
+  const logged = available && !!s.account;
+  set("stakeTerms", burnMode
+    ? "Burn GEM permanently to share 4% of losing tile deposits. Burned GEM cannot be recovered."
+    : "Withdraw GEM anytime. Stakers share 0.5% of losing tile deposits.");
+  set("positionLabel", burnMode ? "Your burn total after" : "Your stake after");
+  set("nextPosition", logged && amount && !insufficient ? label(E.formatEther(position+amount),6)+" GEM" : "—");
+  set("yieldHeading", name+" rewards");
+  set("stakeYield", (logged ? label(earned,6) : "—")+" USDC");
+  set("claimYield", "Claim "+name+" USDC");
+  $("claimYield").disabled = pending || !logged || Number(earned) <= 0;
+  set("poolCut", burnMode ? "4%" : "0.5%");
+  $("poolCutRow").hidden = !available;
+  set("poolLabel", burnMode ? "Total burned by players" : "Total staked");
+  set("poolStake", available ? label(E.formatEther(pool))+" GEM" : "—");
+  $("poolFundsRow").hidden = !s?.hasBurn;
+  set("poolFunds", s?.hasBurn ? label(usdc(funded),6) : "—");
+  set("stakeShare", logged ? share(position,pool) : "—");
+  $("poolShareFill").style.width = (logged && pool ? Number(position*10000n/pool)/100 : 0)+"%";
+  set("yieldNote", s?.hasBurn === false ? "This archive supports ordinary staking only."
+    : "Pool fees come from losing tiles. USDC streams over 24 hours. APR uses up to seven days of past rewards.");
+  $("afterStake").hidden = !s?.account || !amount || insufficient || !!s.archive || (burnMode && !s.hasBurn);
+  if (!$("afterStake").hidden) {
+    $("afterStake").firstElementChild.textContent = burnMode ? "Share after burn" : "Share after stake";
+    set("postShare",share(position+amount,pool+amount));
+  }
+  const hint = burnMode && s?.archive ? "This season is archived. You can still claim rewards."
+    : burnMode && !s?.hasBurn ? "Waiting for the Burn pool."
+    : !amount && stakeAmtInput.value ? "Enter a positive GEM amount with up to 18 decimals."
+    : insufficient && (burnMode || amount > s.stakedRaw) ? "Not enough GEM in your wallet." : "";
+  $("stakeHint").hidden = !hint;
+  set("stakeHint",hint);
+}
+function pickStakeMode(burn) {
+  if (busy || burnMode === burn) return;
+  burnMode = burn;
+  document.querySelector('[data-page="stake"]').classList.toggle("burning",burn);
+  if (burn) stakeAmtInput.value = "";
+  if (!burn && !stakeAmtInput.value) stakeAmtInput.value = "1";
+  paintStake();
+}
+$("burnMode").onclick = () => pickStakeMode(true);
+$("flexMode").onclick = () => pickStakeMode(false);
+stakeAmtInput.addEventListener("input",paintStake);
+$("burnAck").onchange = () => { $("burnConfirm").disabled = !$("burnAck").checked; };
+$("reviewBurn").onclick = () => {
+  if (!state?.hasBurn || !burnMode || stale || busy || state.archive) return;
+  if (!state.account) return connect();
+  const session = chain, amount = stakeAmount(), account = state.account;
+  if (!amount || amount > E.parseEther(state.gemBal)) return;
+  const dialog = $("burnDialog");
+  dialog.returnValue = "";
+  $("burnAck").checked = false;
+  $("burnConfirm").disabled = true;
+  const action = session.deployment.useBurnSink ? "Send to 0x000000000000000000000000000000000000dEaD" : "Burn";
+  set("burnSummary", action+" · "+E.formatEther(amount)+" GEM on "+state.mode+" · "+shortAddr(account)+"?");
+  dialog.onclose = () => {
+    if (dialog.returnValue !== "burn" || !$("burnAck").checked || session !== chain ||
+        !burnMode || !state?.hasBurn || state.account !== account || stakeAmount() !== amount ||
+        route !== "stake" || stale || busy || state.archive) return;
+    transact(async active => {
+      await ensureGemApproval(active,amount,active.burnPool.target);
+      if (active !== session || state?.account !== account || route !== "stake") throw Error("Review your position again");
+      const tx = await active.burnPool.burn(amount);
+      stakeAmtInput.value = "";
+      return tx;
+    }, "GEM burned · Burn share updated");
+  };
+  dialog.showModal();
+};
 
 async function stakeGem() {
   if (!chain) return toast("Connect a wallet first");
@@ -1099,8 +1302,9 @@ async function stakeGem() {
     const raw = stakeAmtInput.value.trim();
     const amount = chain.ethers.parseEther(raw || "0");
     if (amount <= 0n) throw new Error("Enter GEM to stake");
-    await ensureGemApproval(amount);
-    await (await chain.mine.stake(amount)).wait();
+    const session = chain;
+    await ensureGemApproval(session,amount);
+    await (await session.mine.stake(amount)).wait();
     toast("Staked");
   } catch (err) {
     toast(err.shortMessage || err.message);
@@ -1131,20 +1335,11 @@ async function unstakeGem() {
   }
 }
 
-async function claimYield() {
-  if (!chain) return toast("Connect a wallet first");
-  busy = true;
-  render();
-  try {
-    await (await chain.mine.claimStakingRewards()).wait();
-    toast("Yield claimed");
-  } catch (err) {
-    toast(err.shortMessage || err.message);
-  } finally {
-    busy = false;
-    render();
-    await refreshChain().catch(markFailure);
-  }
+function claimYield() {
+  const burn = burnMode;
+  if ($("claimYield").disabled || (burn && !chain?.burnPool)) return;
+  return transact(session => burn ? session.burnPool.claim() : session.mine.claimStakingRewards(),
+    (burn ? "Burn" : "Stake")+" USDC claimed");
 }
 
 $("all").onclick = () => {
@@ -1170,6 +1365,7 @@ $("amtMax").onclick = () => {
 };
 $("stakeAmtMax").onclick = () => {
   stakeAmtInput.value = state.gemBal;
+  paintStake();
 };
 $("unstakeAll").onclick = () => {
   stakeAmtInput.value = state.stakedBal;
@@ -1192,6 +1388,7 @@ function banner(message) {
   $("chainBanner").hidden = !message;
 }
 function resetSession() {
+  if ($("burnDialog").open) $("burnDialog").close("cancel");
   revealVersion++;
   dismissReveal();
   connectionVersion++;
@@ -1542,7 +1739,7 @@ async function boot() {
       const provider = readRPC(deployment);
       if ((await provider.getNetwork()).chainId !== BigInt(deployment.chainId))
         throw Error("Network mismatch");
-      const abi = await (await fetch("./abi/InkGridMine.json?v=3")).json();
+      const abi = await (await fetch("./abi/InkGridMine.json?v=6")).json();
       if (chain || connecting) return;
       chain = {
         ethers: E,
@@ -1564,6 +1761,7 @@ async function boot() {
     booting = false;
   }
 }
+installDiagnostics({ E, publicRead, session:()=>chain, beaconTime });
 boot();
 requestAnimationFrame(animateClock);
 setInterval(poll, 4000);

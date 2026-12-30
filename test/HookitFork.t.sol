@@ -5,6 +5,7 @@ import {Test} from "forge-std/Test.sol";
 import {InkGridConfig as Config} from "../src/InkGridConfig.sol";
 import {Vm} from "forge-std/Vm.sol";
 import {InkGridMine} from "../src/InkGridMine.sol";
+import {BurnPool} from "../src/BurnPool.sol";
 import {PrizeVault} from "../src/PrizeVault.sol";
 import {InkV4Adapter} from "../src/candidate/InkV4Adapter.sol";
 import {IERC20} from "forge-std/interfaces/IERC20.sol";
@@ -206,6 +207,37 @@ contract HookitForkTest is Test {
         assertEq(IERC20(token).balanceOf(address(mine)), Config.GAME_MINING_RESERVE);
         assertEq(IERC20(token).balanceOf(reserve), 0);
         _exerciseBuys(mine, vault, token);
+        _exerciseBurnStake(mine, IERC20(token));
+    }
+
+    function _exerciseBurnStake(InkGridMine mine, IERC20 gem) private {
+        // Use only the winner's claimed GEM from this fork-local round.
+        uint256 wallet = gem.balanceOf(address(this));
+        mine.claimTokens();
+        uint256 amount = gem.balanceOf(address(this)) - wallet;
+        assertGt(amount, 0);
+        uint256 supply = gem.totalSupply();
+        uint256 principal = gem.balanceOf(address(mine));
+        BurnPool burn = mine.burnPool();
+        uint256 held = burn.heldUsdc();
+        assertEq(held, 960_000); // 4% of 24 USDC on losing tiles
+        assertEq(mine.stakingHoldUsdc(), 120_000);
+        assertFalse(burn.useBurnSink());
+        assertTrue(gem.approve(address(burn), amount));
+        burn.burn(amount);
+        assertEq(gem.totalSupply(), supply - amount);
+        assertEq(gem.balanceOf(address(this)), wallet);
+        assertEq(gem.balanceOf(address(mine)), principal);
+        assertEq(mine.stakedOf(address(this)), 0);
+        assertEq(burn.burnedOf(address(this)), amount);
+        assertEq(burn.unstreamedUsdc(), held);
+        vm.warp(vm.getBlockTimestamp() + 24 hours);
+        uint256 before = mine.usdc().balanceOf(address(this));
+        burn.claim();
+        assertEq(mine.usdc().balanceOf(address(this)), before + held);
+        assertEq(mine.usdc().balanceOf(address(burn)), 0);
+        assertEq(mine.stakingHoldUsdc(), 120_000);
+        assertEq(mine.usdc().balanceOf(address(mine)), mine.totalUsdcLiabilities());
     }
 
     function _exerciseBuys(InkGridMine mine, PrizeVault vault, address token) private {
@@ -227,7 +259,7 @@ contract HookitForkTest is Test {
         );
         assertTrue(mine.roundSettled(1));
         assertEq(mine.pendingQuotronUsdc(), 240000);
-        assertEq(mine.pendingBuybackUsdc(), 1920000);
+        assertEq(mine.pendingBuybackUsdc(), 960_000);
         vm.startPrank(mine.keeper());
         mine.setSwapBounds(Config.HKT_INK, 100 ether, block.timestamp + 60);
         mine.setSwapBounds(Config.QUOTRON_INK, 0.0001 ether, block.timestamp + 60);
@@ -240,7 +272,7 @@ contract HookitForkTest is Test {
         // ETH-paired GEM and QUOTRON both sell HKT. A hook may defer the second
         // conversion. Retry the original pending budget on a later block.
         if (mine.pendingBuybackUsdc() != 0) {
-            assertEq(mine.pendingBuybackUsdc(), 1920000);
+            assertEq(mine.pendingBuybackUsdc(), 960_000);
             assertEq(IERC20(usd).allowance(address(mine), address(mine.swapAdapter())), 0);
             assertEq(mine.usdcClaimable(address(this)), refund);
             vm.roll(block.number + 30);
@@ -255,7 +287,7 @@ contract HookitForkTest is Test {
         assertEq(mine.pendingBuybackUsdc(), 0, "GEM deferred");
         assertGe(IERC20(Config.HKT_INK).balanceOf(address(mine)), 36 ether);
         assertGe(vault.quotronBalance(), 0.000024 ether);
-        assertGe(IERC20(token).balanceOf(mine.BURN_SINK()), 288 ether);
+        assertGe(IERC20(token).balanceOf(mine.BURN_SINK()), 144 ether);
         assertEq(mine.usdcClaimable(address(this)), refund);
         assertEq(IERC20(usd).balanceOf(address(mine)), mine.totalUsdcLiabilities());
         assertEq(IERC20(usd).allowance(address(mine), address(mine.swapAdapter())), 0);

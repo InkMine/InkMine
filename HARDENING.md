@@ -1,6 +1,15 @@
 # Hardening and frontend refresh
 
-Economic constants in src/InkGridConfig.sol are unchanged from ea705a4. The USDC refund waterfall, 24-hour staking duration, emission tranches, Motherlode probabilities/payouts, ticket formula and 10% refining policy remain in place.
+The current contracts split the former 8% losing-tile buyback allocation between a 4% GEM buyback and a separate 4% USDC BurnPool. Stake keeps its 0.5% USDC allocation and existing rounding dust. The 99% and 88% refund floors, 24-hour streams, emission tranches, Motherlode probabilities and payouts, Power formula and 10% refining policy remain in place. See [Stake and Burn](README.md#stake-and-burn) for the player-facing rules.
+
+## Stake and Burn accounting
+
+- The mine computes each player's combined 8% allocation per losing tile before splitting it. Burn receives the floor of half and buyback gets the remainder. The split cannot increase the total charge or shift residual dust away from Stake.
+- When the fee batch finishes, the mine deducts the Burn amount from its USDC liabilities, approves that exact amount to its immutable BurnPool and calls `fund(roundId, amount)`. The pool accepts only the mine and checks the exact balance increase. A failed transfer reverts the batch. Direct donations never enter reward counters. Voided rounds fund neither pool.
+- The mine records `StakingFunded` and BurnPool records `Funded` once per positive allocation. A new stream from an empty pool's held balance never counts as new funding. Check the pool's USDC balance against `totalFundedUsdc() - totalClaimedUsdc()`. The mine's GEM reserve includes only withdrawable Stake principal alongside its mining liabilities.
+- Each pool keeps an independent [RewardStreams](src/RewardStreams.sol) ledger. It uses cumulative sums and binary search to preserve each stream's 24-hour end without scanning its history. Positions settle accrued rewards before each balance change. Emptying Stake parks its unvested USDC in constant time. Burn positions are permanent and nontransferable.
+- Burn requires an exact GEM receipt and a corresponding supply reduction. On local Anvil and Ink Sepolia a failed zero-amount burn probe selects the fixed sink at construction for legacy GEM. There is no runtime switch or mainnet fallback. An old season retains its own claims after retirement.
+- The mine records only fees actually redistributed to other GEM holders in `totalRefineFeesGem()`. The final holder's fee is zero.
 
 ## Contract changes
 
@@ -9,7 +18,6 @@ Economic constants in src/InkGridConfig.sol are unchanged from ea705a4. The USDC
 - Permissionless, resumable 24-miner settlement and refund batches. HKT allocation uses a snapshot and cursor instead of replaying every historical round.
 - Pending winner GEM is included in reserve reconciliation; refining waits for a settlement to finish.
 - High-precision refining shares and final-holder dust cleanup. Voided rounds are excluded from streak gaps.
-- Staking prefix sums / binary search replace linear scans. Empty pools reset a generation in constant time. Aggregate rounding changes only sub-USDC-unit vesting dust; durations and shares do not change.
 - Local deployment refuses non-31337 networks.
 
 ## Operator integration
@@ -26,7 +34,9 @@ The relay reads pinned Quicknet rounds from the contract on restart. No per-roun
 - INKMINE_ENV=ink-sepolia npm run build:static
 - node --test test/runtime.test.mjs
 
-The Solidity suite includes multi-batch refunds/settlement, HKT backlog, invalid swap outputs, allowance isolation, quote expiry, adapter delay, refining fuzz conservation, voided-round streaks, 1,440 / 10,000 stream exit costs and prefix-sum vesting boundaries.
+The Solidity suite covers independent Stake and Burn claims, overlapping releases, empty pools, failed funding rollback, per-tile rounding, sink compatibility and claims across season resets. It also checks multi-batch refunds and settlement, HKT backlog, invalid swap outputs, allowance isolation, quote expiry, adapter delay, refining conservation, voided-round streaks and exit costs at 1,440 and 10,000 streams.
+
+For the split-pool build, the offline suite passed 75 tests and skipped three fork-only cases. An additional 2,048 per-tile rounding fuzz cases passed. Under Solidity 0.8.28 with via IR and one optimizer run, the mine runtime measured 24,047 bytes and its initcode including arguments measured 39,993 bytes. BurnPool measured 4,400 and 4,899 bytes respectively. The two cold-storage unstake checks used 221,279 and 228,917 gas. The dated results below refer to earlier builds.
 
 The browser preview check covers 1440, 820, 375 and 320 px widths, tile interactions, amount totals, navigation, overflow and uncaught browser errors. The local-chain smoke test passed wallet approvals, deploy, exact refunds, claims, stake/unstake, invalid inputs, reconnect behavior, read-only refreshes and keeper restart during an active round.
 

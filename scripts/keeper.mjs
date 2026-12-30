@@ -11,6 +11,9 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const deployment = JSON.parse(fs.readFileSync(process.env.DEPLOYMENT_FILE || path.join(root, "frontend/deployments/local.json"), "utf8"));
 const chainId = Number(deployment.chainId);
 if (![31337, 763373].includes(chainId)) throw new Error("Keeper only supports local and Ink Sepolia test deployments");
+const splitRewards = chainId === 763373 && deployment.version === 4;
+if (splitRewards && (deployment.ready !== true || deployment.mock !== true || !deployment.registry ||
+    !deployment.burnPool || deployment.useBurnSink !== false)) throw Error("Unverified V4 deployment");
 const url = process.env.RPC_URL || deployment.rpcUrl;
 const provider = chainId === 763373
   ? sepoliaProvider(url, JSON.parse(fs.readFileSync(path.join(root,"config/networks.json"),"utf8")).inkSepolia)
@@ -92,14 +95,27 @@ async function followSeason() {
   if ((await next.keeper()).toLowerCase() !== rawWallet.address.toLowerCase() ||
       ethers.getAddress(await next.owner()) !== ethers.getAddress(deployment.registry)) throw Error("Season mismatch");
   const [hkt,quotron,gameToken] = await Promise.all([next.hkt(),next.quotron(),next.gameToken()]);
-  Object.assign(deployment,{hkt,quotron,gameToken});
+  if (splitRewards) {
+    // The mine funds BurnPool at settlement. The keeper never moves pool funds.
+    const [address,usdc] = await Promise.all([next.burnPool(),next.usdc()]);
+    if (latest === 1n && (address !== ethers.getAddress(deployment.burnPool) ||
+        next.target !== ethers.getAddress(deployment.mine))) throw Error("V4 launch registry mismatch");
+    const pool = new ethers.Contract(address, [
+      "function mine() view returns(address)", "function gameToken() view returns(address)",
+      "function usdc() view returns(address)", "function useBurnSink() view returns(bool)"
+    ],provider);
+    const [source,gem,currency,sink] = await Promise.all([pool.mine(),pool.gameToken(),pool.usdc(),pool.useBurnSink()]);
+    if (source !== next.target || gem !== gameToken || currency !== usdc || sink) throw Error("V4 season BurnPool mismatch");
+  }
   await attachAuto(next);
+  Object.assign(deployment,{hkt,quotron,gameToken});
   mine = next;
   nextBuys = 0;
   wallet.reset();
   currentSeason = latest;
   console.log("Following test season",latest.toString(),mine.target);
 }
+if (splitRewards) await followSeason();
 const timeout = Number(await mine.revealTimeout());
 async function resolve(number, now, prize) {
   const due = beaconTime(number);
@@ -114,7 +130,7 @@ async function resolve(number, now, prize) {
 let stopped = false;
 process.on("SIGINT", () => { stopped = true; });
 process.on("SIGTERM", () => { stopped = true; });
-console.log("InkMine Quicknet relayer ready", chainId, deployment.mine);
+console.log("InkMine Quicknet relayer ready", chainId, mine.target);
 async function attempt(fn) {
   try { await fn(); }
   catch (error) { console.error("Operation deferred:", error.shortMessage || error.message); }

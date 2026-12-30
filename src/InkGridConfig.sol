@@ -26,7 +26,8 @@ library InkGridConfig {
     uint256 internal constant WIN_REFUND_BPS = 9_900; // 99% of winning-tile deploy
     uint256 internal constant WIN_PROTOCOL_BPS = 100; // 1% of winning-tile deploy
     uint256 internal constant LOSE_REFUND_BPS = 8_800; // 88% of losing-tile deploy
-    uint256 internal constant LOSE_BUYBACK_BPS = 800; // 8% buys GEM to 0xdead
+    uint256 internal constant LOSE_BUYBACK_BPS = 400; // 4% buys GEM to 0xdead
+    uint256 internal constant LOSE_BURN_BPS = 400; // 4% USDC streamed exclusively to Burn positions
     uint256 internal constant LOSE_HKT_BPS = 100; // 1% buys HKT for winning-tile miners
     uint256 internal constant LOSE_QUOTRON_BPS = 100; // 1% buys QUOTRON for the jackpot
     uint256 internal constant LOSE_PROTOCOL_BPS = 100; // 1% protocol

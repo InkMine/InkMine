@@ -3,9 +3,11 @@ pragma solidity ^0.8.28;
 
 import {Test} from "forge-std/Test.sol";
 import {StdStorage, stdStorage} from "forge-std/StdStorage.sol";
+import {BurnPool} from "../src/BurnPool.sol";
 import {AutoMiner} from "../src/AutoMiner.sol";
 import {InkGridMine} from "../src/InkGridMine.sol";
 import {InkGridToken} from "../src/token/InkGridToken.sol";
+import {ERC20Fixed} from "../src/token/ERC20Fixed.sol";
 import {PrizeVault} from "../src/PrizeVault.sol";
 import {MockHKT} from "../src/mocks/MockHKT.sol";
 import {MockQUOTRON} from "../src/mocks/MockQUOTRON.sol";
@@ -69,6 +71,7 @@ contract InkGridMineTest is Test {
     using stdStorage for StdStorage;
 
     InkGridMine internal mine;
+    BurnPool internal burnPool;
     InkGridToken internal token;
     MockHKT internal hkt;
     MockQUOTRON internal quotron;
@@ -114,6 +117,7 @@ contract InkGridMineTest is Test {
             0
         );
         vault.setMine(address(mine));
+        burnPool = mine.burnPool();
 
         token.transfer(address(mine), REWARD_ALLOC);
         mine.syncRewards();
@@ -183,16 +187,19 @@ contract InkGridMineTest is Test {
         assertEq(mine.protocolFeesAccrued(), 2 * USDC / 100);
         assertEq(mine.pendingHktUsdc(), 1 * USDC / 100);
         assertEq(mine.pendingQuotronUsdc(), 1 * USDC / 100);
-        assertEq(mine.pendingBuybackUsdc(), 8 * USDC / 100);
+        assertEq(mine.pendingBuybackUsdc(), 4 * USDC / 100);
+        assertEq(burnPool.totalFundedUsdc(), 4 * USDC / 100);
         assertEq(mine.pendingMotherlodeHktUsdc(), 5 * USDC / 1000);
         assertEq(mine.stakingHoldUsdc(), 5 * USDC / 1000);
 
         uint256 accounted = mine.usdcClaimable(alice) + mine.usdcClaimable(bob) + mine.protocolFeesAccrued()
             + mine.pendingHktUsdc() + mine.pendingQuotronUsdc() + mine.pendingBuybackUsdc()
             + mine.pendingMotherlodeHktUsdc() + mine.stakingHoldUsdc();
-        assertEq(accounted, 2 * USDC);
-        assertEq(usdc.balanceOf(address(mine)), 2 * USDC);
-        assertEq(mine.totalUsdcLiabilities(), 2 * USDC);
+        assertEq(accounted + burnPool.totalFundedUsdc(), 2 * USDC);
+        assertEq(usdc.balanceOf(address(mine)), accounted);
+        assertEq(mine.totalUsdcLiabilities(), accounted);
+        assertEq(usdc.balanceOf(address(burnPool)), 40_000);
+        assertEq(usdc.allowance(address(mine), address(burnPool)), 0);
 
         uint256 adminBefore = usdc.balanceOf(admin);
         vm.prank(admin);
@@ -245,7 +252,8 @@ contract InkGridMineTest is Test {
         assertEq(mine.usdcClaimable(bob), 88 * USDC / 100);
         assertEq(mine.pendingHktUsdc(), 1 * USDC / 100);
         assertEq(mine.pendingQuotronUsdc(), 1 * USDC / 100);
-        assertEq(mine.pendingBuybackUsdc(), 8 * USDC / 100);
+        assertEq(mine.pendingBuybackUsdc(), 4 * USDC / 100);
+        assertEq(burnPool.totalFundedUsdc(), 4 * USDC / 100);
         assertEq(mine.pendingMotherlodeHktUsdc(), 5 * USDC / 1000);
 
         vm.prank(alice);
@@ -494,6 +502,10 @@ contract InkGridMineTest is Test {
         mine.claimTokens();
         assertEq(token.balanceOf(alice), aliceGemBefore + aliceU - fee);
         assertApproxEqAbs(mine.unrefinedOf(bob), bobBefore + fee, 3);
+        assertEq(mine.totalRefineFeesGem(), fee);
+        vm.prank(bob);
+        mine.claimTokens();
+        assertEq(mine.totalRefineFeesGem(), fee); // Sole remaining holder pays no fee.
     }
 
     function _startPlan(address player, uint8 tile, uint256 rounds) internal {
@@ -921,6 +933,261 @@ contract InkGridMineTest is Test {
         assertEq(usdc.symbol(), "USDC");
     }
 
+    function test_burnAndStakeReceiveOnlyTheirOwnStreams() public {
+        vm.prank(alice);
+        mine.stake(100 ether);
+        vm.startPrank(bob);
+        token.approve(address(burnPool), 25 ether);
+        vm.expectEmit(true, false, false, true, address(burnPool));
+        emit BurnPool.Burned(bob, 25 ether);
+        burnPool.burn(25 ether);
+        vm.expectRevert(InkGridMine.BadValue.selector);
+        mine.unstake(1);
+        vm.stopPrank();
+        assertFalse(burnPool.useBurnSink());
+        assertEq(token.allowance(bob, address(burnPool)), 0);
+        assertEq(token.balanceOf(bob), 975 ether);
+        assertEq(token.totalSupply(), SUPPLY - 25 ether);
+        assertEq(token.balanceOf(address(burnPool)), 0);
+        assertEq(token.balanceOf(address(mine)), REWARD_ALLOC + 100 ether);
+        mine.syncRewards();
+        assertEq(mine.rewardPool(), REWARD_ALLOC);
+        assertEq(mine.totalStaked(), 100 ether);
+        assertEq(mine.stakedOf(bob), 0);
+        assertEq(burnPool.totalBurned(), 25 ether);
+        assertEq(burnPool.burnedOf(bob), 25 ether);
+
+        vm.prank(carol);
+        mine.deployForRound(0, _tiles(1), 10 * USDC);
+        vm.expectEmit(true, false, false, true, address(burnPool));
+        emit BurnPool.Funded(1, 400_000);
+        vm.expectEmit(true, false, false, true, address(mine));
+        emit InkGridMine.StakingFunded(1, 50_000);
+        MineHarness(payable(address(mine))).settleAccounting(0, false);
+        assertEq(mine.totalStakingFundedUsdc(), 50_000);
+        assertEq(mine.unstreamedStakingUsdc(), 50_000);
+        assertEq(burnPool.totalFundedUsdc(), 400_000);
+        assertEq(burnPool.unstreamedUsdc(), 400_000);
+        assertEq(mine.pendingBuybackUsdc(), 400_000);
+        assertEq(mine.totalUsdcLiabilities(), 9_600_000);
+        assertEq(usdc.balanceOf(address(burnPool)), 400_000);
+        vm.warp(vm.getBlockTimestamp() + 24 hours);
+        assertEq(mine.stakingRewardOf(alice), 50_000);
+        assertEq(mine.stakingRewardOf(bob), 0);
+        assertEq(burnPool.earned(alice), 0);
+        assertEq(burnPool.earned(bob), 400_000);
+        vm.prank(alice);
+        mine.claimStakingRewards();
+        vm.expectEmit(true, false, false, true, address(burnPool));
+        emit BurnPool.Claimed(bob, 400_000);
+        vm.prank(bob);
+        burnPool.claim();
+        assertEq(usdc.balanceOf(alice), 1_000 * USDC + 50_000);
+        assertEq(usdc.balanceOf(bob), 1_000 * USDC + 400_000);
+        assertEq(mine.stakingRewardsOutstanding(), 0);
+        assertEq(burnPool.totalClaimedUsdc(), 400_000);
+        assertEq(usdc.balanceOf(address(burnPool)), 0);
+        assertEq(mine.totalUsdcLiabilities(), 9_550_000);
+        assertEq(mine.totalUsdcLiabilities(), usdc.balanceOf(address(mine)));
+        vm.prank(bob);
+        vm.expectRevert(BurnPool.NothingToClaim.selector);
+        burnPool.claim();
+    }
+
+    function test_burnCheckpointsBeforeChangesAndCanClaimAfterRetirement() public {
+        _burn(alice, 100 ether);
+        vm.prank(alice);
+        mine.stake(50 ether);
+        _fundStakingSlice();
+        uint256 start = vm.getBlockTimestamp();
+        vm.warp(start + 6 hours);
+        _burn(bob, 100 ether);
+        assertEq(burnPool.earned(alice), 100_000);
+        assertEq(burnPool.earned(bob), 0);
+        vm.prank(alice);
+        mine.unstake(50 ether);
+        assertEq(mine.totalStaked(), 0);
+        assertEq(mine.stakingHoldUsdc(), 37_500);
+        assertEq(mine.stakingRewardOf(alice), 12_500);
+        assertEq(burnPool.unstreamedUsdc(), 300_000);
+
+        vm.warp(start + 12 hours);
+        _burn(alice, 200 ether);
+        assertEq(burnPool.earned(alice), 150_000);
+        assertEq(burnPool.earned(bob), 50_000);
+        assertEq(burnPool.burnedOf(alice), 300 ether);
+        assertEq(burnPool.totalBurned(), 400 ether);
+        vm.warp(start + 18 hours);
+        vm.prank(alice);
+        burnPool.claim();
+        assertEq(burnPool.totalClaimedUsdc(), 225_000);
+        assertEq(burnPool.earned(bob), 75_000);
+        mine.retire();
+        vm.prank(bob);
+        vm.expectRevert(BurnPool.Retired.selector);
+        burnPool.burn(1 ether);
+        vm.warp(start + 24 hours);
+        vm.startPrank(alice);
+        burnPool.claim();
+        mine.claimStakingRewards();
+        vm.stopPrank();
+        vm.prank(bob);
+        burnPool.claim();
+        assertEq(usdc.balanceOf(alice), 1_000 * USDC + 300_000 + 12_500);
+        assertEq(usdc.balanceOf(bob), 1_000 * USDC + 100_000);
+        assertEq(burnPool.totalClaimedUsdc(), 400_000);
+        assertEq(mine.totalStakingFundedUsdc(), 50_000);
+        assertEq(mine.stakingHoldUsdc(), 37_500);
+    }
+
+    function test_emptyPoolsResumeIndependentlyAndBurnStreamsOverlap() public {
+        _fundStakingSlice();
+        assertEq(mine.stakingHoldUsdc(), 50_000);
+        assertEq(burnPool.heldUsdc(), 400_000);
+        vm.warp(vm.getBlockTimestamp() + 2 days);
+        vm.prank(bob);
+        mine.stake(50 ether);
+        assertEq(burnPool.heldUsdc(), 400_000);
+        assertEq(burnPool.unstreamedUsdc(), 0);
+        assertEq(mine.stakingHoldUsdc(), 0);
+        _burn(alice, 100 ether);
+        uint256 start = vm.getBlockTimestamp();
+        assertEq(burnPool.heldUsdc(), 0);
+        assertEq(burnPool.earned(alice), 0);
+        assertEq(burnPool.unstreamedUsdc(), 400_000);
+        vm.warp(start + 6 hours);
+        vm.prank(carol);
+        mine.deployForRound(0, _tiles(1), 10 * USDC);
+        MineHarness(payable(address(mine))).settleAccounting(0, false);
+        assertEq(burnPool.totalFundedUsdc(), 800_000);
+        assertEq(burnPool.earned(alice), 100_000);
+        assertEq(burnPool.unstreamedUsdc(), 700_000);
+        vm.warp(start + 24 hours);
+        assertEq(burnPool.earned(alice), 700_000);
+        assertEq(burnPool.unstreamedUsdc(), 100_000);
+        vm.warp(start + 30 hours);
+        assertEq(burnPool.earned(alice), 800_000);
+        assertEq(mine.stakingRewardOf(bob), 100_000);
+        assertEq(mine.stakingRewardOf(alice), 0);
+    }
+
+    function test_burnRejectsMissingAllowanceNoOpBurnAndExternalFunding() public {
+        vm.startPrank(alice);
+        vm.expectRevert(BurnPool.BadValue.selector);
+        burnPool.burn(0);
+        vm.expectRevert(ERC20Fixed.InsufficientAllowance.selector);
+        burnPool.burn(1 ether); // Existing approval to the mine does not authorize the pool.
+        token.approve(address(burnPool), 1_001 ether);
+        vm.expectRevert(ERC20Fixed.InsufficientBalance.selector);
+        burnPool.burn(1_001 ether);
+        vm.mockCall(address(token), abi.encodeCall(token.burn, (1 ether)), bytes(""));
+        vm.expectRevert(BurnPool.TransferFailed.selector);
+        burnPool.burn(1 ether);
+        vm.stopPrank();
+        assertEq(token.allowance(alice, address(burnPool)), 1_001 ether);
+        assertEq(token.balanceOf(alice), 1_000 ether);
+        assertEq(token.balanceOf(address(burnPool)), 0);
+        assertEq(token.balanceOf(mine.BURN_SINK()), 0);
+        assertEq(token.totalSupply(), SUPPLY);
+        assertEq(burnPool.totalBurned(), 0);
+        usdc.transfer(address(burnPool), USDC);
+        vm.expectRevert(BurnPool.NotMine.selector);
+        burnPool.fund(1, USDC);
+        assertEq(burnPool.totalFundedUsdc(), 0);
+        assertEq(burnPool.heldUsdc(), 0);
+    }
+
+    function test_failedBurnFundingRollsBackSettlementAndCanRetry() public {
+        vm.prank(carol);
+        mine.deployForRound(0, _tiles(1), 10 * USDC);
+        usdc.transfer(address(burnPool), 400_000);
+        vm.mockCall(
+            address(usdc),
+            abi.encodeCall(usdc.transferFrom, (address(mine), address(burnPool), 400_000)),
+            abi.encode(true)
+        );
+        vm.expectRevert(BurnPool.TransferFailed.selector);
+        MineHarness(payable(address(mine))).settleAccounting(0, false);
+        assertEq(burnPool.totalFundedUsdc(), 0);
+        assertEq(mine.totalUsdcLiabilities(), 10 * USDC);
+        assertEq(mine.usdcClaimable(carol), 0);
+        assertEq(mine.pendingBuybackUsdc(), 0);
+        assertEq(mine.totalStakingFundedUsdc(), 0);
+        vm.clearMockedCalls();
+        MineHarness(payable(address(mine))).settleAccounting(0, false);
+        assertEq(burnPool.totalFundedUsdc(), 400_000);
+        assertEq(usdc.balanceOf(address(burnPool)), 800_000);
+        assertEq(mine.totalUsdcLiabilities(), 9_600_000);
+    }
+
+    function test_legacyGemSinkOnlyOnTestChains() public {
+        ERC20Fixed legacy = new ERC20Fixed("Legacy Gem", "GEM", 100 ether, alice);
+        vm.chainId(InkGridConfig.INK_SEPOLIA_CHAIN_ID);
+        BurnPool testPool = _legacyPool(legacy);
+        assertTrue(testPool.useBurnSink());
+        vm.startPrank(alice);
+        legacy.approve(address(testPool), 25 ether);
+        testPool.burn(25 ether);
+        vm.stopPrank();
+        assertEq(legacy.balanceOf(address(0xdead)), 25 ether);
+        assertEq(legacy.balanceOf(alice), 75 ether);
+        assertEq(testPool.burnedOf(alice), 25 ether);
+        assertEq(legacy.totalSupply(), 100 ether);
+
+        vm.chainId(InkGridConfig.INK_MAINNET_CHAIN_ID);
+        BurnPool livePool = _legacyPool(legacy);
+        assertFalse(livePool.useBurnSink());
+        vm.startPrank(alice);
+        legacy.approve(address(livePool), 25 ether);
+        vm.expectRevert();
+        livePool.burn(25 ether);
+        vm.stopPrank();
+        assertEq(livePool.totalBurned(), 0);
+        assertEq(legacy.balanceOf(alice), 75 ether);
+        assertEq(legacy.balanceOf(address(0xdead)), 25 ether);
+    }
+
+    function testFuzz_burnSplitPreservesOriginalPerTileRounding(uint32 value) public {
+        uint256 amount = bound(value, 1, 500 * USDC);
+        uint8[] memory tiles = new uint8[](2);
+        tiles[0] = 1;
+        tiles[1] = 2;
+        vm.prank(carol);
+        mine.deployForRound(0, tiles, amount * 2);
+        MineHarness(payable(address(mine))).settleAccounting(0, false);
+        uint256 original = amount * 8 / 100;
+        uint256 refund = amount * 88 / 100;
+        uint256 staking = amount - refund - original - 3 * (amount / 100) - amount / 200;
+        assertEq(mine.usdcClaimable(carol), 2 * refund);
+        assertEq(mine.pendingBuybackUsdc(), 2 * (original - original / 2));
+        assertEq(burnPool.totalFundedUsdc(), 2 * (original / 2));
+        assertEq(mine.stakingHoldUsdc(), 2 * staking);
+        assertEq(mine.totalStakingFundedUsdc(), 2 * staking);
+        assertEq(usdc.balanceOf(address(burnPool)) + mine.totalUsdcLiabilities(), 2 * amount);
+    }
+
+    function _legacyPool(ERC20Fixed legacy) internal returns (BurnPool) {
+        MineHarness old = new MineHarness(
+            address(legacy), address(hkt), address(quotron), address(usdc), address(vault),
+            address(swap), admin, keeper, ROUND_BLOCKS, TIMEOUT, 0
+        );
+        return old.burnPool();
+    }
+
+    function _burn(address account, uint256 amount) internal {
+        vm.startPrank(account);
+        token.approve(address(burnPool), amount);
+        burnPool.burn(amount);
+        vm.stopPrank();
+    }
+
+    function _fundStakingSlice() internal {
+        uint8 lose = _previewWinningTile(secret) == 0 ? 1 : 0;
+        vm.prank(carol);
+        mine.deployForRound(0, _tiles(lose), 10 * USDC);
+        _closeAndReveal(secret);
+    }
+
     function test_stakingSliceStreamsToStakersInUsdc() public {
         vm.prank(alice);
         mine.stake(100 ether);
@@ -1150,6 +1417,7 @@ contract InkGridMineTest is Test {
         _manyMiners(100);
         MineHarness(payable(address(mine))).settleAccounting(0, false);
         assertTrue(mine.settling());
+        assertEq(burnPool.totalFundedUsdc(), 0);
         vm.expectRevert(InkGridMine.SettlementInProgress.selector);
         mine.voidRound();
         uint256 pool = mine.rewardPool();
@@ -1170,6 +1438,9 @@ contract InkGridMineTest is Test {
             assertEq(mine.usdcClaimable(player), i % 2 == 0 ? 99 * USDC / 100 : 88 * USDC / 100);
         }
         mine.processSettlement();
+        assertEq(burnPool.totalFundedUsdc(), 2 * USDC);
+        assertEq(mine.pendingBuybackUsdc(), 2 * USDC);
+        assertEq(mine.totalStakingFundedUsdc(), USDC / 4);
         assertEq(mine.usdcClaimable(address(0x1000)), 99 * USDC / 100);
         assertEq(mine.totalUsdcLiabilities(), usdc.balanceOf(address(mine)));
     }
@@ -1181,6 +1452,8 @@ contract InkGridMineTest is Test {
         assertTrue(mine.refunding());
         while (mine.refunding()) mine.processSettlement();
         assertTrue(mine.roundVoided(1));
+        assertEq(burnPool.totalFundedUsdc(), 0);
+        assertEq(mine.totalStakingFundedUsdc(), 0);
         for (uint256 i; i < 100; i++) {
             address player = address(uint160(0x1000 + i));
             assertEq(mine.usdcClaimable(player), USDC);

@@ -6,7 +6,7 @@ The token symbol changed from the earlier working symbol `INKGRID` to `GEM`. Nam
 
 The public test site uses mock assets. See [TEST-LAUNCH.md](TEST-LAUNCH.md) for deployments and [the original mine](https://inkmine.ink/?season=v1#mine) for V1 claims.
 
-See [the release rehearsal](MAINNET-READINESS.md) for the pinned Ink fork, unsigned Hookit preview, candidate swap adapter, production blockers and read-only checks. The public test deployment predates the candidate swap gas cap.
+See [the release rehearsal](MAINNET-READINESS.md) for the pinned Ink fork, unsigned Hookit preview, candidate swap adapter, production blockers and read-only checks. V4 uses the capped swap path with a simulated exchange on Ink Sepolia.
 
 ## Round schedule
 
@@ -23,44 +23,76 @@ Anyone can call `run(expected, limit)` to process up to three due plans, oldest 
 ## Rules
 
 - 25 tiles. One winning tile per round, uniform 1/25, independent of stake.
-- Mining defaults to 20 blocks locally and 30 on Ink Sepolia, capped at the same number of seconds.
+- The current local and Sepolia test configurations use 60-second entry windows. Entry closes at the earlier of the block cutoff and the timestamp deadline.
 - Deploy USDC on one or more tiles. One deploy puts the same amount on each selected tile.
 - All 25 tiles use the same split rule. On the winning tile, the round GEM reward, motherlode payout, and HKT reward are shared pro-rata by each miner's deploy on that tile.
-- USDC settlement is fee-return, not losers-pay-winners. USDC refunds stay per miner.
+- Each miner receives their own USDC refund under the fee schedule below.
 
 ## Fee waterfall
 
 Players deploy **USDC**. Local and test stacks use mock USDC with 6 decimals. The Ink address in `config/networks.json` is used for read-only checks and local fork tests.
 
-From every deployed USDC, percentages are of the original tile deploy:
+All percentages apply to the original amount each player deployed on a tile. The rules below apply to mines with an independent `burnPool()`. Older seasons keep their original contracts and fee schedules.
 
-- **Winning tile:** miners get **99%** back. The remaining **1%** is the protocol fee.
-- **Losing tile:** miners get **88%** back. The remaining **12%** is split as:
+On the **winning tile**, the player receives **99%** back and the protocol receives the remaining **1%**. On a **losing tile**, the player receives **88%** back. The remaining **12%** funds the following destinations.
 
 | Slice of losing deploy | Destination |
 |---|---|
-| 8% | Buy back GEM and send it to `0xdead` |
+| 4% | Buy back GEM and send it to `0xdead` |
+| 4% | Stream USDC to players who burned GEM through this mine's BurnPool |
 | 1% | Buy HKT for that round's winning-tile miners |
 | 1% | Buy QUOTRON for the grand prize vault |
 | 1% | Protocol |
 | 0.5% | Buy HKT and add that HKT to Motherlode |
-| 0.5% | Streamed as USDC to GEM stakers over 24 hours |
+| 0.5% | Stream USDC to players with withdrawable GEM staked in the mine |
 
-Protocol fees are only the 1% slices listed above. Rounding dust from the losing-tile split stays in the staking slice so the refund remains the 88% floor.
+For each player on each losing tile, the mine rounds the combined 8% down to whole micro-USDC, then divides it equally. Buyback receives any odd micro-USDC. Other rounding dust stays in the ordinary Stake allocation, preserving the original 88% refund floor. A void refunds the full deployment and funds neither pool.
 
-## Staking
+## Stake and Burn
 
-Users stake GEM. There is no lock, cooldown, or unstake fee. Unstake any time.
+**Stake** and **Burn** pay USDC from separate pools. A wallet can participate in either or both. Each pool divides its own stream among its current participants. There is no shared multiplier.
 
-The 0.5% losing-tile slice is paid to stakers in **USDC**, pro rata to staked GEM. SatRush converts that slice into cbBTC before streaming; this package keeps USDC because the existing swap path is only for HKT, QUOTRON, and GEM buybacks, and a required conversion is not already in the contracts.
+| | Stake | Burn |
+|---|---|---|
+| Share of losing deployments | 0.5% plus rounding dust | 4% |
+| Approve GEM to | The mine | The address returned by `mine.burnPool()` |
+| Enter | `mine.stake(amount)` | `pool.burn(amount)` |
+| Share of that pool | `mine.stakedOf(account) / mine.totalStaked()` | `pool.burnedOf(account) / pool.totalBurned()` |
+| Pending USDC | `mine.stakingRewardOf(account)` | `pool.earned(account)` |
+| Claim USDC | `mine.claimStakingRewards()` | `pool.claim()` |
+| Withdraw GEM | `mine.unstake(amount)` at any time, with no fee or cooldown | **Irreversible.** Burn positions cannot be withdrawn or transferred. |
 
-Each staking allocation streams to current stakers over 24 hours. If nobody is staked when a slice arrives, that USDC is held for later stakers. Early unstake forfeits only the portion that has not streamed yet. Already accrued USDC remains claimable.
+For example, 100 USDC deployed on losing tiles funds 4 USDC of buybacks, 4 USDC for Burn and 0.50 USDC for Stake, before any rounding dust. With 100 of 1,000 GEM staked and 25 of 100 GEM burned, a player gets 0.05 USDC from Stake and 1 USDC from Burn if those shares stay constant for 24 hours. Withdrawing all 100 staked GEM stops future Stake earnings and leaves the Burn position intact.
 
-Vesting uses cumulative amount/time sums and binary search, so exiting does not scan all streams. Each contribution retains its own exact 24-hour duration. USDC is rounded down once after aggregating vested fractions (rather than separately per stream); all allocated USDC remains accounted for. Emptying the staking pool advances a ledger generation without deleting historical arrays.
+Each allocation streams linearly for 24 hours. An empty pool holds its own funds until the first participant enters, then starts a fresh 24-hour stream. When the last staker exits, Stake holds its remaining unvested USDC for the next staker. Burn continues independently. A change in position affects only subsequently released rewards. Accrued USDC remains claimable after withdrawal or retirement. Retiring a season closes new entries, and each season keeps its own balances and claims. An inactive mine may have no future rewards.
+
+BurnPool checks the GEM it receives and verifies that burning reduces total supply by the exact amount. On Ink Sepolia and local Anvil only, a failed `burn(0)` probe when the pool is created selects a fixed `0xdead` destination for legacy tokens. Check `pool.useBurnSink()` before approving. A sink transfer leaves total supply unchanged. On other networks the pool always requires actual destruction. A buyback, direct token burn or direct transfer to the sink creates no position.
+
+### Reading historical rates
+
+The APR estimate uses up to seven days of observed rewards, annualized over 365 days and divided by the pool size at the end of the interval. The first estimate needs at least 24 hours of history. Daily points use each completed 24-hour interval and its closing balance. The current test quote converts USDC to GEM for Stake and Burn. Refine uses GEM directly. These estimates describe past activity, and individual results depend on entry time and changing pool shares.
+
+| Pool | Cumulative rewards released | Closing balance |
+|---|---|---|
+| Stake | `totalStakingFundedUsdc() - stakingHoldUsdc() - unstreamedStakingUsdc()` on the mine | `totalStaked()` |
+| Burn | `totalFundedUsdc() - heldUsdc() - unstreamedUsdc()` on BurnPool | `totalBurned()` |
+| Refine | `totalRefineFeesGem()` on the mine | `totalUnrefined()` |
+
+Subtract the opening counter value from the closing value to get rewards for the interval. Claiming USDC leaves the cumulative Stake and Burn figures unchanged. Empty pools, missing historical reads and missing required quotes leave the corresponding rate unavailable. A measured interval with no rewards and a positive balance can have a genuine zero rate.
+
+## Deferred buys
 
 Buys run separately from settlement. If a buy cannot run, USDC stays in its pending bucket and anyone can call `executeBuys()` later. Each swap receives only its exact budget as allowance; the allowance is cleared afterwards. A self-call rolls back token movements on output or spend validation failure. Player refunds and staking balances are not swap budgets.
 
 Every output token needs a positive `setSwapBounds(token, minimumPerUsdc, validUntil)` quote from the keeper. Quotes expire within 30 minutes, and stale or absent quotes defer buys. Actual recipient balance changes determine rewards, not the adapter's claimed return value. The bundled keeper reads fixed rates **only for explicitly marked mock deployments**. Independent live-market quoting and a live DEX adapter are still required before mainnet use.
+
+## Read-only diagnostics
+
+Select the network name in the floating bar to inspect a snapshot. The browser reads a fixed set of public getters at one block number. It works without a signer. The local copy button includes only public mine data, no user address, RPC URL, signatures or raw errors. USDC fields use six decimals and GEM fields use eighteen. A surplus can reflect a transfer that has not yet been synced. An unavailable view does not imply a zero balance.
+
+The optional standalone `InkMineDiagnostics` contract provides four read-only functions. `roundStatus(mine)` reports progress. The settlement cursor can reach the miner count before all winner payouts finish. `reserves(mine)` covers the mine's USDC and GEM, including withdrawable Stake principal. `autoReserve(autoMiner)` checks prepaid USDC. `burnReserve(pool)` compares BurnPool's own USDC balance with `totalFundedUsdc() - totalClaimedUsdc()`, including held, unvested and unclaimed funds. Use the pool returned by the selected mine. These checks cover only the listed balances.
+
+The network logo and avatar in the frontend come from the [official Ink brand kit](https://docs.inkonchain.com/work-with-ink/brand-kit).
 
 ## Game token, motherlode, refining
 
@@ -71,7 +103,7 @@ Every output token needs a positive `setSwapBounds(token, minimumPerUsdc, validU
 - Later tranches follow SatRush stepwise decay: each of the next seven tranches uses 75% of the previous rate, with the same round-length growth factor `0.95/0.75`. After eight tranches the total rate floors at **0.12 GEM per round** until the 900,000 reserve is exhausted. The 1 : 0.2 miner/Motherlode split stays in place at every rate. There is no SatRush $150 price guard.
 - If the winning tile has no miners, this build keeps the previous undistributed-reward rule: that round's miner GEM stays in the reserve, Motherlode still receives its GEM add, and the winning-tile HKT USDC slice carries to the next round with winners.
 - Motherlode hits with probability **1/625**. On a hit, **80%** of the GEM pot and **80%** of the HKT pot are paid to winning-tile miners, split by their share of that tile. The remaining **20%** seeds the next pot.
-- Mined GEM is unrefined. Claiming charges 10%, redistributed to remaining unrefined balances.
+- Mined GEM is unrefined. A claim redistributes 10% to remaining unrefined holders. The last holder pays no fee. Only the amount actually redistributed enters `totalRefineFeesGem()`.
 
 ## External assets (documented, mocked locally)
 
@@ -102,7 +134,7 @@ The immutable verifier uses [Randamu bls-solidity](https://github.com/randa-mu/b
 
 - The standalone mine owner can set keeper and protocol fee recipient. Window length is fixed on creation. The Sepolia registry can retire an idle mine but cannot change its settings. Adapter replacement is proposed with `setSwapAdapter`, then activated after a two-day delay with `activateSwapAdapter`.
 - Protocol fee recipient can claim only the accrued protocol fees: 1% of winning-tile deploys plus 1% of losing-tile deploys.
-- Owner and keeper **cannot** withdraw miners' USDC, mined rewards, the reserved reward pool, staked GEM, or staking USDC.
+- Owner and keeper **cannot** withdraw miners' USDC, mined rewards, the reserved reward pool, staked GEM, or USDC from Stake or Burn. Only the mine can fund its BurnPool, and only through the losing-tile settlement path.
 
 ## Run tests
 
@@ -112,7 +144,7 @@ Needs [Foundry](https://getfoundry.sh) and Node 20+.
 forge test
 ```
 
-Tests cover refunds, fee split accounting, USDC accounting, emission tranches, winning-tile pro-rata rewards, motherlode 1/625 and 80/20, staking slice streaming and unstake, refining, public Quicknet verification, timeout refund, HKT reward accounting, QUOTRON jackpot fill/draw, GEM name/symbol, and tile miner views. They use mock USDC, mock HKT, mock QUOTRON, a mock swap, and a local GEM token. They do not call mainnet.
+Tests cover per-tile fee rounding, independent Stake and Burn streams, empty pools, failed funding, claims after retirement, legacy token handling, USDC reserves, emission tranches, winning-tile payouts, Motherlode, refining, Quicknet proofs, timeout refunds, HKT rewards, QUOTRON draws and tile miner views. The default suite uses local test tokens and a mock swap. Fork-only tests skip on the local chain.
 
 ## Run the frontend locally
 
@@ -135,7 +167,7 @@ A tester can:
 2. Select tiles, set USDC per tile, and Deploy. The page approves mock USDC if needed.
 3. Wait for the round to close and the relay to submit the Quicknet proof.
 4. Claim USDC refund, GEM, and HKT from the Rewards panel.
-5. Open Stake, stake claimed GEM, and claim streamed USDC yield.
+5. Open Stake and stake claimed GEM. On a mine with a BurnPool, a tester may also burn a separate amount of wallet GEM permanently. Claim each pool's USDC separately.
 
 ## What is not deployed
 
@@ -173,7 +205,7 @@ Contracts remain unaudited. See [test deployment instructions](TEST-LAUNCH.md).
 - Winning-tile GEM, motherlode, and HKT rewards are shared pro-rata. USDC refunds stay individual.
 - If the winning tile is empty, that round's miner GEM stays in the pool and the HKT USDC slice carries to the next round with winners.
 - If nobody is left with unrefined tokens, the last claimer receives the 10% instead of leaving it stuck.
-- Buybacks burn by sending purchased GEM to `0xdead`.
+- Buybacks send purchased GEM to `0xdead`. The independent Burn allocation goes directly to BurnPool in USDC when settlement completes its fee calculation, even if a later buy is deferred.
 - A new entry epoch begins only after payment or a void.
 - Voided rounds refund USDC and do not change streaks.
 - Settlement and timeout refunds process at most 24 miners per batch. Anyone can continue with `processSettlement()`; another round cannot start during processing. GEM refining waits until all winner credits are posted, preserving one index across the settlement.

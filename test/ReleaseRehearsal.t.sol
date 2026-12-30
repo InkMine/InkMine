@@ -3,6 +3,7 @@ pragma solidity ^0.8.28;
 
 import {Test} from "forge-std/Test.sol";
 import {InkGridMine} from "../src/InkGridMine.sol";
+import {BurnPool} from "../src/BurnPool.sol";
 import {InkGridConfig as Config} from "../src/InkGridConfig.sol";
 import {PrizeVault} from "../src/PrizeVault.sol";
 import {InkGridToken} from "../src/token/InkGridToken.sol";
@@ -71,6 +72,13 @@ contract ReleaseRehearsalTest is Test {
         assertEq(mine.keeper(), keeper);
         assertEq(mine.protocolFeeRecipient(), dev);
         assertEq(address(mine.autoMiner().mine()), address(mine));
+        BurnPool burn = mine.burnPool();
+        assertEq(address(burn.mine()), address(mine));
+        assertEq(address(burn.usdc()), usd);
+        assertEq(address(burn.gameToken()), address(gem));
+        assertFalse(burn.useBurnSink());
+        assertLe(address(burn).code.length, 24576);
+        assertLe(type(BurnPool).creationCode.length + 2 * 32, 49152);
         assertEq(vault.mine(), address(mine));
         assertLe(address(mine).code.length, 24576);
         assertLe(type(InkGridMine).creationCode.length + 11 * 32, 49152);
@@ -97,6 +105,11 @@ contract ReleaseRehearsalTest is Test {
         assertEq(id, 2);
         assertEq(deadline, block.timestamp + 60);
         assertEq(mine.protocolFeesAccrued(), 250000);
+        assertEq(mine.pendingBuybackUsdc(), 960_000);
+        assertEq(mine.totalStakingFundedUsdc(), 120_000);
+        assertEq(burn.totalFundedUsdc(), 960_000);
+        assertEq(MockUSDC(usd).balanceOf(address(burn)), 960_000);
+        assertEq(MockUSDC(usd).balanceOf(address(mine)), mine.totalUsdcLiabilities());
         vm.prank(dev);
         mine.claimProtocolFees();
         assertEq(MockUSDC(usd).balanceOf(dev), 250000);

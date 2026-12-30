@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.28;
 
+import {BurnPool} from "./BurnPool.sol";
+import {RewardStreams} from "./RewardStreams.sol";
 import {AutoMiner} from "./AutoMiner.sol";
 import {InkGridConfig} from "./InkGridConfig.sol";
 import {ISwapAdapter} from "./interfaces/ISwapAdapter.sol";
@@ -22,6 +24,8 @@ interface IERC20Mine {
 ///      This contract is unaudited. Owner and keeper cannot withdraw miner USDC, mined rewards, the
 ///      reserved reward pool, staked GEM, or staking USDC.
 contract InkGridMine {
+    using RewardStreams for RewardStreams.Book;
+
     uint256 internal constant TILE_COUNT = InkGridConfig.TILE_COUNT;
     uint256 internal constant BPS = InkGridConfig.BPS;
     address public constant BURN_SINK = address(0xdead);
@@ -36,6 +40,7 @@ contract InkGridMine {
     IERC20Mine public immutable usdc;
     PrizeVault public immutable prizeVault;
     AutoMiner public immutable autoMiner;
+    BurnPool public immutable burnPool;
 
     address public owner;
     address public keeper;
@@ -82,21 +87,13 @@ contract InkGridMine {
     uint256 public totalUsdcLiabilities;
 
     uint256 public totalStaked;
+    uint256 public totalStakingFundedUsdc;
+    uint256 public totalRefineFeesGem;
     uint256 public rewardPerTokenStored;
     uint256 public lastStakingUpdate;
     uint256 public stakingRewardsOutstanding;
 
-    // Prefix sums preserve each contribution's start and 24-hour end. Binary search
-    // replaces scanning every active stream on stake/unstake/claim. Integer USDC
-    // rounding is performed once on the aggregate, with all principal accounted.
-    struct StakeStream {
-        uint256 start;
-        uint256 cumulativeAmount;
-        uint256 cumulativeWeightedStart;
-    }
-    StakeStream[] internal stakeStreams;
-    uint256 internal stakeStreamStart;
-    uint256 internal stakingVestedAccounted;
+    RewardStreams.Book private stakeStreams;
 
     uint256 public jackpotFillEpoch;
     uint256 public drawClosesAt;
@@ -152,6 +149,7 @@ contract InkGridMine {
     struct Settlement {
         uint256 protocol;
         uint256 buyback;
+        uint256 burn;
         uint256 hktBudget;
         uint256 quotronBudget;
         uint256 motherHktBudget;
@@ -215,6 +213,7 @@ contract InkGridMine {
     event StakingHoldAccrued(uint256 amount, uint256 totalHeld);
     event StakeStreamStarted(uint256 amount, uint256 start);
     event Staked(address indexed account, uint256 amount);
+    event StakingFunded(uint256 indexed roundId, uint256 amount);
     event Unstaked(address indexed account, uint256 amount);
     event StakingRewardClaimed(address indexed account, uint256 amount);
 
@@ -280,6 +279,7 @@ contract InkGridMine {
         quotron = IERC20Mine(quotron_);
         usdc = IERC20Mine(usdc_);
         autoMiner = new AutoMiner(usdc_);
+        burnPool = new BurnPool(gameToken_, usdc_);
         prizeVault = PrizeVault(prizeVault_);
         swapAdapter = ISwapAdapter(swapAdapter_);
         protocolFeeRecipient = protocolFeeRecipient_;
@@ -325,7 +325,7 @@ contract InkGridMine {
 
     function activateSwapAdapter() external onlyOwner nonReentrant {
         if (proposedAdapter == address(0) || block.timestamp < adapterReadyAt) revert AdapterNotReady();
-        if (!usdc.approve(address(swapAdapter), 0)) revert TransferFailed();
+        _approveSwap(0);
         swapAdapter = ISwapAdapter(proposedAdapter);
         proposedAdapter = address(0);
         adapterReadyAt = 0;
@@ -333,6 +333,10 @@ contract InkGridMine {
         delete quoteValidUntil[address(quotron)];
         delete quoteValidUntil[address(gameToken)];
         emit SwapAdapterUpdated(address(swapAdapter));
+    }
+
+    function _approveSwap(uint256 amount) internal {
+        if (!usdc.approve(address(swapAdapter), amount)) revert TransferFailed();
     }
 
     /// @notice Keeper supplies a net-output floor from an independently checked quote.
@@ -354,13 +358,12 @@ contract InkGridMine {
         if (minimum == 0 || block.timestamp > quoteValidUntil[token]) revert InvalidSwap();
         uint256 inputBefore = usdc.balanceOf(address(this));
         uint256 outputBefore = IERC20Mine(token).balanceOf(recipient);
-        if (!usdc.approve(address(swapAdapter), 0) || !usdc.approve(address(swapAdapter), amount)) {
-            revert TransferFailed();
-        }
+        _approveSwap(0);
+        _approveSwap(amount);
         // The HKT and GEM hooks and the QUOTRON venue may all run in a single route.
         // Keep a finite per-buy cap. Any failure leaves the original USDC budget pending.
         swapAdapter.swapExactTokensForTokens{gas: 1_500_000}(address(usdc), amount, token, minimum, recipient);
-        if (!usdc.approve(address(swapAdapter), 0)) revert TransferFailed();
+        _approveSwap(0);
         received = IERC20Mine(token).balanceOf(recipient) - outputBefore;
         if (received < minimum || usdc.balanceOf(address(this)) != inputBefore - amount) revert InvalidSwap();
     }
@@ -430,9 +433,7 @@ contract InkGridMine {
         if (!roundOpen) _openRound();
         if ((expected != 0 && expected != roundId) || block.number >= endBlock || block.timestamp >= closesAt) revert RoundClosed();
 
-        uint256 beforeBal = usdc.balanceOf(address(this));
-        if (!usdc.transferFrom(msg.sender, address(this), amount)) revert TransferFailed();
-        if (usdc.balanceOf(address(this)) != beforeBal + amount) revert TransferFailed();
+        _pullExact(usdc, amount);
 
         address player = msg.sender == address(autoMiner) ? autoMiner.executing() : msg.sender;
         uint256 id = roundId;
@@ -506,20 +507,30 @@ contract InkGridMine {
         uint256 amount = usdcClaimable[msg.sender];
         if (amount == 0) revert NothingToClaim();
         usdcClaimable[msg.sender] = 0;
-        totalUsdcLiabilities -= amount;
-        if (!usdc.transfer(msg.sender, amount)) revert TransferFailed();
+        _payUsdc(amount);
         emit UsdcClaimed(msg.sender, amount);
+    }
+
+    function _payUsdc(uint256 amount) internal {
+        totalUsdcLiabilities -= amount;
+        _pay(usdc, amount);
+    }
+
+    function _pay(IERC20Mine token, uint256 amount) internal {
+        if (!token.transfer(msg.sender, amount)) revert TransferFailed();
+    }
+
+    function _pullExact(IERC20Mine token, uint256 amount) internal {
+        uint256 beforeBal = token.balanceOf(address(this));
+        if (!token.transferFrom(msg.sender, address(this), amount)) revert TransferFailed();
+        if (token.balanceOf(address(this)) != beforeBal + amount) revert TransferFailed();
     }
 
     function stake(uint256 amount) external nonReentrant {
         if (retired) revert RoundClosed();
         if (amount == 0) revert BadValue();
         _updateStaking(msg.sender);
-
-        uint256 beforeBal = gameToken.balanceOf(address(this));
-        if (!gameToken.transferFrom(msg.sender, address(this), amount)) revert TransferFailed();
-        if (gameToken.balanceOf(address(this)) != beforeBal + amount) revert TransferFailed();
-
+        _pullExact(gameToken, amount);
         stakedOf[msg.sender] += amount;
         totalStaked += amount;
 
@@ -528,7 +539,6 @@ contract InkGridMine {
             stakingHoldUsdc = 0;
             _startStakeStream(held);
         }
-
         emit Staked(msg.sender, amount);
     }
 
@@ -542,7 +552,7 @@ contract InkGridMine {
             _parkUnstreamedStaking();
         }
 
-        if (!gameToken.transfer(msg.sender, amount)) revert TransferFailed();
+        _pay(gameToken, amount);
         emit Unstaked(msg.sender, amount);
     }
 
@@ -552,8 +562,7 @@ contract InkGridMine {
         if (amount == 0) revert NothingToClaim();
         stakingRewards[msg.sender] = 0;
         stakingRewardsOutstanding -= amount;
-        totalUsdcLiabilities -= amount;
-        if (!usdc.transfer(msg.sender, amount)) revert TransferFailed();
+        _payUsdc(amount);
         emit StakingRewardClaimed(msg.sender, amount);
     }
 
@@ -593,7 +602,8 @@ contract InkGridMine {
             }
         }
 
-        if (!gameToken.transfer(msg.sender, payout)) revert TransferFailed();
+        totalRefineFeesGem += fee;
+        _pay(gameToken, payout);
         emit TokensClaimed(msg.sender, payout, fee);
     }
 
@@ -601,7 +611,7 @@ contract InkGridMine {
         uint256 amount = hktClaimable[msg.sender];
         if (amount == 0) revert NothingToClaim();
         hktClaimable[msg.sender] = 0;
-        if (!hkt.transfer(msg.sender, amount)) revert TransferFailed();
+        _pay(hkt, amount);
         emit HktClaimed(msg.sender, amount);
     }
 
@@ -610,8 +620,7 @@ contract InkGridMine {
         uint256 amount = protocolFeesAccrued;
         if (amount == 0) revert NothingToClaim();
         protocolFeesAccrued = 0;
-        totalUsdcLiabilities -= amount;
-        if (!usdc.transfer(msg.sender, amount)) revert TransferFailed();
+        _payUsdc(amount);
         emit ProtocolFeesClaimed(msg.sender, amount);
     }
 
@@ -744,21 +753,18 @@ contract InkGridMine {
 
     function stakingRewardOf(address account) public view returns (uint256) {
         uint256 rpt = rewardPerTokenStored;
-        if (totalStaked > 0) {
-            uint256 newly = _pendingStreamDelta();
-            rpt += (newly * 1e36) / totalStaked;
-        }
+        uint256 weight = totalStaked;
+        if (weight > 0) rpt += (stakeStreams.pending() * 1e36) / weight;
         uint256 earned = (stakedOf[account] * (rpt - userRewardPerTokenPaid[account])) / 1e36;
         return stakingRewards[account] + earned;
     }
 
     function stakeStreamCount() external view returns (uint256) {
-        return stakeStreams.length - _maturedStreamEnd(block.timestamp);
+        return stakeStreams.count();
     }
 
     function unstreamedStakingUsdc() public view returns (uint256) {
-        if (stakeStreamStart == stakeStreams.length) return 0;
-        return stakeStreams[stakeStreams.length - 1].cumulativeAmount - _vestedStaking(block.timestamp);
+        return stakeStreams.unstreamed();
     }
 
     // -------------------------------------------------------------------------
@@ -805,15 +811,19 @@ contract InkGridMine {
                         q.protocol += amount - winRefund;
                     } else {
                         uint256 loseRefund = (amount * InkGridConfig.LOSE_REFUND_BPS) / BPS;
-                        uint256 buybackCut = (amount * InkGridConfig.LOSE_BUYBACK_BPS) / BPS;
+                        // Preserve the original per-tile 8% floor and all residual staking dust.
+                        // Buyback receives the odd micro-USDC when this combined slice is uneven.
+                        uint256 combined = amount * (InkGridConfig.LOSE_BUYBACK_BPS + InkGridConfig.LOSE_BURN_BPS) / BPS;
+                        uint256 burnCut = amount * InkGridConfig.LOSE_BURN_BPS / BPS;
                         uint256 hktCut = (amount * InkGridConfig.LOSE_HKT_BPS) / BPS;
                         uint256 quotronCut = (amount * InkGridConfig.LOSE_QUOTRON_BPS) / BPS;
                         uint256 protocolCut = (amount * InkGridConfig.LOSE_PROTOCOL_BPS) / BPS;
                         uint256 motherlodeHktCut = (amount * InkGridConfig.LOSE_MOTHERLODE_HKT_BPS) / BPS;
                         uint256 stakingCut =
-                            amount - loseRefund - buybackCut - hktCut - quotronCut - protocolCut - motherlodeHktCut;
+                            amount - loseRefund - combined - hktCut - quotronCut - protocolCut - motherlodeHktCut;
                         refund += loseRefund;
-                        q.buyback += buybackCut;
+                        q.buyback += combined - burnCut;
+                        q.burn += burnCut;
                         q.hktBudget += hktCut;
                         q.quotronBudget += quotronCut;
                         q.protocol += protocolCut;
@@ -829,6 +839,11 @@ contract InkGridMine {
             if (stop < miners.length) return;
             protocolFeesAccrued += q.protocol;
             pendingBuybackUsdc += q.buyback;
+            if (q.burn != 0) {
+                totalUsdcLiabilities -= q.burn;
+                if (!usdc.approve(address(burnPool), q.burn)) revert TransferFailed();
+                burnPool.fund(id, q.burn);
+            }
             pendingQuotronUsdc += q.quotronBudget;
             pendingMotherlodeHktUsdc += q.motherHktBudget;
             if (q.staking > 0) _allocateStakingUsdc(q.staking);
@@ -1038,6 +1053,8 @@ contract InkGridMine {
     }
 
     function _allocateStakingUsdc(uint256 amount) internal {
+        totalStakingFundedUsdc += amount;
+        emit StakingFunded(roundId, amount);
         _updateStaking(address(0));
         if (totalStaked == 0) {
             stakingHoldUsdc += amount;
@@ -1049,33 +1066,19 @@ contract InkGridMine {
 
     function _startStakeStream(uint256 amount) internal {
         if (amount == 0) return;
-        uint256 length = stakeStreams.length;
-        uint256 cumulative;
-        uint256 weighted;
-        if (length > stakeStreamStart) {
-            cumulative = stakeStreams[length - 1].cumulativeAmount;
-            weighted = stakeStreams[length - 1].cumulativeWeightedStart;
-            if (stakeStreams[length - 1].start == block.timestamp) {
-                stakeStreams[length - 1].cumulativeAmount = cumulative + amount;
-                stakeStreams[length - 1].cumulativeWeightedStart = weighted + amount * block.timestamp;
-                emit StakeStreamStarted(amount, block.timestamp);
-                return;
-            }
-        }
-        stakeStreams.push(StakeStream(block.timestamp, cumulative + amount, weighted + amount * block.timestamp));
+        stakeStreams.add(amount);
         emit StakeStreamStarted(amount, block.timestamp);
     }
 
     function _updateStaking(address account) internal {
-        uint256 vested = _vestedStaking(block.timestamp);
-        uint256 newly = vested - stakingVestedAccounted;
-        stakingVestedAccounted = vested;
+        uint256 newly = stakeStreams.checkpoint();
         if (newly > 0) {
-            if (totalStaked == 0) {
+            uint256 weight = totalStaked;
+            if (weight == 0) {
                 stakingHoldUsdc += newly;
                 emit StakingHoldAccrued(newly, stakingHoldUsdc);
             } else {
-                rewardPerTokenStored += (newly * 1e36) / totalStaked;
+                rewardPerTokenStored += (newly * 1e36) / weight;
                 stakingRewardsOutstanding += newly;
             }
         }
@@ -1087,46 +1090,8 @@ contract InkGridMine {
         }
     }
 
-    function _pendingStreamDelta() internal view returns (uint256) {
-        return _vestedStaking(block.timestamp) - stakingVestedAccounted;
-    }
-
-    function _maturedStreamEnd(uint256 timestamp) internal view returns (uint256) {
-        uint256 low = stakeStreamStart;
-        uint256 high = stakeStreams.length;
-        if (timestamp < InkGridConfig.STAKE_STREAM_DURATION) return low;
-        uint256 cutoff = timestamp - InkGridConfig.STAKE_STREAM_DURATION;
-        while (low < high) {
-            uint256 mid = low + (high - low) / 2;
-            if (stakeStreams[mid].start <= cutoff) low = mid + 1;
-            else high = mid;
-        }
-        return low;
-    }
-
-    function _vestedStaking(uint256 timestamp) internal view returns (uint256) {
-        uint256 length = stakeStreams.length;
-        if (length == stakeStreamStart) return 0;
-        uint256 end = _maturedStreamEnd(timestamp);
-        uint256 matured;
-        uint256 maturedWeighted;
-        if (end > stakeStreamStart) {
-            matured = stakeStreams[end - 1].cumulativeAmount;
-            maturedWeighted = stakeStreams[end - 1].cumulativeWeightedStart;
-        }
-        StakeStream storage latest = stakeStreams[length - 1];
-        uint256 active = latest.cumulativeAmount - matured;
-        uint256 weighted = latest.cumulativeWeightedStart - maturedWeighted;
-        return matured + (timestamp * active - weighted) / InkGridConfig.STAKE_STREAM_DURATION;
-    }
-
     function _parkUnstreamedStaking() internal {
-        uint256 length = stakeStreams.length;
-        uint256 remaining =
-            length == stakeStreamStart ? 0 : stakeStreams[length - 1].cumulativeAmount - stakingVestedAccounted;
-        // Advance the generation in constant time; never delete an unbounded array.
-        stakeStreamStart = length;
-        stakingVestedAccounted = 0;
+        uint256 remaining = stakeStreams.park();
         if (remaining > 0) {
             stakingHoldUsdc += remaining;
             emit StakingHoldAccrued(remaining, stakingHoldUsdc);

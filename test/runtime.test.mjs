@@ -78,6 +78,9 @@ test('public site excludes local signing fixtures and uses a static-host compati
  assert(!files.some(name=>/\.env|\.mjs|local\.json|\.plan\.|\.gitkeep/.test(name)));
  const app=await fs.readFile(path.join(dir,'app.js'),'utf8');
  assert.match(app,/from "\.\/quicknet\.js"/);
+ for (const file of ['apr.js','rates.js','rates.css','diagnostics.js']) assert(files.includes(file));
+ assert(app.includes('from "./apr.js"') && app.includes('from "./rates.js"'));
+ assert(!app.includes('burnStake(') && !app.includes('totalStakeWeight('));
  assert.doesNotMatch(app,/0x[0-9a-f]{64}/i);
  const config=JSON.parse(await fs.readFile(path.join(dir,'config.json')));
  const manifest=JSON.parse(await fs.readFile(path.join(dir,config.deploymentFile)));
@@ -85,4 +88,10 @@ test('public site excludes local signing fixtures and uses a static-host compati
  assert.equal(manifest.allowLocalMiner,false);
  assert.equal(manifest.rpcUrl,'https://rpc-gel-sepolia.inkonchain.com');
  assert.equal(manifest.mock,true);
+ if (manifest.ready) {
+   assert.equal(manifest.version,4);
+   assert.equal(manifest.useBurnSink,false);
+   assert.match(manifest.burnPool,/^0x[0-9a-f]{40}$/i);
+   assert(manifest.startedAt>0 && manifest.deployedAtBlock>0);
+ }
 });

@@ -5,7 +5,7 @@
   "scripts": {
     "build": "forge build",
     "test": "forge test",
-    "test:js": "node --test test/runtime.test.mjs test/ledger.test.mjs test/readiness.test.mjs",
+    "test:js": "node --test test/runtime.test.mjs test/ledger.test.mjs test/readiness.test.mjs test/diagnostics.test.mjs test/apr.test.mjs test/sepolia.test.mjs",
     "test:ink-fork": "forge test --match-test testFork_ --isolate --fork-url https://rpc-qnd.inkonchain.com --fork-block-number 65079056 -vv",
     "check:ink": "node scripts/check-ink.mjs",
     "dev": "bash scripts/dev.sh",
