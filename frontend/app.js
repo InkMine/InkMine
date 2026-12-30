@@ -494,7 +494,7 @@ function render() {
   set("all", selected.size === 25 ? "Deselect all" : "Select all");
   set("usdcBalance", logged ? label(usdc(s.balance)) : "—");
   set("modeBadge", s?.mode || "Offline");
-  set("accountLine", logged ? shortAddr(s.account) : "Connect wallet");
+  set("accountLine", connecting ? "Connecting…" : logged ? shortAddr(s.account) : "Connect wallet");
   for (const id of ["gemBal", "stakedBal", "usdcClaim", "unrefined", "hktClaim"])
     set(id, logged ? label(s[id]) : "—");
   set("burnedBal", logged && s.hasBurn ? label(E.formatEther(s.burned)) : "—");
@@ -533,7 +533,7 @@ function render() {
   $("resetSeason").hidden = !s?.operator;
   $("resetSeason").disabled = pending || !s?.resetReady;
   $("resetSeason").title = s?.resetReady ? "Start fresh test contracts" : "Wait for settlement, draws and swaps";
-  $("connectBtn").disabled = pending;
+  $("connectBtn").disabled = busy || connecting;
   const amount = powerAmount();
   const valid = logged && !s.paused && !s.archive && amount > 0n && amount <= s.power && !s.locked;
   set("epoch", s ? "#" + s.epoch : "—");
@@ -861,13 +861,13 @@ async function connectLocal(deployment) {
   chain = { ethers, provider, wallet, mine, vault, usdc, gem, deployment, kind: "local miner" };
 }
 
-async function connectInjected(deployment, injected) {
+async function connectInjected(deployment, injected, expectedAddress) {
   assertPlayableDeployment(deployment);
   if (!injected) throw new Error("No injected wallet");
   const ethers = window.ethers;
   const abi = await (await fetch("./abi/InkGridMine.json?v=7")).json();
   let provider = new ethers.BrowserProvider(injected);
-  await provider.send("eth_requestAccounts", []);
+  if (!expectedAddress) await provider.send("eth_requestAccounts", []);
   const expected = BigInt(deployment.chainId);
   const network = await provider.getNetwork();
   if (network.chainId !== expected) {
@@ -899,7 +899,9 @@ async function connectInjected(deployment, injected) {
   provider = new ethers.BrowserProvider(injected);
   if ((await provider.getNetwork()).chainId !== expected)
     throw new Error("Wallet network does not match deployment");
-  const signer = await provider.getSigner();
+  const signer = await provider.getSigner(expectedAddress);
+  if (expectedAddress && (await signer.getAddress()).toLowerCase() !== expectedAddress.toLowerCase())
+    throw Error("Email wallet address changed");
   const mine = new ethers.Contract(deployment.mine, abi, signer);
   if (expected === LOCAL_CHAIN_ID) deployment.autoMiner = await mine.autoMiner();
   const vault = new ethers.Contract(
@@ -909,7 +911,7 @@ async function connectInjected(deployment, injected) {
   );
   const usdc = new ethers.Contract(deployment.usdc, USDC_ABI, signer);
   const gem = new ethers.Contract(deployment.gameToken, GEM_ABI, signer);
-  chain = {
+  return {
     ethers,
     provider,
     wallet: signer,
@@ -1500,19 +1502,27 @@ async function connect() {
   if (connecting || busy) return;
   connecting = true;
   render();
+  let pendingEmail;
   try {
-    const config = await chooseSeason(await loadDeployment());
-    if (!config?.mine || config.ready === false) throw new Error("No test deployment is available yet.");
-    if (!window.ethereum && config.allowLocalMiner) await connectLocal(config);
+    if (!window.ethereum && deployment.allowLocalMiner) await connectLocal(await loadDeployment());
     else {
-      const choice=await picker.pick(state?.account);
+      const choice=await picker.pick(chain?.kind === "wallet" ? chain.account : state?.account, deployment);
       if (!choice) return;
       if (choice.disconnect) {
         try { await picker.disconnect(); } finally { resetSession(); }
         return;
       }
-      await connectInjected(config, choice.provider);
+      pendingEmail=choice.bridge;
+      const config = await chooseSeason(await loadDeployment());
+      if (!config?.mine || config.ready === false) throw new Error("No test deployment is available yet.");
+      if (choice.email && config.chainId !== 763373) throw Error("Email requires Ink Sepolia");
+      const next=await connectInjected(config, choice.provider, choice.address);
+      if (picker.hasEmail()) {
+        try { await picker.disconnect(); } finally { resetSession(); }
+      }
+      chain=next;
       picker.watch(choice,walletChanged);
+      pendingEmail=null;
     }
     connectionVersion++;
     state = null;
@@ -1520,6 +1530,7 @@ async function connect() {
     historyKey = recentKey = "";
     await refreshChain();
   } catch (e) {
+    if (pendingEmail) await pendingEmail.disconnect().catch(()=>{});
     toast(e.shortMessage || e.message);
   } finally {
     connecting = false;
@@ -1529,6 +1540,7 @@ async function connect() {
 }
 function walletChanged() {
   if (chain?.kind !== "wallet") return;
+  if (picker.hasEmail()) void picker.disconnect().catch(()=>toast("Check your email session before reconnecting."));
   resetSession();
   banner("Wallet changed. Reconnect to see your balances.");
   void boot();

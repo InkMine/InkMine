@@ -1,8 +1,6 @@
-# 给 InkMine 添加邮箱登录和内嵌钱包
+# InkMine 邮箱登录和内嵌钱包
 
-**当前状态**　InkMine 可以连接浏览器钱包。Privy 尚未启用，网站没有加载 Privy SDK。创建应用后，还要由开发者接入登录组件并重新发布，玩家才能用邮箱登录。
-
-如果你只需要让玩家从已安装的钱包中选择一个，直接使用网站的钱包选择器即可。下文适用于希望让没有安装钱包的玩家也能登录的情况。
+Ink Sepolia 构建使用 Privy 的公开 App ID `cmyaeoizv00t80gjsqq8gaypx`。选择 **Connect wallet → Continue with email · Privy** 后才下载 SDK。直接选浏览器钱包和本地 Anvil 不会加载 Privy。网站不会要求提供 App Secret 或私钥。
 
 ## 先看费用
 
@@ -26,67 +24,24 @@
 
 **完成后交给开发者的只有公开信息**　App ID、可选的 Web Client ID、已保存的域名、选定的登录方式。不要发送包含密钥的整页截图。
 
-## 第二步　接入现有网站
+## 第二步　构建测试网站
 
-InkMine 目前使用原生 JavaScript 和 ethers v6。建议把 Privy 登录做成独立的小组件，只在玩家选择该入口时加载，其余页面和浏览器钱包继续使用现有流程。下列代码是接入示例，仓库中尚未安装这些依赖。
+在仓库根目录安装主项目和独立登录组件的锁定依赖。以下命令适用于 PowerShell。
 
-在独立组件中按 [React SDK 安装说明](https://docs.privy.io/basics/react/installation)和 [Provider 配置](https://docs.privy.io/basics/react/setup)接入 React、`@privy-io/react-auth` 和 `viem`。使用 Privy 自带的登录弹窗，可按以下方式配置。
-
-```jsx
-import { PrivyProvider } from "@privy-io/react-auth";
-import { inkSepolia } from "viem/chains";
-
-export function LoginRoot({ appId, clientId, children }) {
-  return (
-    <PrivyProvider appId={appId} clientId={clientId} config={{
-      loginMethods: ["email"],
-      defaultChain: inkSepolia,
-      supportedChains: [inkSepolia],
-      embeddedWallets: { ethereum: { createOnLogin: "users-without-wallets" } }
-    }}>
-      {children}
-    </PrivyProvider>
-  );
-}
+```powershell
+npm ci
+npm run setup:email
+$env:INKMINE_ENV = "ink-sepolia"
+npm run build:static
+py -3 -m http.server 8422 --bind 127.0.0.1 --directory dist-sepolia
 ```
 
-- 仅启用 [Ink Sepolia](https://github.com/wevm/viem/blob/main/src/chains/definitions/inkSepolia.ts)，链 ID 为 `763373`。使用自定义网络时参照[官方 EVM 配置](https://docs.privy.io/basics/react/advanced/configuring-evm-networks)。拒绝在 Ink 主网 `57073` 发起测试交易。
-- `users-without-wallets` 会在使用 Privy 弹窗登录、且用户尚无钱包时创建钱包。若自行实现验证码登录页面，要单独处理钱包创建。详见[自动创建钱包的条件](https://docs.privy.io/basics/react/advanced/automatic-wallet-creation)。
-- 登录完成后等待 `useWallets()` 就绪，按玩家选择的地址找到钱包。调用 `await wallet.switchChain(763373)`，再用 `await wallet.getEthereumProvider()` 取得 EIP‑1193 provider。将它交给 InkMine 的钱包连接入口，由现有 `ethers.BrowserProvider` 读取网络、地址和签名者。详见[Privy 与 ethers v6](https://docs.privy.io/wallets/using-wallets/ethereum/web3-integrations)。退出或切换账号时清空旧连接，重新核对地址和链 ID。
-- 如果希望全程使用原生 JavaScript，官方也提供 [JS Core SDK](https://docs.privy.io/recipes/core-js)。官方要求使用前先联系 Privy 团队。该方案需要 App ID 和 Client ID，并由开发者处理登录界面、钱包 iframe 和消息通信。
+测试站允许连接的链 ID 是 763373。浏览器从本地静态文件 `privy.js` 加载 [Privy React SDK](https://docs.privy.io/basics/react/installation)，弹窗只提供邮箱登录。使用默认 Web 客户端。生产环境请单独配置允许域名和应用，勿复用测试网凭证。
 
-### 把登录组件接到钱包选择器
+组件 [web-auth/privy.jsx](web-auth/privy.jsx) 使用 [Privy 弹窗自动创建钱包](https://docs.privy.io/basics/react/advanced/automatic-wallet-creation)。登录后会等待钱包列表就绪，只选择当前账号关联的首个 Privy 以太坊钱包，切换到 Ink Sepolia 并核对地址，再将 [EIP-1193 provider 交给 ethers v6](https://docs.privy.io/wallets/using-wallets/ethereum/web3-integrations)。签名弹窗保留，玩家自行确认。测试交易仍需要测试 ETH，登录不会自动充值或代付 Gas。
 
-组件准备好后注册下面的接口。`loginAndPickWallet` 是组件自行实现的异步函数，负责打开登录弹窗、等候登录和钱包列表就绪、返回玩家选中的 Privy 钱包。取消时应中止连接。`logout` 使用 Privy SDK 的退出方法。
+## 第三步　验收
 
-```js
-export function registerInkMinePrivy(loginAndPickWallet, logout) {
-  const bridge = {
-    async connect() {
-      const wallet = await loginAndPickWallet();
-      if (!wallet) throw new Error("已取消登录");
-      await wallet.switchChain(763373);
-      const provider = await wallet.getEthereumProvider();
-      const chain = await provider.request({ method: "eth_chainId" });
-      if (BigInt(chain) !== 763373n) throw new Error("请切换到 Ink Sepolia");
-      return provider;
-    },
-    async disconnect() {
-      await logout();
-    }
-  };
-  window.inkMinePrivy = bridge;
-  return () => {
-    if (window.inkMinePrivy === bridge) delete window.inkMinePrivy;
-  };
-}
-```
-
-在选择器检查可用钱包前注册接口，将 SDK 加载和登录放在 `connect()` 内按需执行。组件卸载时调用返回的清理函数。保留浏览器原有的 `window.ethereum` 供其他钱包使用。
-
-## 第三步　在测试网验收
-
-1. 用未安装钱包的浏览器打开网站，确认只在点击邮箱登录后才出现 Privy 弹窗。完成验证码登录，核对钱包地址和 Ink Sepolia 网络。退出再用同一账号登录，确认地址一致。
-2. 新内嵌钱包与原浏览器钱包可能是不同地址。旧地址的 GEM、质押、永久销毁记录和奖励不会自动转移。先确认地址，再给它准备少量测试 ETH 和游戏测试 USDC。
-3. 测试取消授权和拒绝交易，确认没有新增部署记录。随后用最小测试金额完成一轮，检查授权额度、合约地址、交易回执和 Explore 记录。
-4. 保留浏览器钱包入口，验证取消邮箱登录、网络错误、切换账号及退出后都不会继续使用上一个地址签名。若登录窗口打不开，先核对 App ID、域名、客户端覆盖设置和 Email 开关。
+1. 先运行 `npm run test:js`。进入测试页，首次选择浏览器钱包时不应请求 `privy.js`。取消邮箱弹窗后应能重新选择。
+2. 使用自己的测试邮箱登录，验证码只在 Privy 弹窗中输入。核对钱包地址和网络，主动断开后重新登录，检查同一账号地址是否一致。
+3. 保留测试 ETH 后再测试授权、参与和领奖。切换浏览器钱包或退出账号后，旧账号的余额和签名状态应清除。不要把测试钱包用于主网。

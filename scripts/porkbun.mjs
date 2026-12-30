@@ -18,6 +18,7 @@ const assets = ["index.html","ledger.js","diagnostics.js","rates.css","stake.css
   "assets/ibmplexmono.woff2","assets/spacegrotesk.woff2",
   "assets/ibmplexmono-OFL.txt","assets/spacegrotesk-OFL.txt","styles.css","app.js","quicknet.js","config.json","deployments/legacy.json","deployments/ink-sepolia.json","abi/InkGridMine.json","assets/usdc.svg","vendor/ethers.umd.min.js",
   ...["eth-icon","favicon","gem-icon","hkt-icon","inkmine-icon","quotron-icon","usdc-icon"].map(s=>"assets/"+s+".png")];
+assets.push("privy.js");
 const items=assets.map(name=>{
   const file=path.join(out,name);
   if (!fs.lstatSync(file).isFile() || !fs.realpathSync(file).startsWith(fs.realpathSync(out)+path.sep)) throw Error("Invalid asset "+name);

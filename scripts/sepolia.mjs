@@ -125,7 +125,8 @@ async function verify(d) {
 }
 async function main() {
   requireThat(["check","deploy","verify","keeper"].includes(mode),"Choose check, deploy, verify or keeper.");
-  if (fs.existsSync(".env")) process.loadEnvFile(".env");
+  // Verification with an explicit public RPC never needs the deployer environment.
+  if ((mode!=="verify" || !env.INK_SEPOLIA_RPC_URL) && fs.existsSync(".env")) process.loadEnvFile(".env");
   const rpc = env.INK_SEPOLIA_RPC_URL;
   const key = env.INK_SEPOLIA_DEPLOYER_KEY;
   const abi = new ethers.Interface(read("frontend/abi/InkGridMine.json"));

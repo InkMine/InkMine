@@ -2,19 +2,54 @@ import test from "node:test";
 import {withReadFallback} from "../scripts/testnet-rpc.mjs";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
+import {spawnSync} from "node:child_process";
+import {fileURLToPath} from "node:url";
 import {AbiCoder,ZeroAddress} from "ethers";
 import {inspectDraft,hookPreviewConfig,sizes,rpc} from "../scripts/check-ink.mjs";
 
 const draft=JSON.parse(readFileSync(new URL("../config/gem-draft.json",import.meta.url)));
-test("unconfirmed allocation and production identities remain explicit blockers",()=>{
+test("the launch proposal prices the GEM side separately from any quote seed",()=>{
   const report=inspectDraft(draft);
-  assert.equal(report.missing.length,6);
-  assert.equal(report.steadyFeePercent,4);
-  assert.deepEqual(report.hookPercent,{autoBurn:"0.5001",deepenLps:"1.5000",hookToCreator:"0.9999"});
+  assert.equal(report.totalSupply,"100000");
+  assert.equal(report.liquidity,"10000");
+  assert.equal(report.miningReserve,"90000");
+  assert.equal(report.targetPriceUsdc,"4");
+  assert.equal(report.impliedFdvUsdc,"400000");
+  assert.equal(report.lpGemValueUsdc,"40000");
+  assert.equal(draft.quoteToken,null);
+  assert.equal(draft.supplyConfirmed,false);
+  assert.equal(report.hookTaxBps,400);
+  assert.equal(report.assumedBaseFeeBps,100);
+  assert.equal(report.baseFeeSource,"historical-preview");
+  assert.equal(report.steadyFeePercent,5);
+  assert.deepEqual(report.hookPercent,{autoBurn:"1.0000",deepenLps:"1.0000",hookToCreator:"2.0000"});
+  for (const field of ["supply","emission","4 USDC","platform base","dev address","opening pair",
+      "production owner","production launcher","production feeRecipient","production keeper"])
+    assert.ok(report.missing.some(reason=>reason.includes(field)),field);
+});
+
+test("the local draft check stays blocked and supports strict exit codes",()=>{
+  const script=fileURLToPath(new URL("../scripts/check-ink.mjs",import.meta.url));
+  const result=spawnSync(process.execPath,[script,"--draft","--strict"],{encoding:"utf8",timeout:5000,env:{}});
+  assert.equal(result.status,2,result.stderr);
+  const report=JSON.parse(result.stdout);
+  assert.equal(report.mode,"draft-only");
+  assert.equal(report.status,"BLOCKED");
+  assert.deepEqual(report.policy,inspectDraft(draft));
+});
+
+test("reject drift to the historical fork allocation, fee split or an unsupported price",()=>{
   assert.throws(()=>inspectDraft(draft,1001),/pool limit/);
-  assert.throws(()=>inspectDraft({...draft,miningReserve:"900001"}),/pool limit/);
-  assert.throws(()=>inspectDraft({...draft,hookTaxBps:301}),/Fee policy/);
-  assert.throws(()=>inspectDraft({...draft,splitBps:{...draft.splitBps,autoBurn:1666}}),/Fee policy/);
+  assert.throws(()=>inspectDraft(draft,0),/pool minimum/);
+  assert.throws(()=>inspectDraft({...draft,miningReserve:"90001"}),/pool limit/);
+  assert.throws(()=>inspectDraft({...draft,totalSupply:"1000000",miningReserve:"900000",liquidity:"100000"}),/allocation/);
+  assert.throws(()=>inspectDraft({...draft,miningReserve:"89000",liquidity:"11000"}),/allocation/);
+  for (const targetPriceUsdc of [4,"1",null,"4.1"])
+    assert.throws(()=>inspectDraft({...draft,targetPriceUsdc}),/4 USDC/);
+  for (const change of [{hookTaxBps:300},{baseFeeBps:0},{baseFeeSource:"confirmed"},
+      {splitBps:null},{splitBps:{autoBurn:1667,deepenLps:5000,hookToCreator:3333}},
+      {splitBps:{...draft.splitBps,autoBurn:2499}},{splitBps:{...draft.splitBps,extra:0}}])
+    assert.throws(()=>inspectDraft({...draft,...change}),/Fee policy/);
 });
 
 test("release roles cannot reuse test credentials or the keeper",()=>{
@@ -34,7 +69,7 @@ test("preview uses exactly the three selected Hookit destinations and no plugins
   assert.equal(vest,0n);
   assert.equal(plugins.length,0);
   let remaining=modules;
-  for (const [offset,expected] of [[7n,300n],[55n,3333n],[113n,1667n],[129n,5000n]]) {
+  for (const [offset,expected] of [[7n,400n],[55n,5000n],[113n,2500n],[129n,2500n]]) {
     assert.equal((modules>>offset)&65535n,expected);
     remaining &= ~(65535n<<offset);
   }

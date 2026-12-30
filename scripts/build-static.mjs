@@ -44,6 +44,9 @@ if (env === "local") {
    fs.renameSync(path.join(out,module+".mjs"),path.join(out,module+".js"));
    browser = browser.replace('"./'+module+'.mjs"','"./'+module+'.js"');
  }
+ const {buildEmailWallet}=await import("../web-auth/build.mjs");
+ await buildEmailWallet(path.join(out, "privy.js"));
+ browser=browser.replace('"./wallet.js"','"./wallet.js?v=8"');
  if (/0x[0-9a-f]{64}/i.test(browser)) throw Error("Unexpected embedded key in the browser build");
  fs.writeFileSync(app,browser);
  fs.rmSync(path.join(out,"abi/.gitkeep"),{force:true});

@@ -1,17 +1,19 @@
 {
   "name": "Gem",
   "symbol": "GEM",
-  "totalSupply": "1000000",
-  "miningReserve": "900000",
-  "liquidity": "100000",
+  "totalSupply": "100000",
+  "miningReserve": "90000",
+  "liquidity": "10000",
+  "targetPriceUsdc": "4",
   "supplyConfirmed": false,
-  "hookTaxBps": 300,
+  "hookTaxBps": 400,
   "splitBps": {
-    "autoBurn": 1667,
-    "deepenLps": 5000,
-    "hookToCreator": 3333
+    "autoBurn": 2500,
+    "deepenLps": 2500,
+    "hookToCreator": 5000
   },
   "baseFeeBps": 100,
+  "baseFeeSource": "historical-preview",
   "quoteToken": null,
   "launcher": null,
   "feeRecipient": null,

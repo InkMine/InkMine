@@ -16,13 +16,22 @@ export function inspectDraft(d, poolMinimum = 1000) {
   const values = [d.totalSupply,d.miningReserve,d.liquidity];
   requireCheck(values.every(s=>typeof s==="string" && /^[1-9][0-9]*$/.test(s)), "Invalid supply");
   const [total,reserve,lp] = values.map(BigInt);
+  requireCheck(Number.isSafeInteger(poolMinimum) && poolMinimum>0 && poolMinimum<=10000,"Invalid pool minimum");
   requireCheck(reserve+lp===total && lp*10000n>=total*BigInt(poolMinimum), "Allocation exceeds pool limit");
-  requireCheck(total===1000000n && reserve===900000n, "Reconcile emission schedule with supply first");
+  requireCheck(total===100000n && reserve===90000n && lp===10000n, "GEM launch allocation mismatch");
+  requireCheck(d.targetPriceUsdc==="4","Opening target must be 4 USDC per GEM");
+  const price = BigInt(d.targetPriceUsdc);
   const split = d.splitBps;
-  requireCheck(d.hookTaxBps===300 && d.baseFeeBps===100 && Object.keys(split).length===3 &&
-    split.autoBurn===1667 && split.deepenLps===5000 && split.hookToCreator===3333,
+  requireCheck(d.hookTaxBps===400 && d.baseFeeBps===100 && d.baseFeeSource==="historical-preview" &&
+    split && Object.keys(split).length===3 &&
+    split.autoBurn===2500 && split.deepenLps===2500 && split.hookToCreator===5000,
     "Fee policy mismatch");
   if (d.supplyConfirmed!==true) missing.push("Approve supply and allocation");
+  // The pinned fork and the deployed test mine use a different supply and
+  // release schedule. An encoded hook does not verify launch price or payouts.
+  missing.push("Rehearse an emission schedule for the 90,000 GEM reserve",
+    "Verify a launch configuration that targets 4 USDC per GEM",
+    "Recheck the platform base fee and confirm the hook creator payout reaches the dev address");
   if (!d.quoteToken) missing.push("Choose an allowed opening pair and review liquidity");
   else getAddress(d.quoteToken);
   for (const field of ["owner","launcher","feeRecipient","keeper"]) {
@@ -31,8 +40,13 @@ export function inspectDraft(d, poolMinimum = 1000) {
     requireCheck(a!==blocked && a!==ZeroAddress,"Test or zero address forbidden for "+field);
   }
   if (d.keeper) requireCheck(![d.owner,d.launcher,d.feeRecipient].some(a=>a?.toLowerCase()===d.keeper.toLowerCase()),"Use a separate keeper");
-  return {missing, hookPercent:Object.fromEntries(Object.entries(split).map(([key,v])=>[key,(v*d.hookTaxBps/1e6).toFixed(4)])),
-    steadyFeePercent:(d.baseFeeBps+d.hookTaxBps)/100};
+  return {
+    missing, totalSupply:d.totalSupply, miningReserve:d.miningReserve, liquidity:d.liquidity,
+    targetPriceUsdc:d.targetPriceUsdc, impliedFdvUsdc:String(total*price), lpGemValueUsdc:String(lp*price),
+    hookTaxBps:d.hookTaxBps, assumedBaseFeeBps:d.baseFeeBps, baseFeeSource:d.baseFeeSource,
+    hookPercent:Object.fromEntries(Object.entries(split).map(([key,v])=>[key,(v*d.hookTaxBps/1e6).toFixed(4)])),
+    steadyFeePercent:(d.baseFeeBps+d.hookTaxBps)/100
+  };
 }
 
 // Hookit Launch SDK 1.0.0, MasterCConfig v1. Only the three confirmed modules.
@@ -161,12 +175,13 @@ export async function inspect() {
 }
 
 if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
+  const local = process.argv.includes("--draft");
   try {
-    const report=await inspect();
+    const report=local ? {status:"BLOCKED",mode:"draft-only",policy:inspectDraft(draft)} : await inspect();
     console.log(JSON.stringify(report,null,2));
     if (process.argv.includes("--strict")) process.exitCode=2;
   } catch (e) {
-    console.error("Check failed. Build with forge build first. "+e.message.slice(0,500));
+    console.error((local ? "Draft check failed. " : "Check failed. Build with forge build first. ")+e.message.slice(0,500));
     process.exitCode=1;
   }
 }

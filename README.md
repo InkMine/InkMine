@@ -98,7 +98,7 @@ The network logo and avatar in the frontend come from the [official Ink brand ki
 
 ## Game token, motherlode, refining
 
-- The test and rehearsal supply is **1,000,000 GEM**. Production supply is unconfirmed. It is minted once. There is no later mint and no per-round mint.
+- V5 and the original rehearsal use **1,000,000 GEM**. The [production proposal](MAINNET-READINESS.md) uses 100,000 GEM with 10,000 for the opening pool, 90,000 for mining and a 4% hook tax on top of the platform fee. It is still under review. Fixed issuance mints once.
 - Hookit requires the pool to keep at least 10% of supply, so at most 900,000 GEM can be reserved for the game. This package uses **900,000 GEM** as the mining reserve. That is an assumption of this local build. GEM is not launched here.
 - Rewards come from that reserved supply held by the mine. Owner and keeper cannot withdraw that pool.
 - Emission is clocked by cumulative GEM released from the reserve, not by calendar time. The first tranche releases **1.2 GEM per round**: **1 GEM** to winning-tile miners and an extra **0.2 GEM** into Motherlode.
@@ -183,6 +183,7 @@ A tester can:
 Ink Sepolia chain id is **763373**. The public RPC placeholder is `https://rpc-gel-sepolia.inkonchain.com`, overridable with `INK_SEPOLIA_RPC_URL`. Copy `.env.example` for those placeholders. Do not commit secrets.
 
 ```bash
+npm run setup:email
 npm run dry-run:sepolia
 INKMINE_ENV=ink-sepolia npm run build:static
 ```

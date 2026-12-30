@@ -50,7 +50,7 @@ The HKT and QUOTRON addresses in this repo are Ink **mainnet** tokens. This pack
 
 ## Ink Sepolia workflow
 
-Use Node 22+, Foundry and Solidity 0.8.28. Install the locked JavaScript dependencies. In this checkout the Windows launcher also detects the sibling validation-tools directory. Keep the local .env file out of version control. Use a dedicated test-only account funded with [Ink Sepolia ETH](https://docs.inkonchain.com/tools/faucets).
+Use Node 22+, Foundry and Solidity 0.8.28. Run `npm ci` and `npm run setup:email` before building, verifying or deploying the test site. The second command installs the isolated Privy build dependencies. In this checkout the Windows launcher also detects the sibling validation-tools directory. Keep the local .env file out of version control. Use a dedicated test-only account funded with [Ink Sepolia ETH](https://docs.inkonchain.com/tools/faucets).
 
 1. Copy .env.example to .env if it does not already exist. Set INK_SEPOLIA_RPC_URL (HTTPS) and INK_SEPOLIA_DEPLOYER_KEY locally. A separate KEEPER_KEY can be set for a second funded test account. ADMIN is the protocol fee recipient. The deployer operates the registry, which owns the mine. Never paste secret values into a chat or a web form.
 2. Run `npm run check:sepolia`. This checks chain 763373, balances and Quicknet reachability, then simulates on the RPC fork. Confirm sufficient funds for the estimate. No broadcast.
