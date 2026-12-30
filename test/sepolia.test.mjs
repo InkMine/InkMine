@@ -1,31 +1,31 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { ethers } from "ethers";
-import { launchMetadata, validateV4, verifyRewards } from "../scripts/sepolia.mjs";
+import { launchMetadata, validateV5, verifyRewards } from "../scripts/sepolia.mjs";
 
 const address = n=>ethers.getAddress(ethers.toBeHex(n,20));
 const plan = {
-  version:4, chainId:763373, environment:"ink-sepolia", ready:false, allowLocalMiner:false,
+  version:5, chainId:763373, environment:"ink-sepolia", ready:false, allowLocalMiner:false,
   mock:true, useBurnSink:false, registry:address(1), mine:address(2), burnPool:address(3),
   gameToken:address(4), usdc:address(5), hkt:address(6), quotron:address(7),
   swap:address(8), vault:address(9), admin:address(10), keeper:address(10)
 };
 const launch = {deployedAtBlock:9000,startedAt:1800000000};
 
-test("V4 plans require independent contracts and cannot be used as verified keeper manifests",()=>{
-  validateV4(plan);
+test("V5 plans require independent contracts and cannot be used as verified keeper manifests",()=>{
+  validateV5(plan);
   for (const change of [
     {version:3},{chainId:57073},{mock:false},{useBurnSink:true},{ready:true},{allowLocalMiner:true},
     {burnPool:undefined},{burnPool:plan.mine},{usdc:ethers.ZeroAddress}
-  ]) assert.throws(()=>validateV4({...plan,...change}),/V4/);
-  assert.throws(()=>validateV4(plan,true),/V4/);
+  ]) assert.throws(()=>validateV5({...plan,...change}),/V5/);
+  assert.throws(()=>validateV5(plan,true),/V5/);
   const ready = {...plan,...launch,ready:true,autoMiner:address(11),verifier:address(12),randomness:"drand-quicknet"};
-  validateV4(ready,true);
-  assert.throws(()=>validateV4({...ready,deployedAtBlock:0},true),/launch/);
-  assert.throws(()=>validateV4({...ready,startedAt:undefined},true),/launch/);
+  validateV5(ready,true);
+  assert.throws(()=>validateV5({...ready,deployedAtBlock:0},true),/launch/);
+  assert.throws(()=>validateV5({...ready,startedAt:undefined},true),/launch/);
 });
 
-test("V4 launch metadata comes from a successful, canonical registry Started(1,mine) receipt",async()=>{
+test("V5 launch metadata comes from a successful, canonical registry Started(1,mine) receipt",async()=>{
   const hash = ethers.id("reset");
   const blockHash = ethers.id("launch block");
   const local = [{to:null},{to:plan.registry,transactionHash:hash,blockNumber:"0x1"}];
@@ -50,7 +50,7 @@ test("V4 launch metadata comes from a successful, canonical registry Started(1,m
   await assert.rejects(launchMetadata(reorg,plan,local),/block changed/);
 });
 
-test("V4 validates the BurnPool links and all reward counters at launch, independent of later activity",async()=>{
+test("V5 validates the BurnPool links and all reward counters at launch, independent of later activity",async()=>{
   const zero = async at=>{assert.deepEqual(at,{blockTag:launch.deployedAtBlock});return 0n;};
   const mine = {totalStaked:zero,totalStakingFundedUsdc:zero,totalRefineFeesGem:zero};
   const pool = {

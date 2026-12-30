@@ -16,24 +16,25 @@ export async function snapshot(E, rpc, d, mineInterface, beaconTime) {
     "function totalFundedUsdc() view returns(uint256)", "function totalClaimedUsdc() view returns(uint256)"
   ], rpc);
   const [upkeep, window, endBlock, timeout, cursor, refunding, due, pool, pot, unrefined, staked,
-    pending, usdBal, gemBal, autoFunds, prepaid, burnFunds, funded, claimed] = await Promise.all([
+    pending, usdBal, gemBal, autoFunds, prepaid, burnFunds, funded, claimed, paused] = await Promise.all([
     mine.upkeep(at), d.legacy ? mine.roundId(at).then(id=>[id,0n]) : mine.currentWindow(at),
     mine.endBlock(at), mine.revealTimeout(at), mine.settlementCursor(at), mine.refunding(at),
     mine.totalUsdcLiabilities(at), mine.rewardPool(at), mine.motherlodePot(at), mine.totalUnrefined(at),
     mine.totalStaked(at), mine.pendingSettlementGem(at), funds(d.usdc,d.mine), funds(d.gameToken,d.mine),
     d.autoMiner ? funds(d.usdc,d.autoMiner) : null,
     d.autoMiner ? new E.Contract(d.autoMiner, ["function reserved() view returns(uint256)"],rpc).reserved(at) : null,
-    burn ? funds(d.usdc,d.burnPool) : null, burn ? burn.totalFundedUsdc(at) : null, burn ? burn.totalClaimedUsdc(at) : null
+    burn ? funds(d.usdc,d.burnPool) : null, burn ? burn.totalFundedUsdc(at) : null, burn ? burn.totalClaimedUsdc(at) : null,
+    d.version===5 ? mine.paused(at) : false
   ]);
   const [now, beacon, draw, processing, swaps, allocating] = upkeep;
   const [id, close] = window;
   const dueAt = beacon ? beaconTime(beacon) : null;
   const phase = d.archive ? "Archived" : processing ? refunding ? "Refunding" : "Settling"
-    : !beacon ? "Idle" : block.number < endBlock && (!close || now < close) ? "Open"
+    : !beacon ? paused ? "Paused" : "Idle" : block.number < endBlock && (!close || now < close) ? "Open"
     : Number(now) < dueAt ? "Waiting for proof" : Number(now) <= dueAt + Number(timeout) ? "Proof ready" : "Proof expired";
   return {
     chainId: Number(chain), block: block.number, timestamp: block.timestamp, mine: d.mine,
-    round: id, phase, closesAt: close || null, cursor: processing ? cursor : null,
+    round: id, phase, paused, closesAt: close || null, cursor: processing ? cursor : null,
     roundBeacon: beacon || null, proofDue: dueAt, proofDeadline: beacon ? dueAt + Number(timeout) : null,
     drawBeacon: draw || null, swaps, allocating,
     reserves: {

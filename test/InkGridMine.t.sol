@@ -498,14 +498,109 @@ contract InkGridMineTest is Test {
         uint256 bobBefore = mine.unrefinedOf(bob);
         uint256 aliceGemBefore = token.balanceOf(alice);
         uint256 fee = aliceU / 10;
+        vm.expectEmit(true, false, false, true, address(mine));
+        emit InkGridMine.TokensClaimed(alice, aliceU - fee, fee);
         vm.prank(alice);
         mine.claimTokens();
         assertEq(token.balanceOf(alice), aliceGemBefore + aliceU - fee);
-        assertApproxEqAbs(mine.unrefinedOf(bob), bobBefore + fee, 3);
+        uint256 bobGross = bobBefore + fee;
+        assertEq(mine.unrefinedOf(bob), bobGross);
         assertEq(mine.totalRefineFeesGem(), fee);
+        assertEq(token.balanceOf(admin), 0);
+        uint256 devFee = bobGross / 10;
+        uint256 bobWallet = token.balanceOf(bob);
+        vm.expectEmit(true, false, false, true, address(mine));
+        emit InkGridMine.RefineFeePaid(admin, devFee);
+        vm.expectEmit(true, false, false, true, address(mine));
+        emit InkGridMine.TokensClaimed(bob, bobGross - devFee, devFee);
         vm.prank(bob);
         mine.claimTokens();
-        assertEq(mine.totalRefineFeesGem(), fee); // Sole remaining holder pays no fee.
+        assertEq(token.balanceOf(bob), bobWallet + bobGross - devFee);
+        assertEq(token.balanceOf(admin), devFee);
+        assertEq(mine.totalRefineFeesGem(), fee);
+        assertEq(mine.totalUnrefined(), 0);
+        assertEq(mine.totalUnrefinedShares(), 0);
+    }
+
+    function test_singleClaimantPaysCurrentRecipientAndNoRefineApr() public {
+        MineHarness(payable(address(mine))).creditForTest(alice, 1 ether + 9);
+        uint256 wallet = token.balanceOf(alice);
+        uint256 pool = mine.rewardPool();
+        address recipient = address(0xD3E);
+        mine.setProtocolFeeRecipient(recipient);
+        vm.expectEmit(true, false, false, true, address(mine));
+        emit InkGridMine.RefineFeePaid(recipient, 0.1 ether);
+        vm.expectEmit(true, false, false, true, address(mine));
+        emit InkGridMine.TokensClaimed(alice, 0.9 ether + 9, 0.1 ether);
+        vm.prank(alice);
+        mine.claimTokens();
+        assertEq(token.balanceOf(alice), wallet + 0.9 ether + 9);
+        assertEq(token.balanceOf(recipient), 0.1 ether);
+        assertEq(token.balanceOf(admin), 0);
+        assertEq(mine.totalRefineFeesGem(), 0);
+        assertEq(mine.protocolFeesAccrued(), 0);
+        assertEq(mine.totalUnrefined(), 0);
+        assertEq(mine.totalUnrefinedShares(), 0);
+        assertEq(mine.unrefinedIndex(), 1 ether);
+        mine.syncRewards();
+        assertEq(mine.rewardPool(), pool);
+        assertEq(token.balanceOf(address(mine)), pool);
+        vm.prank(alice);
+        vm.expectRevert(InkGridMine.NothingToClaim.selector);
+        mine.claimTokens();
+    }
+
+    function test_finalClaimIncludesRoundingDustBeforeCalculatingFee() public {
+        MineHarness h = MineHarness(payable(address(mine)));
+        h.creditForTest(alice, 10);
+        h.creditForTest(bob, 9);
+        vm.prank(alice);
+        mine.claimTokens();
+        assertEq(mine.totalRefineFeesGem(), 1);
+        // A truncated index alone would show 9 wei and charge a zero fee.
+        assertEq(mine.unrefinedShares(bob) * mine.unrefinedIndex() / 1e36, 9);
+        assertEq(mine.unrefinedOf(bob), 10);
+        assertEq(mine.unrefinedOf(carol), 0);
+        uint256 wallet = token.balanceOf(bob);
+        vm.prank(bob);
+        mine.claimTokens();
+        assertEq(token.balanceOf(bob), wallet + 9);
+        assertEq(token.balanceOf(admin), 1);
+        assertEq(mine.totalRefineFeesGem(), 1);
+        assertEq(mine.totalUnrefined(), 0);
+        h.creditForTest(carol, 9);
+        uint256 before = token.balanceOf(carol);
+        vm.prank(carol);
+        mine.claimTokens();
+        assertEq(token.balanceOf(carol), before + 9);
+        assertEq(token.balanceOf(admin), 1);
+        assertEq(mine.totalRefineFeesGem(), 1);
+        assertEq(token.balanceOf(address(mine)), mine.rewardPool());
+    }
+
+    function test_finalClaimTransfersAreAtomic() public {
+        MineHarness(payable(address(mine))).creditForTest(alice, 10 ether);
+        uint256 before = token.balanceOf(alice);
+        vm.mockCall(address(token), abi.encodeCall(token.transfer, (admin, 1 ether)), abi.encode(false));
+        vm.prank(alice);
+        vm.expectRevert(InkGridMine.TransferFailed.selector);
+        mine.claimTokens();
+        assertEq(mine.unrefinedOf(alice), 10 ether);
+        vm.clearMockedCalls();
+        vm.mockCall(address(token), abi.encodeCall(token.transfer, (alice, 9 ether)), abi.encode(false));
+        vm.prank(alice);
+        vm.expectRevert(InkGridMine.TransferFailed.selector);
+        mine.claimTokens();
+        assertEq(token.balanceOf(admin), 0);
+        assertEq(token.balanceOf(alice), before);
+        assertEq(mine.unrefinedOf(alice), 10 ether);
+        assertEq(mine.totalRefineFeesGem(), 0);
+        vm.clearMockedCalls();
+        vm.prank(alice);
+        mine.claimTokens();
+        assertEq(token.balanceOf(admin), 1 ether);
+        assertEq(token.balanceOf(alice), before + 9 ether);
+        assertEq(mine.totalUnrefined(), 0);
     }
 
     function _startPlan(address player, uint8 tile, uint256 rounds) internal {
@@ -515,6 +610,236 @@ contract InkGridMineTest is Test {
         usdc.approve(address(bot), rounds * USDC);
         bot.start(id, _tiles(tile), USDC, rounds);
         vm.stopPrank();
+    }
+
+    function test_autoTopUpPreservesQueueAndCancelRefundsAllUnplayedRoundsEvenPaused() public {
+        AutoMiner bot = mine.autoMiner();
+        uint8[] memory tiles = new uint8[](2);
+        tiles[0] = 3;
+        tiles[1] = 7;
+        vm.startPrank(alice);
+        usdc.approve(address(bot), 12 * USDC);
+        bot.start(1, tiles, 2 * USDC, 3);
+        vm.stopPrank();
+        _startPlan(bob, 2, 2);
+        assertEq(bot.reserved(), 9 * USDC);
+        vm.startPrank(alice);
+        usdc.approve(address(bot), 8 * USDC);
+        vm.expectEmit(true, false, false, true, address(bot));
+        emit AutoMiner.ToppedUp(alice, 2, 8 * USDC);
+        bot.topUp(2);
+        vm.stopPrank();
+
+        (uint8[] memory selected, uint256 cost, uint256 last, uint256 remaining, uint256 total) = bot.plan(alice);
+        assertEq(keccak256(abi.encode(selected)), keccak256(abi.encode(tiles)));
+        assertEq(cost, 4 * USDC);
+        assertEq(last, 1);
+        assertEq(remaining, 4);
+        assertEq(total, 5);
+        assertEq(bot.head(), alice);
+        assertEq(bot.reserved(), 17 * USDC);
+        assertEq(usdc.balanceOf(address(bot)), bot.reserved());
+        assertEq(usdc.allowance(alice, address(bot)), 0);
+        assertEq(mine.minerRoundDeploy(1, alice), 4 * USDC);
+        assertEq(usdc.balanceOf(alice), 980 * USDC);
+
+        _closeAndReveal(secret);
+        bot.run(2, 1);
+        assertEq(bot.head(), bob);
+        assertEq(mine.minerTileDeploy(2, alice, 3), 2 * USDC);
+        assertEq(mine.minerTileDeploy(2, alice, 7), 2 * USDC);
+        mine.setPaused(true);
+        (uint256 due,) = bot.due();
+        assertEq(due, 0);
+        vm.expectRevert(AutoMiner.InvalidWindow.selector);
+        bot.run(2, 1);
+        vm.startPrank(alice);
+        vm.expectRevert(AutoMiner.InvalidWindow.selector);
+        bot.topUp(1);
+        vm.expectEmit(true, false, false, true, address(bot));
+        emit AutoMiner.Stopped(alice, 12 * USDC);
+        bot.stop();
+        vm.expectRevert(AutoMiner.InvalidPlan.selector);
+        bot.stop();
+        vm.stopPrank();
+        assertEq(usdc.balanceOf(alice), 992 * USDC);
+        assertEq(bot.reserved(), USDC);
+        assertEq(usdc.balanceOf(address(bot)), USDC);
+        assertEq(bot.head(), bob);
+        mine.setPaused(false);
+        (due,) = bot.due();
+        assertEq(due, 2);
+        bot.run(2, 3);
+        assertEq(bot.reserved(), 0);
+        assertEq(bot.head(), address(0));
+        assertEq(mine.minerRoundDeploy(2, bob), USDC);
+    }
+
+    function test_autoTopUpRequiresActivePlanExactReceiptAndBoundedOutstandingRounds() public {
+        AutoMiner bot = mine.autoMiner();
+        _startPlan(alice, 3, 2);
+        vm.prank(bob);
+        vm.expectRevert(AutoMiner.InvalidPlan.selector);
+        bot.topUp(1);
+        vm.startPrank(alice);
+        vm.expectRevert(AutoMiner.InvalidPlan.selector);
+        bot.topUp(0);
+        vm.expectRevert(AutoMiner.InvalidPlan.selector);
+        bot.topUp(100);
+        vm.expectRevert(MockUSDC.InsufficientAllowance.selector);
+        bot.topUp(1);
+        usdc.approve(address(bot), 99 * USDC);
+        vm.mockCall(
+            address(usdc), abi.encodeCall(usdc.transferFrom, (alice, address(bot), 99 * USDC)), abi.encode(true)
+        );
+        vm.expectRevert(AutoMiner.TransferFailed.selector);
+        bot.topUp(99);
+        vm.clearMockedCalls();
+        assertEq(bot.reserved(), USDC);
+        assertEq(usdc.balanceOf(address(bot)), USDC);
+        bot.topUp(99);
+        (,,, uint256 remaining, uint256 total) = bot.plan(alice);
+        assertEq(remaining, 100);
+        assertEq(total, 101);
+        vm.expectRevert(AutoMiner.InvalidPlan.selector);
+        bot.topUp(1);
+        bot.stop();
+        assertEq(usdc.balanceOf(alice), 999 * USDC);
+        vm.expectRevert(AutoMiner.InvalidPlan.selector);
+        bot.topUp(1);
+        vm.stopPrank();
+    }
+
+    function test_maintenanceInvalidatesIdleEntryAndDoesNotChargePrepaidRounds() public {
+        AutoMiner bot = mine.autoMiner();
+        _startPlan(alice, 3, 2);
+        _closeAndReveal(secret);
+        (uint256 prior,) = bot.due();
+        assertEq(prior, 2);
+        vm.prank(keeper);
+        vm.expectRevert(InkGridMine.NotOwner.selector);
+        mine.setPaused(true);
+        vm.expectEmit(false, false, false, true, address(mine));
+        emit InkGridMine.MaintenanceChanged(true);
+        mine.setPaused(true);
+        vm.expectRevert(InkGridMine.BadValue.selector);
+        mine.setPaused(true);
+        vm.warp(vm.getBlockTimestamp() + 1 days);
+        (uint256 pending, uint256 deadline, uint256 played) = mine.currentWindow();
+        assertEq(pending, 3);
+        assertEq(deadline, 0);
+        assertEq(played, 1);
+        (uint256 due,) = bot.due();
+        assertEq(due, 0);
+        assertEq(bot.reserved(), USDC);
+        vm.startPrank(bob);
+        usdc.approve(address(bot), 2 * USDC);
+        vm.expectRevert(InkGridMine.RoundClosed.selector);
+        bot.start(pending, _tiles(5), USDC, 2);
+        assertEq(usdc.balanceOf(bob), 1_000 * USDC);
+        assertEq(usdc.allowance(bob, address(bot)), 2 * USDC);
+        vm.expectRevert(InkGridMine.RoundClosed.selector);
+        mine.deployForRound(0, _tiles(5), USDC);
+        vm.stopPrank();
+        mine.setPaused(false);
+        (due, deadline) = bot.due();
+        assertEq(due, pending);
+        assertEq(deadline, vm.getBlockTimestamp() + ROUND_BLOCKS);
+        vm.prank(bob);
+        vm.expectRevert(InkGridMine.RoundClosed.selector);
+        mine.deployForRound(prior, _tiles(5), USDC);
+        vm.expectRevert(AutoMiner.InvalidWindow.selector);
+        bot.run(prior, 1);
+        bot.run(pending, 1);
+        assertEq(mine.playedRounds(1), pending);
+        assertEq(mine.minerRoundDeploy(pending, alice), USDC);
+        assertEq(bot.reserved(), 0);
+        vm.prank(alice);
+        vm.expectRevert(AutoMiner.InvalidPlan.selector);
+        bot.topUp(1);
+        _closeAndReveal(secret);
+        assertEq(mine.streakOf(alice), 2);
+        mine.retire();
+        vm.expectRevert(InkGridMine.BadValue.selector);
+        mine.setPaused(false);
+    }
+
+    function test_maintenanceKeepsFundedDeadlinesSettlementBothStreamsAndExits() public {
+        uint8 win = _previewWinningTile(secret);
+        uint8 lose = win == 0 ? 1 : 0;
+        _burn(alice, 25 ether);
+        vm.startPrank(alice);
+        mine.stake(100 ether);
+        mine.deployForRound(1, _tiles(win), USDC);
+        vm.stopPrank();
+        vm.prank(bob);
+        mine.deployForRound(1, _tiles(lose), USDC);
+        uint256 close = mine.closesAt();
+        uint256 end = mine.endBlock();
+        uint64 beacon = mine.roundBeacon(1);
+        mine.setPaused(true);
+        vm.startPrank(alice);
+        vm.expectRevert(InkGridMine.RoundClosed.selector);
+        mine.deployForRound(1, _tiles(win), USDC);
+        vm.expectRevert(InkGridMine.RoundClosed.selector);
+        mine.stake(1 ether);
+        vm.expectRevert(BurnPool.Paused.selector);
+        burnPool.burn(1 ether);
+        vm.expectRevert(InkGridMine.RoundClosed.selector);
+        mine.enterDraw(1, 1);
+        vm.stopPrank();
+        vm.warp(vm.getBlockTimestamp() + 2);
+        mine.setPaused(false);
+        assertEq(mine.roundBeacon(1), beacon);
+        assertEq(mine.endBlock(), end);
+        (uint256 id, uint256 deadline,) = mine.currentWindow();
+        assertEq(id, 1);
+        assertEq(deadline, close);
+        mine.setPaused(true);
+        _closeAndReveal(secret);
+        assertEq(mine.winningTileOf(1), win);
+        assertTrue(mine.roundSettled(1));
+        assertTrue(mine.paused());
+        mine.executeBuys();
+        assertEq(mine.pendingBuybackUsdc(), 0);
+        assertEq(mine.hktClaimable(alice), 10 ether);
+        vm.warp(vm.getBlockTimestamp() + 24 hours);
+        vm.startPrank(alice);
+        mine.claimUsdc();
+        mine.claimTokens();
+        mine.claimHkt();
+        mine.claimStakingRewards();
+        burnPool.claim();
+        mine.unstake(100 ether);
+        vm.stopPrank();
+        assertEq(usdc.balanceOf(alice), 1_000 * USDC + 35_000);
+        assertEq(hkt.balanceOf(alice), 10 ether);
+        assertEq(mine.totalStaked(), 0);
+        assertEq(burnPool.totalClaimedUsdc(), 40_000);
+        assertEq(mine.totalUsdcLiabilities(), usdc.balanceOf(address(mine)));
+        mine.setPaused(false);
+        (id, deadline,) = mine.currentWindow();
+        assertEq(id, 2);
+        assertEq(deadline, vm.getBlockTimestamp() + ROUND_BLOCKS);
+    }
+
+    function test_exploreEventsSeparateBaseAndDeferredRewardsForAutoAndManualMiners() public {
+        _startPlan(alice, 0, 2);
+        vm.prank(bob);
+        mine.deployForRound(1, _tiles(1), USDC);
+        vm.expectEmit(true, true, false, true, address(mine));
+        emit InkGridMine.MinerSettled(1, alice, 990_000, 260_000);
+        vm.expectEmit(true, true, false, true, address(mine));
+        emit InkGridMine.MinerSettled(1, bob, 880_000, 260_000);
+        vm.expectEmit(true, true, false, true, address(mine));
+        emit InkGridMine.MinerReward(1, alice, 1 ether, 0, 0);
+        MineHarness(payable(address(mine))).settleAccounting(0, false);
+        vm.expectEmit(true, true, false, true, address(mine));
+        emit InkGridMine.MinerHkt(1, alice, 10 ether);
+        mine.executeBuys();
+        assertEq(mine.hktClaimable(alice), 10 ether);
+        assertEq(mine.powerOf(alice), 260_000);
+        assertEq(mine.powerOf(bob), 260_000);
     }
 
     function test_autoCreditsWalletAndFinishesWithoutExtraSpend() public {
@@ -744,25 +1069,26 @@ contract InkGridMineTest is Test {
         assertFalse(mine.jackpotDrawOpen());
         assertEq(mine.epochTotalWeight(1), 0);
         uint256 before = mine.availablePower(alice);
+        uint256 ticket = USDC / 10;
         vm.prank(alice);
-        mine.enterDraw(1, USDC);
+        mine.enterDraw(1, ticket);
         assertTrue(mine.jackpotDrawOpen());
         vm.prank(bob);
-        mine.enterDraw(1, USDC);
+        mine.enterDraw(1, ticket);
         vm.prank(alice);
-        mine.enterDraw(1, USDC);
-        assertEq(mine.availablePower(alice), before - 2 * USDC);
-        assertEq(mine.epochTotalWeight(1), 3 * USDC);
+        mine.enterDraw(1, ticket);
+        assertEq(mine.availablePower(alice), before - 2 * ticket);
+        assertEq(mine.epochTotalWeight(1), 3 * ticket);
         vm.warp(mine.drawClosesAt());
         vm.expectRevert(InkGridMine.RoundClosed.selector);
-        mine.enterDraw(1, USDC);
+        mine.enterDraw(1, ticket);
         vm.warp(mine.drawClosesAt() + 10);
         _mockProof(jackpotSecret, mine.drawBeacon(1));
         vm.prank(carol);
         mine.resolveJackpot(abi.encode(jackpotSecret));
         assertEq(mine.jackpotFillEpoch(), 2);
         vm.expectRevert(InkGridMine.RoundClosed.selector);
-        mine.enterDraw(1, USDC);
+        mine.enterDraw(1, ticket);
         address winner = mine.lastJackpotWinner();
         assertTrue(winner == alice || winner == bob);
         assertEq(quotron.balanceOf(winner), 1 ether);
@@ -784,8 +1110,9 @@ contract InkGridMineTest is Test {
         uint256 due = 1692803367 + (20905307 - 1) * 3;
         vm.warp(due - 69);
         vm.prank(alice);
-        mine.enterDraw(1, USDC);
+        mine.enterDraw(1, USDC / 100);
         assertEq(mine.drawBeacon(1), 20905307);
+        mine.setPaused(true);
         vm.warp(due);
         vm.prank(bob);
         mine.resolveJackpot(hex"8a60486975062d9f06633c284cf1a7b46fb343f56f329f180530ca40a9e86320244f4fbfc37ae866cf25ef499665a31f");
@@ -839,11 +1166,141 @@ contract InkGridMineTest is Test {
 
         uint256 aliceW = mine.availablePower(alice);
         uint256 bobW = mine.availablePower(bob);
-        assertEq(aliceW, 1 * USDC * 1 + (1 * USDC * 25) / 1);
-        assertEq(bobW, 1 * USDC * 1 + (1 * USDC * 25) / 5);
+        assertEq(aliceW, 260_000);
+        assertEq(bobW, 60_000);
         assertGt(aliceW, bobW);
         assertEq(mine.streakOf(alice), 1);
         win;
+    }
+
+    function test_powerDividesOnceAfterCombiningStreakAndDistinctTileBonus() public {
+        uint8[] memory tiles = new uint8[](3);
+        tiles[1] = 1;
+        tiles[2] = 2;
+        vm.startPrank(alice);
+        mine.deployForRound(1, tiles, 30);
+        mine.deployForRound(1, _tiles(0), 50);
+        vm.stopPrank();
+        // (80 + floor(80 * 25 / 3)) / 100 = 7. Dividing each term first would give 6.
+        assertTrue(mine.joinedRound(1, alice));
+        assertFalse(mine.joinedRound(1, bob));
+        assertEq(mine.roundMinerCount(1), 1);
+        MineHarness(payable(address(mine))).settleAccounting(0, false);
+        assertEq(mine.availablePower(alice), 7);
+        vm.prank(alice);
+        mine.deployForRound(2, tiles, 30);
+        MineHarness(payable(address(mine))).settleAccounting(0, false);
+        assertEq(mine.streakOf(alice), 2);
+        assertEq(mine.availablePower(alice), 7 + 3);
+    }
+
+    function test_powerFullBoardStartsAtPointZeroTwoAndRejectsInvalidTiles() public {
+        uint8[] memory tiles = new uint8[](25);
+        for (uint8 i; i < 25; ++i) tiles[i] = i;
+        vm.startPrank(alice);
+        tiles[24] = 25;
+        vm.expectRevert(InkGridMine.BadTiles.selector);
+        mine.deployForRound(1, tiles, USDC);
+        tiles[24] = 0;
+        vm.expectRevert(InkGridMine.BadTiles.selector);
+        mine.deployForRound(1, tiles, USDC);
+        tiles[24] = 24;
+        mine.deployForRound(1, tiles, USDC);
+        vm.stopPrank();
+        MineHarness(payable(address(mine))).settleAccounting(0, true);
+        assertEq(mine.powerOf(alice), 20_000);
+        assertEq(mine.powerBoostRemaining(), 240);
+    }
+
+    function test_powerBoostCoversNext240SettlementsAndCapsStreak() public {
+        MineHarness h = MineHarness(payable(address(mine)));
+        vm.prank(alice);
+        mine.deployForRound(0, _tiles(0), USDC);
+        h.settleAccounting(0, true);
+        assertEq(mine.powerOf(alice), 260_000);
+        // All miners qualify. The first boosted miner did not play the triggering round.
+        uint256 expected;
+        for (uint256 i = 1; i <= 240; i++) {
+            vm.prank(bob);
+            mine.deployForRound(0, _tiles(1), USDC);
+            h.settleAccounting(1, false);
+            expected += USDC * ((i < 100 ? i : 100) + 25) / 50;
+            assertEq(mine.powerOf(bob), expected);
+            assertEq(mine.powerBoostRemaining(), 240 - i);
+        }
+        assertEq(mine.streakOf(bob), 100);
+        vm.prank(bob);
+        mine.deployForRound(0, _tiles(1), USDC);
+        h.settleAccounting(1, false);
+        assertEq(mine.powerOf(bob), expected + 1_250_000);
+        assertEq(mine.powerBoostRemaining(), 0);
+    }
+
+    function test_powerBoostOnlyRenewsForPaidHitsAndSkipsIdleVoidAndMaintenance() public {
+        MineHarness h = MineHarness(payable(address(mine)));
+        vm.prank(alice);
+        mine.deployForRound(0, _tiles(0), USDC);
+        h.settleAccounting(1, true);
+        assertEq(mine.powerBoostRemaining(), 0);
+        vm.prank(alice);
+        mine.deployForRound(0, _tiles(0), USDC);
+        h.settleAccounting(0, true);
+        assertEq(mine.powerBoostRemaining(), 240);
+        vm.warp(vm.getBlockTimestamp() + 2 days);
+        mine.setPaused(true);
+        vm.warp(vm.getBlockTimestamp() + 3 days);
+        mine.setPaused(false);
+        vm.prank(alice);
+        mine.deployForRound(0, _tiles(0), USDC);
+        vm.warp(mine.closesAt() + TIMEOUT + 10);
+        mine.voidRound();
+        assertEq(mine.powerBoostRemaining(), 240);
+        vm.prank(bob);
+        mine.deployForRound(0, _tiles(0), 3);
+        h.settleAccounting(1, true);
+        assertEq(mine.powerOf(bob), 1); // floor(3 * 26 / 50), including the fractional bonus
+        assertEq(mine.powerBoostRemaining(), 239);
+        vm.prank(bob);
+        mine.deployForRound(0, _tiles(0), USDC);
+        h.settleAccounting(0, true);
+        assertEq(mine.powerOf(bob), 1 + 540_000);
+        assertEq(mine.powerBoostRemaining(), 240);
+    }
+
+    function test_powerBoostNeedsRealPayoutAndAcceptsHktAlone() public {
+        MineHarness h = MineHarness(payable(address(mine)));
+        h.creditForTest(carol, mine.rewardPool());
+        vm.prank(alice);
+        mine.deployForRound(0, _tiles(0), USDC);
+        vm.prank(bob);
+        mine.deployForRound(0, _tiles(1), USDC);
+        h.settleAccounting(0, true);
+        assertEq(mine.powerBoostRemaining(), 0);
+        mine.executeBuys();
+        assertGt(mine.motherlodeHktPot(), 0);
+        vm.prank(bob);
+        mine.deployForRound(0, _tiles(0), USDC);
+        h.settleAccounting(0, true);
+        assertGt(mine.hktClaimable(bob), 0);
+        assertEq(mine.unrefinedOf(bob), 0);
+        assertEq(mine.powerBoostRemaining(), 240);
+    }
+
+    function test_powerBoostChangesOnlyOnceAfterAllSettlementBatches() public {
+        for (uint256 round; round < 2; ++round) {
+            uint256 prior = mine.powerBoostRemaining();
+            _manyMiners(51);
+            MineHarness(payable(address(mine))).settleAccounting(0, round == 0);
+            assertTrue(mine.settling());
+            while (mine.settling()) {
+                assertEq(mine.powerBoostRemaining(), prior);
+                mine.processSettlement();
+            }
+            assertEq(mine.powerBoostRemaining(), 240 - round);
+            for (uint256 i; i < 51; i++) {
+                assertEq(mine.powerOf(address(uint160(0x1000 + i))), round == 0 ? 260_000 : 800_000);
+            }
+        }
     }
 
     function test_streakSkipTwoRoundsKeepsAndResets() public {
@@ -1418,6 +1875,7 @@ contract InkGridMineTest is Test {
         MineHarness(payable(address(mine))).settleAccounting(0, false);
         assertTrue(mine.settling());
         assertEq(burnPool.totalFundedUsdc(), 0);
+        mine.setPaused(true);
         vm.expectRevert(InkGridMine.SettlementInProgress.selector);
         mine.voidRound();
         uint256 pool = mine.rewardPool();
@@ -1447,6 +1905,7 @@ contract InkGridMineTest is Test {
 
     function test_largeTimeoutRefundResumesAndPaysExactlyOnce() public {
         _manyMiners(100);
+        mine.setPaused(true);
         vm.warp(mine.closesAt() + TIMEOUT + 10);
         mine.voidRound();
         assertTrue(mine.refunding());
@@ -1615,9 +2074,14 @@ contract InkGridMineTest is Test {
         uint256 dust = mine.rewardPool() + cc - reserve;
         assertEq(dust, mine.unrefinedShares(carol) == 0 ? cc : 0);
         assertLe(mine.unrefinedOf(bob) + mine.unrefinedOf(carol), mine.totalUnrefined());
+        uint256 redistributed = aa / 10;
+        uint256 devFee;
+        if (dust == 0) redistributed += mine.unrefinedOf(bob) / 10;
+        else devFee = mine.totalUnrefined() / 10;
         vm.prank(bob);
         mine.claimTokens();
         if (dust == 0) {
+            devFee = mine.totalUnrefined() / 10;
             vm.prank(carol);
             mine.claimTokens();
         } else {
@@ -1625,8 +2089,12 @@ contract InkGridMineTest is Test {
             vm.expectRevert(InkGridMine.NothingToClaim.selector);
             mine.claimTokens();
         }
-        assertEq(token.balanceOf(alice) + token.balanceOf(bob) + token.balanceOf(carol) - before + dust, aa + bb + cc);
+        assertEq(token.balanceOf(admin), devFee);
+        assertEq(mine.totalRefineFeesGem(), redistributed);
+        assertEq(token.balanceOf(alice) + token.balanceOf(bob) + token.balanceOf(carol) - before + dust + devFee, aa + bb + cc);
         assertEq(mine.totalUnrefined(), 0);
+        assertEq(mine.totalUnrefinedShares(), 0);
+        assertEq(token.balanceOf(address(mine)), mine.rewardPool());
     }
 
     function _freshBounds() internal {

@@ -51,3 +51,9 @@ The updated mine uses a fixed external Quicknet verifier and domain-separated pu
 ## Earlier results (2026-12-29)
 
 49 Solidity tests passed, including 256 refining fuzz cases. Four Node runtime checks passed. Four browser widths passed without horizontal overflow or uncaught errors. The Anvil wallet smoke test completed nine explicit wallet transactions and no refresh-triggered transactions. Cold-storage unstake costs: 220,936 gas for 1,440 streams and 228,556 gas for 10,000 streams. InkGridMine runtime is 22,551 bytes (2,025 bytes below EIP-170). Solidity 0.8.28, optimizer 200, via IR. Builds include lint warnings in mocks/scripts and timestamp/cast checks; these results are not an independent audit.
+
+## V5 testnet checks
+
+The mine runtime is 24,526 bytes with the repository compiler settings, leaving 50 bytes of EIP-170 headroom. Recheck sizes after any change. The registry and AutoMiner tests cover paused entry, live settlement, refunds, the full 240-game Power boost, top-ups, outstanding budget, and ten funded 125 USDC rounds. V5 settles the final 10% GEM fee to the protocol recipient when no other unrefined shares remain. Only amounts actually redistributed to other holders are included in Refine APR.
+
+The test relayer checks fixed-rate inventory and chain identity, accounts for uncertain transaction confirmation, and avoids resending orders that cannot be fulfilled. This is test-only infrastructure. Production needs independent review, reliable relaying, an external source of quotes and a fresh operator wallet.

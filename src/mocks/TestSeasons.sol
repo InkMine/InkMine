@@ -52,6 +52,12 @@ contract TestSeasons {
         }
     }
 
+    /// @notice A delayed request for an earlier season cannot affect its replacement.
+    function setPaused(uint256 expectedSeason, bool value) external {
+        require(msg.sender == operator && expectedSeason == season && season != 0, "Operator or season");
+        mines[season].setPaused(value);
+    }
+
     function reset(uint256 expected) external returns (InkGridMine mine) {
         require(msg.sender == operator && season == expected, "Operator or season");
         if (expected != 0) {
@@ -61,8 +67,9 @@ contract TestSeasons {
             old.retire(); // rejects active rounds and open draws
         }
         InkGridToken token = new InkGridToken(InkGridConfig.GEM_TOTAL_SUPPLY, address(this));
-        MockHKT hkt = new MockHKT(10_000_000 ether, address(this));
-        MockQUOTRON quotron = new MockQUOTRON(1_000 ether, address(this));
+        // Extra mock liquidity is separate from the operator's unchanged test balances.
+        MockHKT hkt = new MockHKT(105_000_000 ether, address(this));
+        MockQUOTRON quotron = new MockQUOTRON(10_000_500 ether, address(this));
         MockUSDC usdc = new MockUSDC(10_000_000 * InkGridConfig.USDC_UNIT, operator);
         MockSwapAdapter swap = new MockSwapAdapter();
         PrizeVault vault = new PrizeVault(address(quotron));
@@ -74,16 +81,17 @@ contract TestSeasons {
         }
         require(address(mine) != address(0), "Mine creation failed");
         vault.setMine(address(mine));
+        swap.bindMine(address(mine));
         token.transfer(address(mine), InkGridConfig.GAME_MINING_RESERVE);
         mine.syncRewards();
         token.transfer(address(swap), 100_000 ether);
-        hkt.transfer(address(swap), 5_000_000 ether);
-        quotron.transfer(address(swap), 500 ether);
+        hkt.transfer(address(swap), 100_000_000 ether);
+        quotron.transfer(address(swap), 10_000_000 ether);
         hkt.transfer(operator, 5_000_000 ether);
         quotron.transfer(operator, 500 ether);
         swap.setRate(address(hkt), 1_000 ether);
         swap.setRate(address(quotron), 100 ether);
-        swap.setRate(address(token), 2_000 ether);
+        swap.setRate(address(token), 1 ether); // 1 test GEM per mock USDC
         mines[++season] = mine;
         emit Started(season, address(mine));
     }

@@ -5,6 +5,7 @@ interface IAutoMine {
     function deployForRound(uint256 expected, uint8[] calldata tiles, uint256 amount) external;
     function currentWindow() external view returns (uint256 id, uint256 deadline, uint256 played);
     function retired() external view returns (bool);
+    function paused() external view returns (bool);
 }
 
 interface IAutoCurrency {
@@ -40,6 +41,7 @@ contract AutoMiner {
     error TransferFailed();
     event Started(address indexed player, uint256 rounds, uint256 perRound, uint8[] tiles);
     event Played(address indexed player, uint256 indexed id, uint256 remaining);
+    event ToppedUp(address indexed player, uint256 extraRounds, uint256 amount);
     event Stopped(address indexed player, uint256 refund);
 
     constructor(address currency) {
@@ -67,11 +69,7 @@ contract AutoMiner {
             tiles.length == 0 || tiles.length > 25) revert InvalidPlan();
         if (expected <= p.last) revert InvalidWindow();
         uint256 cost = perTile * tiles.length;
-        uint256 budget = cost * rounds;
-        uint256 beforeBal = usdc.balanceOf(address(this));
-        if (!usdc.transferFrom(msg.sender, address(this), budget) ||
-            usdc.balanceOf(address(this)) != beforeBal + budget) revert TransferFailed();
-        reserved += budget;
+        _deposit(cost * rounds);
         p.tiles = tiles;
         p.cost = cost;
         p.remaining = rounds;
@@ -79,6 +77,26 @@ contract AutoMiner {
         emit Started(msg.sender, rounds, cost, tiles);
         // The mine validates the exact window and unique tile set atomically.
         _play(msg.sender, expected);
+    }
+
+    /// @notice Add prepaid entries to the caller's live plan. Tiles, cost, queue order
+    /// and the last played window stay unchanged. At most 100 entries may be outstanding.
+    function topUp(uint256 extraRounds) external guarded {
+        Plan storage p = plans[msg.sender];
+        if (p.remaining == 0 || extraRounds == 0 || extraRounds > 100 - p.remaining) revert InvalidPlan();
+        if (mine.paused() || mine.retired()) revert InvalidWindow();
+        uint256 amount = p.cost * extraRounds;
+        _deposit(amount);
+        p.remaining += extraRounds;
+        p.total += extraRounds;
+        emit ToppedUp(msg.sender, extraRounds, amount);
+    }
+
+    function _deposit(uint256 amount) private {
+        uint256 beforeBal = usdc.balanceOf(address(this));
+        if (!usdc.transferFrom(msg.sender, address(this), amount) ||
+            usdc.balanceOf(address(this)) != beforeBal + amount) revert TransferFailed();
+        reserved += amount;
     }
 
     function stop() external guarded {
@@ -93,7 +111,7 @@ contract AutoMiner {
     }
 
     function due() public view returns (uint256 id, uint256 deadline) {
-        if (head == address(0) || mine.retired()) return (0, 0);
+        if (head == address(0) || mine.retired() || mine.paused()) return (0, 0);
         (id, deadline,) = mine.currentWindow();
         if (block.timestamp >= deadline || plans[head].last >= id) return (0, 0);
     }

@@ -11,7 +11,7 @@ const out = path.join(root, name);
 if (fs.existsSync(out) && fs.lstatSync(out).isSymbolicLink()) throw new Error("Output must not be a symlink");
 fs.rmSync(out, { recursive: true, force: true });
 fs.mkdirSync(path.join(out, "deployments"), { recursive: true });
-for (const entry of ["index.html", "styles.css", "app.js", "quicknet.mjs", "ledger.mjs", "diagnostics.mjs", "apr.mjs", "rates.mjs", "rates.css", "assets", "vendor", "abi"]) fs.cpSync(path.join(root, "frontend", entry), path.join(out, entry), { recursive: true });
+for (const entry of ["index.html", "styles.css", "app.js", "quicknet.mjs", "ledger.mjs", "diagnostics.mjs", "apr.mjs", "rates.mjs", "rates.css", "stake.css", "explore.css", "v5.css", "explore.mjs", "wallet.mjs", "fairness.mjs", "assets", "vendor", "abi"]) fs.cpSync(path.join(root, "frontend", entry), path.join(out, entry), { recursive: true });
 if (env === "local") {
  fs.copyFileSync(path.join(root,"frontend/anvil-local.mjs"),path.join(out,"anvil-local.mjs"));
  fs.copyFileSync(path.join(root, "frontend/config.json"), path.join(out, "config.json"));
@@ -19,14 +19,14 @@ if (env === "local") {
  if (fs.existsSync(file)) fs.copyFileSync(file, path.join(out, "deployments/local.json"));
 } else {
  fs.writeFileSync(path.join(out,"config.json"), JSON.stringify({environment:env,deploymentFile:"./deployments/ink-sepolia.json",allowLocalMiner:false,chainId:763373,rpcUrl:"https://rpc-gel-sepolia.inkonchain.com",chainName:"Ink Sepolia",explorer:"https://explorer-sepolia.inkonchain.com",blockTimeSeconds:1}, null, 2));
- const deployed = path.join(root,"frontend/deployments/ink-sepolia-v4.json");
+ const deployed = path.join(root,"frontend/deployments/ink-sepolia-v5.json");
  fs.copyFileSync(path.join(root,"frontend/deployments/legacy.json"),path.join(out,"deployments/legacy.json"));
  const template = JSON.parse(fs.readFileSync(path.join(root,"frontend/deployments/ink-sepolia.template.json")));
  const manifest = JSON.parse(JSON.stringify(template));
  if (fs.existsSync(deployed)) {
    const d = JSON.parse(fs.readFileSync(deployed));
    if (d.chainId !== 763373 || d.environment !== env || d.mock !== true || d.allowLocalMiner !== false ||
-       d.version !== 4 || d.useBurnSink !== false || ![d.startedAt,d.deployedAtBlock].every(n=>Number.isSafeInteger(n) && n>0) ||
+       d.version !== 5 || d.useBurnSink !== false || ![d.startedAt,d.deployedAtBlock].every(n=>Number.isSafeInteger(n) && n>0) ||
        d.randomness !== "drand-quicknet" || d.ready !== true) throw Error("Unverified Sepolia manifest");
    for (const field of ["registry","burnPool","autoMiner","gameToken","mine","usdc","hkt","quotron","vault","swap","admin","keeper","verifier"]) {
      if (!/^0x[0-9a-f]{40}$/i.test(d[field]) || /^0x0{40}$/i.test(d[field])) throw Error("Invalid "+field);
@@ -40,7 +40,7 @@ if (env === "local") {
  // Some static hosts serve .mjs as binary. Use a normal JS module for browsers.
  const app = path.join(out,"app.js");
  let browser = fs.readFileSync(app,"utf8");
- for (const module of ["quicknet","ledger","diagnostics","apr","rates"]) {
+ for (const module of ["quicknet","ledger","diagnostics","apr","rates","explore","wallet","fairness"]) {
    fs.renameSync(path.join(out,module+".mjs"),path.join(out,module+".js"));
    browser = browser.replace('"./'+module+'.mjs"','"./'+module+'.js"');
  }

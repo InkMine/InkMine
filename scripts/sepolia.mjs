@@ -8,8 +8,8 @@ import { fetchProof } from "../frontend/quicknet.mjs";
 
 const env = process.env;
 const mode = process.argv[2];
-const base = "frontend/deployments/ink-sepolia-v4";
-const script = "DeployInkSepoliaV4";
+const base = "frontend/deployments/ink-sepolia-v5";
+const script = "DeployInkSepoliaV5";
 const receiptsFile = "broadcast/" + script + ".s.sol/763373/run-latest.json";
 const read = file => JSON.parse(fs.readFileSync(file, "utf8"));
 const fail = message => { throw new Error(message); };
@@ -24,9 +24,9 @@ const poolAbi = [
 ];
 let provider;
 let step = "configuration";
-export function validateV4(d, ready = false) {
-  requireThat(d.version === 4 && d.chainId === 763373 && d.mock === true && d.environment === "ink-sepolia" &&
-    d.allowLocalMiner === false && d.ready === ready && d.useBurnSink === false, "Invalid V4 deployment.");
+export function validateV5(d, ready = false) {
+  requireThat(d.version === 5 && d.chainId === 763373 && d.mock === true && d.environment === "ink-sepolia" &&
+    d.allowLocalMiner === false && d.ready === ready && d.useBurnSink === false, "Invalid V5 deployment.");
   const contracts = ["registry","mine","burnPool","gameToken","usdc","hkt","quotron","swap","vault"];
   if (ready) {
     contracts.push("autoMiner","verifier");
@@ -35,24 +35,24 @@ export function validateV4(d, ready = false) {
   }
   const addresses = new Set();
   for (const field of [...contracts,"admin","keeper"]) {
-    requireThat(ethers.isAddress(d[field]) && !same(d[field],ethers.ZeroAddress),"Invalid V4 " + field);
+    requireThat(ethers.isAddress(d[field]) && !same(d[field],ethers.ZeroAddress),"Invalid V5 " + field);
     if (contracts.includes(field)) addresses.add(ethers.getAddress(d[field]));
   }
-  requireThat(addresses.size===contracts.length,"V4 contracts must have distinct addresses.");
+  requireThat(addresses.size===contracts.length,"V5 contracts must have distinct addresses.");
 }
 
 // Use Foundry's receipt only to locate the transaction. Authenticate the event
 // and timestamp through the chain, including after a delayed manual verify.
 export async function launchMetadata(rpc, d, receipts) {
   const tx = receipts.find(r=>r.to && same(r.to,d.registry));
-  requireThat(tx && ethers.isHexString(tx.transactionHash,32),"No V4 registry reset receipt.");
+  requireThat(tx && ethers.isHexString(tx.transactionHash,32),"No V5 registry reset receipt.");
   const receipt = await rpc.getTransactionReceipt(tx.transactionHash);
   const topics = [ethers.id("Started(uint256,address)"),ethers.toBeHex(1,32),ethers.zeroPadValue(d.mine,32)];
   requireThat(receipt?.status === 1 && receipt.to && same(receipt.to,d.registry) &&
     receipt.logs.some(log=>same(log.address,d.registry) && log.topics.length === topics.length &&
-      topics.every((topic,i)=>topic.toLowerCase()===log.topics[i].toLowerCase())), "Missing V4 season 1 launch event.");
+      topics.every((topic,i)=>topic.toLowerCase()===log.topics[i].toLowerCase())), "Missing V5 season 1 launch event.");
   const block = await rpc.getBlock(receipt.blockNumber);
-  requireThat(block?.hash && block.hash === receipt.blockHash,"V4 launch block changed. Recheck the receipt.");
+  requireThat(block?.hash && block.hash === receipt.blockHash,"V5 launch block changed. Recheck the receipt.");
   return {deployedAtBlock:receipt.blockNumber,startedAt:block.timestamp};
 }
 
@@ -83,13 +83,14 @@ function wallet(value) {
 }
 async function verify(d) {
   step = "post-deployment validation";
-  validateV4(d);
+  validateV5(d);
   const launch = await launchMetadata(provider,d,read(receiptsFile).receipts);
   const m = new ethers.Contract(d.mine, read("frontend/abi/InkGridMine.json"), provider);
   const vault = new ethers.Contract(d.vault, ["function mine() view returns(address)", "function quotron() view returns(address)"], provider);
   const registry = new ethers.Contract(d.registry, ["function mines(uint256) view returns(address)", "function operator() view returns(address)"],provider);
   requireThat(await registry.mines(1) === ethers.getAddress(d.mine) && await m.owner() === ethers.getAddress(d.registry), "Season registry mismatch.");
   requireThat((await m.currentWindow())[0] > 0n, "Missing round clock.");
+  requireThat(!(await m.paused({blockTag:launch.deployedAtBlock})), "V5 launched paused.");
   const autoMiner = await m.autoMiner();
   const auto = new ethers.Contract(autoMiner, ["function mine() view returns(address)", "function usdc() view returns(address)"],provider);
   requireThat(await m.roundBlocks()===60n && await auto.mine()===ethers.getAddress(d.mine) &&
@@ -109,13 +110,14 @@ async function verify(d) {
     requireThat(await token.balanceOf(d.swap) > 0n && await swap.tokensPerUsdc(asset) > 0n, "Swap inventory or rate missing.");
   }
   requireThat(await m.rewardPool() + await m.gemReleased() === ethers.parseEther("900000"), "Check the mining reserve.");
+  requireThat(await swap.tokensPerUsdc(d.gameToken) === ethers.parseEther("1"), "Unexpected V5 test GEM rate.");
   const usdc = new ethers.Contract(d.usdc, ["function decimals() view returns(uint8)"], provider);
   requireThat(await usdc.decimals() === 6n, "Wrong test currency.");
   const ready = {...d, ...launch, autoMiner, ready:true, verifier:addr, randomness:"drand-quicknet"};
-  validateV4(ready,true);
+  validateV5(ready,true);
   if (fs.existsSync(base+".json")) {
     const existing = read(base+".json");
-    requireThat(same(existing.registry,d.registry) && same(existing.mine,d.mine),"Refusing to replace a different V4 deployment.");
+    requireThat(same(existing.registry,d.registry) && same(existing.mine,d.mine),"Refusing to replace a different V5 deployment.");
   }
   fs.writeFileSync(base+".json", JSON.stringify(ready,null,2)+"\n");
   run(process.execPath,["scripts/build-static.mjs"],{INKMINE_ENV:"ink-sepolia",INKMINE_DIST:"dist-sepolia"});
@@ -127,8 +129,8 @@ async function main() {
   const rpc = env.INK_SEPOLIA_RPC_URL;
   const key = env.INK_SEPOLIA_DEPLOYER_KEY;
   const abi = new ethers.Interface(read("frontend/abi/InkGridMine.json"));
-  requireThat(["burnPool","totalStakingFundedUsdc","totalRefineFeesGem"].every(name=>abi.hasFunction(name)),
-    "Refresh the frontend InkGridMine ABI for V4.");
+  requireThat(["paused","burnPool","totalStakingFundedUsdc","totalRefineFeesGem"].every(name=>abi.hasFunction(name)),
+    "Refresh the frontend InkGridMine ABI for V5.");
   requireThat(rpc && /^https:\/\//.test(rpc), "Configure INK_SEPOLIA_RPC_URL in .env (HTTPS).");
   if (mode==="check" || mode==="deploy") requireThat(key, "Set INK_SEPOLIA_DEPLOYER_KEY locally.");
   step = "Ink Sepolia RPC";
@@ -137,7 +139,7 @@ async function main() {
   if (mode==="verify") return verify(read(base+".plan.json"));
   if (mode==="keeper") {
     const d = read(base+".json");
-    validateV4(d,true);
+    validateV5(d,true);
     const operator = env.KEEPER_KEY || key;
     requireThat(wallet(operator).address===ethers.getAddress(d.keeper),"Keeper or deployment mismatch.");
     env.KEEPER_KEY = operator;
@@ -146,7 +148,7 @@ async function main() {
     await provider.destroy();
     provider = undefined;
     step = "keeper startup";
-    await import("./keeper.mjs");
+    await (await import("./keeper.mjs")).runKeeper();
     return;
   }
   const account = wallet(key);
@@ -168,11 +170,11 @@ async function main() {
   if (solc) args.push("--use",solc);
   const settings = {PRIVATE_KEY:account.privateKey, KEEPER:keeper, ADMIN:admin, INK_SEPOLIA_DRY_RUN:"false"};
   requireThat(![base+".json",base+".plan.json",receiptsFile].some(file=>fs.existsSync(file)),
-    "Existing V4 deployment, broadcast plan or receipts detected. Inspect them before redeploying.");
+    "Existing V5 deployment, broadcast plan or receipts detected. Inspect them before redeploying.");
   step = "Foundry fork simulation";
   run(forge,args,{...settings,INK_SEPOLIA_BROADCAST_APPROVED:"false"});
   const plan = read(base+".simulation.json");
-  validateV4(plan);
+  validateV5(plan);
   requireThat(same(plan.keeper,keeper) && same(plan.admin,admin),"Simulation roles do not match.");
   console.log("Simulation passed. Planned mine", plan.mine);
   if (mode==="check") return;

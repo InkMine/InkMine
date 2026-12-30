@@ -213,9 +213,16 @@ contract HookitForkTest is Test {
     function _exerciseBurnStake(InkGridMine mine, IERC20 gem) private {
         // Use only the winner's claimed GEM from this fork-local round.
         uint256 wallet = gem.balanceOf(address(this));
+        uint256 gross = mine.unrefinedOf(address(this));
+        address dev = mine.protocolFeeRecipient();
+        uint256 feesBefore = gem.balanceOf(dev);
         mine.claimTokens();
-        uint256 amount = gem.balanceOf(address(this)) - wallet;
-        assertGt(amount, 0);
+        uint256 net = gross - gross / 10;
+        assertEq(gem.balanceOf(address(this)), wallet + net);
+        assertEq(gem.balanceOf(dev), feesBefore + gross / 10);
+        assertEq(mine.totalRefineFeesGem(), 0);
+        uint256 amount = 0.5 ether;
+        assertGe(net, amount);
         uint256 supply = gem.totalSupply();
         uint256 principal = gem.balanceOf(address(mine));
         BurnPool burn = mine.burnPool();
@@ -226,7 +233,7 @@ contract HookitForkTest is Test {
         assertTrue(gem.approve(address(burn), amount));
         burn.burn(amount);
         assertEq(gem.totalSupply(), supply - amount);
-        assertEq(gem.balanceOf(address(this)), wallet);
+        assertEq(gem.balanceOf(address(this)), wallet + net - amount);
         assertEq(gem.balanceOf(address(mine)), principal);
         assertEq(mine.stakedOf(address(this)), 0);
         assertEq(burn.burnedOf(address(this)), amount);

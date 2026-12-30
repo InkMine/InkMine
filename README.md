@@ -4,9 +4,9 @@
 
 The token symbol changed from the earlier working symbol `INKGRID` to `GEM`. Names live in `src/InkGridConfig.sol`. Internal Solidity contract identifiers still use the original `InkGrid*` filenames.
 
-The public test site uses mock assets. See [TEST-LAUNCH.md](TEST-LAUNCH.md) for deployments and [the original mine](https://inkmine.ink/?season=v1#mine) for V1 claims.
+The public test site uses mock assets. V5 sets a simulated 1 USDC per GEM and enlarges the mock HKT and QUOTRON inventory. This is a fixture, not a market quote. For help setting up optional Privy sign-in, see [the Chinese integration guide](PRIVY.md). See [TEST-LAUNCH.md](TEST-LAUNCH.md) for deployments and [the original mine](https://inkmine.ink/?season=v1#mine) for V1 claims.
 
-See [the release rehearsal](MAINNET-READINESS.md) for the pinned Ink fork, unsigned Hookit preview, candidate swap adapter, production blockers and read-only checks. V4 uses the capped swap path with a simulated exchange on Ink Sepolia.
+See [the release rehearsal](MAINNET-READINESS.md) for the pinned Ink fork, unsigned Hookit preview, candidate swap adapter, production blockers and read-only checks. V5 uses the capped swap path with a simulated exchange on Ink Sepolia.
 
 ## Round schedule
 
@@ -17,6 +17,8 @@ Submit `deployForRound(id,tiles,amount)` with the displayed ID to reject transac
 ## AutoMiner
 
 On Mine, select **AutoMiner**, choose tiles, enter USDC per tile and set 2–100 rounds. The displayed budget is the exact amount approved to the current mine's AutoMiner contract. Starting consumes one entry immediately in the selected window. Every later entry uses the same tiles and amount. The mine credits the player's address directly for refunds, rewards and Power. Manual deployments remain separate.
+
+To add entries, approve the AutoMiner for exactly the per-round cost times the extra rounds, then call `topUp(extraRounds)`. The plan must still be active and have no more than 100 rounds remaining after the change. Its tiles and queue position stay fixed. Only future rounds use that budget. `stop()` refunds all unspent USDC, even while paused. A finished plan requires a fresh start. There is no gas deposit.
 
 Anyone can call `run(expected, limit)` to process up to three due plans, oldest first. The included keeper checks `due()` and services the queue even when players close their browsers. Skipped windows cost nothing. A voided round counts as an entry and its full amount goes to the player's normal USDC claim. Stopping refunds the unused budget to the caller, including after a test season is retired. Each wallet can have one active plan per mine.
 
@@ -70,7 +72,7 @@ BurnPool checks the GEM it receives and verifies that burning reduces total supp
 
 ### Reading historical rates
 
-The APR estimate uses up to seven days of observed rewards, annualized over 365 days and divided by the pool size at the end of the interval. The first estimate needs at least 24 hours of history. Daily points use each completed 24-hour interval and its closing balance. The current test quote converts USDC to GEM for Stake and Burn. Refine uses GEM directly. These estimates describe past activity, and individual results depend on entry time and changing pool shares.
+APR uses up to 24 hours of observed rewards, annualized over 365 days and divided by the pool size at the end of the interval. Each new browser session samples immediately and refreshes every 30 minutes. Shorter histories use their actual duration. Empty pools and unavailable quotes have no numeric rate. Four-hour points use each closing balance. Short periods may yield highly variable estimates. Stake and Burn use the test quote. Refine uses GEM directly and excludes dev fees.
 
 | Pool | Cumulative rewards released | Closing balance |
 |---|---|---|
@@ -103,7 +105,7 @@ The network logo and avatar in the frontend come from the [official Ink brand ki
 - Later tranches follow SatRush stepwise decay: each of the next seven tranches uses 75% of the previous rate, with the same round-length growth factor `0.95/0.75`. After eight tranches the total rate floors at **0.12 GEM per round** until the 900,000 reserve is exhausted. The 1 : 0.2 miner/Motherlode split stays in place at every rate. There is no SatRush $150 price guard.
 - If the winning tile has no miners, this build keeps the previous undistributed-reward rule: that round's miner GEM stays in the reserve, Motherlode still receives its GEM add, and the winning-tile HKT USDC slice carries to the next round with winners.
 - Motherlode hits with probability **1/625**. On a hit, **80%** of the GEM pot and **80%** of the HKT pot are paid to winning-tile miners, split by their share of that tile. The remaining **20%** seeds the next pot.
-- Mined GEM is unrefined. A claim redistributes 10% to remaining unrefined holders. The last holder pays no fee. Only the amount actually redistributed enters `totalRefineFeesGem()`.
+- Mined GEM is unrefined. A claim redistributes 10% to remaining unrefined holders. When nobody else holds unrefined GEM, the 10% goes directly to `protocolFeeRecipient` in V5. The last holder is exempt on V1–V4. Only the amount actually redistributed enters `totalRefineFeesGem()`.
 
 ## External assets (documented, mocked locally)
 
@@ -120,7 +122,7 @@ QUOTRON is a plain ERC-20. The jackpot unit is 1 QUOTRON (`1e18`).
 
 ### Power and the QUOTRON draw
 
-Mining credits non-transferable Power to each participating account with six decimal places. The raw credit is `USDC_base_units × streak + floor(USDC_base_units × 25 / distinct_tiles)`. A streak starts at one, caps at 100 and survives two missed completed rounds. Voids do not count.
+Mining credits non-transferable Power to each participating account with six decimal places. The raw V5 credit is `floor((USDC_base_units × streak + floor(USDC_base_units × 25 / distinct_tiles)) / 100)`. This adapts the [Sat Rush Hash Rate mechanics](https://satrush.io/docs/) to 25 tiles, normalizing the first full-board USDC to 0.02 Power. An actual Motherlode payout switches the divisor to 50 for the next 240 settled games. A second payout refreshes the duration. Empty windows, voids and maintenance consume no boost. V1–V4 used the same numerator without scaling. A streak starts at one, caps at 100 and survives two missed completed rounds. Voids do not count.
 
 Choose an amount on Prize. `enterDraw(epoch, amount)` moves only that amount into the specified draw. Repeated entries add up. The vault reaching 1 QUOTRON and at least one entry together start the final 60 seconds. Entries then close for this draw. A cumulative-weight search selects one winner for 1 QUOTRON. Spent Power is consumed. Unused Power carries over. A void restores the full entry through `availablePower` without a loop.
 
@@ -204,13 +206,13 @@ Contracts remain unaudited. See [test deployment instructions](TEST-LAUNCH.md).
 - USDC refunds, HKT, and protocol fees use pull claims.
 - Winning-tile GEM, motherlode, and HKT rewards are shared pro-rata. USDC refunds stay individual.
 - If the winning tile is empty, that round's miner GEM stays in the pool and the HKT USDC slice carries to the next round with winners.
-- If nobody is left with unrefined tokens, the last claimer receives the 10% instead of leaving it stuck.
+- The last V5 claimer pays 10% to the protocol fee recipient. Only redistributed fees count toward Refine APR.
 - Buybacks send purchased GEM to `0xdead`. The independent Burn allocation goes directly to BurnPool in USDC when settlement completes its fee calculation, even if a later buy is deferred.
 - A new entry epoch begins only after payment or a void.
 - Voided rounds refund USDC and do not change streaks.
 - Settlement and timeout refunds process at most 24 miners per batch. Anyone can continue with `processSettlement()`; another round cannot start during processing. GEM refining waits until all winner credits are posted, preserving one index across the settlement.
 - HKT purchases snapshot their round budgets and distribute at most 24 winner credits per call. The cursor never rescans paid history. Fresh budgets remain separate until the current allocation finishes.
-- Refining uses high-precision shares. Sub-share dust stays in the mining reserve; the final holder receives the remaining backed balance, leaving no orphaned refinement pool.
+- Refining uses high-precision shares. Sub-share dust stays in the mining reserve; the final claim accounts for the remaining backing including the developer fee, leaving no orphaned refinement pool.
 
 ## Keeper operations and recovery
 
@@ -223,3 +225,9 @@ Static output directories are limited to `dist` and `dist-sepolia`; arbitrary pa
 See [HARDENING.md](HARDENING.md) for the implementation and validation checklist.
 
 The USDC mark comes from [Cryptocurrency Icons](https://github.com/spothq/cryptocurrency-icons/blob/master/svg/color/usdc.svg) and is bundled locally.
+
+### V5 operations
+
+The operator can call `TestSeasons.setPaused(expectedSeason, true)`. The registry owns the current mine. Maintenance closes entry to new mining, top-ups, Stake, Burn and draw entries. It leaves the beacon and deadline of any already funded round unchanged. Existing obligations, refunds and payouts remain callable. To reopen, pass `false`. An idle restart starts a full 60-second window. Stale submissions cannot enter an earlier empty window. The maintenance control never moves funds.
+
+Mine follows the current window. Explore lists settled or refunded played windows only. If the last funded window was 46, a clock at 51 may mean that windows 47–50 passed without any stake. The site reports gaps and token exchange queues separately. The keeper checks mock inventory before scheduling buys and backs off while insufficient. Starting a fresh season does not clear liabilities on older contracts.

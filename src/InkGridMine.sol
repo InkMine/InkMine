@@ -53,8 +53,10 @@ contract InkGridMine {
 
     // roundId is the last funded window. Empty windows require no transaction.
     uint256 private idleSince = block.timestamp;
+    uint256 private idleBase;
     uint256[] public playedRounds;
     bool public retired;
+    bool public paused;
     uint256 public roundId;
     bool public roundOpen;
     uint256 public startBlock;
@@ -66,6 +68,8 @@ contract InkGridMine {
     mapping(uint256 => uint64) public roundBeacon;
     mapping(uint256 => uint64) public drawBeacon;
     mapping(address => uint256) public powerOf;
+    /// @notice Remaining funded settlements with double Power, including a live round.
+    uint256 public powerBoostRemaining;
     mapping(uint256 => bool) public drawVoided;
     mapping(address => uint256) public lastEntry;
 
@@ -74,7 +78,7 @@ contract InkGridMine {
     uint256 public motherlodeHktPot;
     uint256 public gemReleased;
     uint256 public totalUnrefined;
-    uint256 public unrefinedIndex; // 1e18 scale; actual = shares * index / 1e18
+    uint256 public unrefinedIndex; // Gross GEM = shares * index / SHARE_SCALE, except for final rounding dust.
     uint256 public totalUnrefinedShares;
 
     uint256 public protocolFeesAccrued;
@@ -88,7 +92,7 @@ contract InkGridMine {
 
     uint256 public totalStaked;
     uint256 public totalStakingFundedUsdc;
-    uint256 public totalRefineFeesGem;
+    uint256 public totalRefineFeesGem; // Cumulative GEM redistributed to other holders, for Refine APR.
     uint256 public rewardPerTokenStored;
     uint256 public lastStakingUpdate;
     uint256 public stakingRewardsOutstanding;
@@ -111,7 +115,6 @@ contract InkGridMine {
     mapping(uint256 => mapping(uint8 => uint256)) public tileDeployed;
     mapping(uint256 => mapping(uint8 => address[])) internal tileMiners;
     mapping(uint256 => address[]) internal roundMiners;
-    mapping(uint256 => mapping(address => bool)) public joinedRound;
     mapping(uint256 => mapping(address => mapping(uint8 => uint256))) public minerTileDeploy;
     mapping(uint256 => mapping(address => uint256)) public minerRoundDeploy;
     mapping(uint256 => mapping(address => uint8)) public minerTilesCovered;
@@ -159,6 +162,7 @@ contract InkGridMine {
         uint256 motherHkt;
         uint256 paidMiner;
         uint256 paidGem;
+        uint256 creditedMotherGem;
         uint256 paidHkt;
         uint256 winnerCursor;
         bool feesDone;
@@ -183,6 +187,7 @@ contract InkGridMine {
     event ProtocolFeeRecipientUpdated(address indexed recipient);
     event SwapAdapterUpdated(address indexed adapter);
     event Retired();
+    event MaintenanceChanged(bool paused);
     event QuicknetProof(bytes32 indexed domain, uint256 indexed id, uint64 beacon, bytes signature);
     event PowerEntered(uint256 indexed epoch, address indexed player, uint256 power);
     event RoundOpened(uint256 indexed roundId, uint256 startBlock, uint256 endBlock);
@@ -197,8 +202,12 @@ contract InkGridMine {
         uint256 protocolFee
     );
     event RoundVoided(uint256 indexed roundId);
+    event MinerSettled(uint256 indexed roundId, address indexed miner, uint256 refund, uint256 power);
+    event MinerReward(uint256 indexed roundId, address indexed miner, uint256 gem, uint256 motherGem, uint256 motherHkt);
+    event MinerHkt(uint256 indexed roundId, address indexed miner, uint256 amount);
     event UsdcClaimed(address indexed miner, uint256 amount);
     event TokensClaimed(address indexed miner, uint256 payout, uint256 refineFee);
+    event RefineFeePaid(address indexed recipient, uint256 amount);
     event HktClaimed(address indexed miner, uint256 amount);
     event HktBought(uint256 usdcSpent, uint256 hktBought);
     event MotherlodeHktBought(uint256 usdcSpent, uint256 hktBought);
@@ -325,7 +334,7 @@ contract InkGridMine {
 
     function activateSwapAdapter() external onlyOwner nonReentrant {
         if (proposedAdapter == address(0) || block.timestamp < adapterReadyAt) revert AdapterNotReady();
-        _approveSwap(0);
+        _approveUsdc(address(swapAdapter), 0);
         swapAdapter = ISwapAdapter(proposedAdapter);
         proposedAdapter = address(0);
         adapterReadyAt = 0;
@@ -335,8 +344,8 @@ contract InkGridMine {
         emit SwapAdapterUpdated(address(swapAdapter));
     }
 
-    function _approveSwap(uint256 amount) internal {
-        if (!usdc.approve(address(swapAdapter), amount)) revert TransferFailed();
+    function _approveUsdc(address spender, uint256 amount) internal {
+        if (!usdc.approve(spender, amount)) revert TransferFailed();
     }
 
     /// @notice Keeper supplies a net-output floor from an independently checked quote.
@@ -358,12 +367,12 @@ contract InkGridMine {
         if (minimum == 0 || block.timestamp > quoteValidUntil[token]) revert InvalidSwap();
         uint256 inputBefore = usdc.balanceOf(address(this));
         uint256 outputBefore = IERC20Mine(token).balanceOf(recipient);
-        _approveSwap(0);
-        _approveSwap(amount);
+        _approveUsdc(address(swapAdapter), 0);
+        _approveUsdc(address(swapAdapter), amount);
         // The HKT and GEM hooks and the QUOTRON venue may all run in a single route.
         // Keep a finite per-buy cap. Any failure leaves the original USDC budget pending.
         swapAdapter.swapExactTokensForTokens{gas: 1_500_000}(address(usdc), amount, token, minimum, recipient);
-        _approveSwap(0);
+        _approveUsdc(address(swapAdapter), 0);
         received = IERC20Mine(token).balanceOf(recipient) - outputBefore;
         if (received < minimum || usdc.balanceOf(address(this)) != inputBefore - amount) revert InvalidSwap();
     }
@@ -375,11 +384,24 @@ contract InkGridMine {
         emit Retired();
     }
 
+    /// @notice Gate new entries only. No active round or prize deadline is ever changed.
+    /// Cancel a displayed idle window so old signed entries cannot land on resumption.
+    function setPaused(bool value) external onlyOwner {
+        if (retired || paused == value) revert BadValue();
+        if (!roundOpen) {
+            if (value) (idleBase,,) = currentWindow();
+            else idleSince = block.timestamp;
+        }
+        paused = value;
+        emit MaintenanceChanged(value);
+    }
+
     function currentWindow() public view returns (uint256 id, uint256 deadline, uint256 played) {
         played = playedRounds.length;
         if (roundOpen || retired) return (roundId, closesAt, played);
+        if (paused) return (idleBase + 1, 0, played);
         uint256 offset = (block.timestamp - idleSince) / roundBlocks + 1;
-        return (roundId + offset, idleSince + offset * roundBlocks, played);
+        return (idleBase + offset, idleSince + offset * roundBlocks, played);
     }
 
     // Ink produces one block per second. Also enforce a time cap if blocks stall.
@@ -422,7 +444,7 @@ contract InkGridMine {
 
     /// @notice Bind a wallet submission to its displayed window. Zero opts into the inclusion window.
     function deployForRound(uint256 expected, uint8[] calldata tiles, uint256 amount) external nonReentrant {
-        if (retired) revert RoundClosed();
+        if (retired || paused) revert RoundClosed();
         uint256 n = tiles.length;
         if (n == 0 || n > TILE_COUNT) revert BadTiles();
         if (amount == 0 || amount % n != 0) revert BadValue();
@@ -437,17 +459,13 @@ contract InkGridMine {
 
         address player = msg.sender == address(autoMiner) ? autoMiner.executing() : msg.sender;
         uint256 id = roundId;
-        if (!joinedRound[id][player]) {
-            joinedRound[id][player] = true;
-            roundMiners[id].push(player);
-        }
-
+        if (minerRoundDeploy[id][player] == 0) roundMiners[id].push(player);
+        uint256 seen;
         for (uint256 i = 0; i < n; i++) {
             uint8 tile = tiles[i];
-            if (tile >= TILE_COUNT) revert BadTiles();
-            for (uint256 j = 0; j < i; j++) {
-                if (tiles[j] == tile) revert BadTiles();
-            }
+            uint256 bit = uint256(1) << tile;
+            if (tile >= TILE_COUNT || (seen & bit) != 0) revert BadTiles();
+            seen |= bit;
             if (minerTileDeploy[id][player][tile] == 0) {
                 tileMiners[id][tile].push(player);
                 minerTilesCovered[id][player] += 1;
@@ -513,11 +531,11 @@ contract InkGridMine {
 
     function _payUsdc(uint256 amount) internal {
         totalUsdcLiabilities -= amount;
-        _pay(usdc, amount);
+        _pay(usdc, msg.sender, amount);
     }
 
-    function _pay(IERC20Mine token, uint256 amount) internal {
-        if (!token.transfer(msg.sender, amount)) revert TransferFailed();
+    function _pay(IERC20Mine token, address recipient, uint256 amount) internal {
+        if (!token.transfer(recipient, amount)) revert TransferFailed();
     }
 
     function _pullExact(IERC20Mine token, uint256 amount) internal {
@@ -527,7 +545,7 @@ contract InkGridMine {
     }
 
     function stake(uint256 amount) external nonReentrant {
-        if (retired) revert RoundClosed();
+        if (retired || paused) revert RoundClosed();
         if (amount == 0) revert BadValue();
         _updateStaking(msg.sender);
         _pullExact(gameToken, amount);
@@ -552,7 +570,7 @@ contract InkGridMine {
             _parkUnstreamedStaking();
         }
 
-        _pay(gameToken, amount);
+        _pay(gameToken, msg.sender, amount);
         emit Unstaked(msg.sender, amount);
     }
 
@@ -572,9 +590,7 @@ contract InkGridMine {
 
     function claimTokens() external nonReentrant {
         if (settling) revert SettlementInProgress();
-        uint256 actual = unrefinedShares[msg.sender] != 0 && unrefinedShares[msg.sender] == totalUnrefinedShares
-            ? totalUnrefined
-            : unrefinedOf(msg.sender);
+        uint256 actual = unrefinedOf(msg.sender);
         if (actual == 0) revert NothingToClaim();
 
         uint256 shares = unrefinedShares[msg.sender];
@@ -583,27 +599,22 @@ contract InkGridMine {
 
         uint256 fee = (actual * InkGridConfig.REFINE_FEE_BPS) / BPS;
         uint256 payout = actual - fee;
-        uint256 remaining = totalUnrefined - actual;
-
-        if (remaining == 0) {
-            payout += fee;
-            fee = 0;
+        if (totalUnrefinedShares == 0) {
+            // No other position can receive the fee. Close the ledger including all backed dust.
             totalUnrefined = 0;
             unrefinedIndex = 1 ether;
-        } else {
-            totalUnrefined = remaining + fee;
-            if (totalUnrefinedShares == 0) {
-                // Defensive: should not happen if remaining > 0.
-                totalUnrefined = remaining;
-                payout += fee;
-                fee = 0;
-            } else {
-                unrefinedIndex = (totalUnrefined * SHARE_SCALE) / totalUnrefinedShares;
+            if (fee != 0) {
+                address recipient = protocolFeeRecipient;
+                _pay(gameToken, recipient, fee);
+                emit RefineFeePaid(recipient, fee);
             }
+        } else {
+            totalUnrefined -= payout;
+            totalRefineFeesGem += fee;
+            unrefinedIndex = (totalUnrefined * SHARE_SCALE) / totalUnrefinedShares;
         }
 
-        totalRefineFeesGem += fee;
-        _pay(gameToken, payout);
+        _pay(gameToken, msg.sender, payout);
         emit TokensClaimed(msg.sender, payout, fee);
     }
 
@@ -611,7 +622,7 @@ contract InkGridMine {
         uint256 amount = hktClaimable[msg.sender];
         if (amount == 0) revert NothingToClaim();
         hktClaimable[msg.sender] = 0;
-        _pay(hkt, amount);
+        _pay(hkt, msg.sender, amount);
         emit HktClaimed(msg.sender, amount);
     }
 
@@ -641,7 +652,7 @@ contract InkGridMine {
     }
 
     function enterDraw(uint256 epoch, uint256 amount) external nonReentrant {
-        if (retired) revert RoundClosed();
+        if (retired || paused) revert RoundClosed();
         if (epoch != jackpotFillEpoch || (jackpotDrawOpen && block.timestamp >= drawClosesAt)) revert RoundClosed();
         uint256 available = availablePower(msg.sender);
         if (amount == 0 || amount > available) revert BadValue();
@@ -693,7 +704,9 @@ contract InkGridMine {
     // -------------------------------------------------------------------------
 
     function unrefinedOf(address miner) public view returns (uint256) {
-        return (unrefinedShares[miner] * unrefinedIndex) / SHARE_SCALE;
+        uint256 shares = unrefinedShares[miner];
+        if (shares == 0) return 0;
+        return shares == totalUnrefinedShares ? totalUnrefined : (shares * unrefinedIndex) / SHARE_SCALE;
     }
 
     function tileMinerCount(uint256 id, uint8 tile) external view returns (uint256) {
@@ -704,6 +717,9 @@ contract InkGridMine {
         return roundMiners[id].length;
     }
 
+    function joinedRound(uint256 id, address miner) external view returns (bool) {
+        return minerRoundDeploy[id][miner] != 0;
+    }
 
     function quotronJackpotBalance() public view returns (uint256) {
         return prizeVault.quotronBalance();
@@ -773,6 +789,7 @@ contract InkGridMine {
 
     function _openRound() internal {
         (roundId, closesAt,) = currentWindow();
+        idleBase = roundId;
         playedRounds.push(roundId);
         uint256 id = roundId;
         roundOpen = true;
@@ -833,7 +850,7 @@ contract InkGridMine {
                 }
                 usdcClaimable[miner] += refund;
 
-                _earnPower(id, miner);
+                emit MinerSettled(id, miner, refund, _earnPower(id, miner));
             }
             settlementCursor = stop;
             if (stop < miners.length) return;
@@ -841,7 +858,7 @@ contract InkGridMine {
             pendingBuybackUsdc += q.buyback;
             if (q.burn != 0) {
                 totalUsdcLiabilities -= q.burn;
-                if (!usdc.approve(address(burnPool), q.burn)) revert TransferFailed();
+                _approveUsdc(address(burnPool), q.burn);
                 burnPool.fund(id, q.burn);
             }
             pendingQuotronUsdc += q.quotronBudget;
@@ -891,9 +908,11 @@ contract InkGridMine {
             q.paidGem += gem;
             q.paidHkt += hktAmount;
             pendingSettlementGem -= mined + gem;
-            _addUnrefined(miner, mined);
-            _addUnrefined(miner, gem);
+            mined = _addUnrefined(miner, mined);
+            gem = _addUnrefined(miner, gem);
+            q.creditedMotherGem += gem;
             hktClaimable[miner] += hktAmount;
+            emit MinerReward(id, miner, mined, gem, hktAmount);
         }
         q.winnerCursor = end;
         if (end < winners.length) return;
@@ -901,48 +920,43 @@ contract InkGridMine {
         roundOpen = false;
         idleSince = block.timestamp;
         roundSettled[id] = true;
-        emit RoundSettled(id, winningTile, motherlodeHitOf[id], q.minerReward, q.motherGem, q.motherHkt, q.protocol);
+        // Only completed games consume a round. A paid hit renews the next 240 games.
+        if ((q.creditedMotherGem | q.motherHkt) != 0) powerBoostRemaining = 240;
+        else if (powerBoostRemaining != 0) --powerBoostRemaining;
+        emit RoundSettled(id, winningTile, motherlodeHitOf[id], q.minerReward, q.creditedMotherGem, q.motherHkt, q.protocol);
         _maybeOpenJackpotDraw();
     }
 
-    function _earnPower(uint256 id, address miner) internal {
+    function _earnPower(uint256 id, address miner) internal returns (uint256) {
         uint256 sequence = playedRounds.length - voidedRounds;
-        uint256 last = lastPlayedSequence[miner];
-        uint256 streak = streakOf[miner];
-        if (last == 0) {
-            streak = 1;
-        } else {
-            uint256 gap = sequence - last;
-            // gap==1 consecutive; skipping up to 2 rounds means gap <= 3
-            if (gap <= InkGridConfig.STREAK_SKIP_KEEP + 1) {
-                streak = streak + 1;
-                if (streak > InkGridConfig.STREAK_CAP) streak = InkGridConfig.STREAK_CAP;
-            } else {
-                streak = 1;
-            }
-        }
+        uint256 gap = sequence - lastPlayedSequence[miner];
+        // A new miner has zero stored streak. A gap of three skips two games.
+        uint256 streak = gap <= InkGridConfig.STREAK_SKIP_KEEP + 1 ? streakOf[miner] + 1 : 1;
+        if (streak > InkGridConfig.STREAK_CAP) streak = InkGridConfig.STREAK_CAP;
         streakOf[miner] = streak;
         lastPlayedRound[miner] = id;
         lastPlayedSequence[miner] = sequence;
 
         uint8 covered = minerTilesCovered[id][miner];
         uint256 deployed = minerRoundDeploy[id][miner];
-        uint256 weight = deployed * streak + (deployed * 25) / covered;
+        uint256 weight = (deployed * streak + (deployed * TILE_COUNT) / covered) / (powerBoostRemaining == 0 ? 100 : 50);
 
         powerOf[miner] += weight;
+        return weight;
     }
 
-    function _addUnrefined(address miner, uint256 amount) internal {
-        if (amount == 0) return;
+    function _addUnrefined(address miner, uint256 amount) internal returns (uint256) {
+        if (amount == 0) return 0;
         uint256 shares = (amount * SHARE_SCALE) / unrefinedIndex;
         // Never create unbacked shares. Sub-share dust remains in the mining reserve.
         if (shares == 0) {
             rewardPool += amount;
-            return;
+            return 0;
         }
         unrefinedShares[miner] += shares;
         totalUnrefinedShares += shares;
         totalUnrefined += amount;
+        return amount;
     }
 
     function _buyHkt() internal {
@@ -982,6 +996,7 @@ contract InkGridMine {
                 ? b.slice - b.paid
                 : b.slice * minerTileDeploy[id][miner][tile] / tileDeployed[id][tile];
             hktClaimable[miner] += share;
+            emit MinerHkt(id, miner, share);
             b.paid += share;
             b.minerCursor++;
             work++;
@@ -1057,8 +1072,7 @@ contract InkGridMine {
         emit StakingFunded(roundId, amount);
         _updateStaking(address(0));
         if (totalStaked == 0) {
-            stakingHoldUsdc += amount;
-            emit StakingHoldAccrued(amount, stakingHoldUsdc);
+            _holdStakingUsdc(amount);
         } else {
             _startStakeStream(amount);
         }
@@ -1070,13 +1084,17 @@ contract InkGridMine {
         emit StakeStreamStarted(amount, block.timestamp);
     }
 
+    function _holdStakingUsdc(uint256 amount) internal {
+        stakingHoldUsdc += amount;
+        emit StakingHoldAccrued(amount, stakingHoldUsdc);
+    }
+
     function _updateStaking(address account) internal {
         uint256 newly = stakeStreams.checkpoint();
         if (newly > 0) {
             uint256 weight = totalStaked;
             if (weight == 0) {
-                stakingHoldUsdc += newly;
-                emit StakingHoldAccrued(newly, stakingHoldUsdc);
+                _holdStakingUsdc(newly);
             } else {
                 rewardPerTokenStored += (newly * 1e36) / weight;
                 stakingRewardsOutstanding += newly;
@@ -1092,10 +1110,7 @@ contract InkGridMine {
 
     function _parkUnstreamedStaking() internal {
         uint256 remaining = stakeStreams.park();
-        if (remaining > 0) {
-            stakingHoldUsdc += remaining;
-            emit StakingHoldAccrued(remaining, stakingHoldUsdc);
-        }
+        if (remaining > 0) _holdStakingUsdc(remaining);
     }
 
     function _syncRewards() internal {

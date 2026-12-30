@@ -18,7 +18,8 @@ contract InkMineDiagnostics {
         Expired,
         Settling,
         Refunding,
-        Retired
+        Retired,
+        Paused
     }
 
     struct RoundStatus {
@@ -31,6 +32,7 @@ contract InkMineDiagnostics {
         uint256 miners;
         uint256 settlementCursor;
         Phase phase;
+        bool paused;
     }
 
     struct Reserve {
@@ -40,13 +42,15 @@ contract InkMineDiagnostics {
         uint256 shortfall;
     }
 
-    /// @notice Requires a scheduled mine with currentWindow(). Idle windows can still accept entries.
+    /// @notice Maintenance blocks entries but still exposes proof and settlement work.
     /// @dev The cursor counts miners processed for fees or refunds. Winner payouts may still be
     ///      running when the cursor reaches miners. Proof deadlines are inclusive, in Unix seconds.
     function roundStatus(InkGridMine mine) external view returns (RoundStatus memory s) {
         (s.windowId, s.closesAt,) = mine.currentWindow();
+        // Older scheduled mines have no maintenance switch.
+        try mine.paused() returns (bool value) { s.paused = value; } catch {}
         if (!mine.roundOpen()) {
-            s.phase = mine.retired() ? Phase.Retired : Phase.Idle;
+            s.phase = mine.retired() ? Phase.Retired : s.paused ? Phase.Paused : Phase.Idle;
             return s;
         }
 
@@ -60,7 +64,7 @@ contract InkMineDiagnostics {
             s.phase = settling ? Phase.Settling : Phase.Refunding;
             s.settlementCursor = mine.settlementCursor();
         } else if (block.number < s.endBlock && block.timestamp < s.closesAt) {
-            s.phase = Phase.Open;
+            s.phase = s.paused ? Phase.Paused : Phase.Open;
         } else if (block.timestamp < s.proofDueAt) {
             s.phase = Phase.WaitingForProof;
         } else {

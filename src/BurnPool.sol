@@ -6,6 +6,7 @@ import {RewardStreams} from "./RewardStreams.sol";
 
 interface IBurnMine {
     function retired() external view returns (bool);
+    function paused() external view returns (bool);
 }
 
 interface IPoolToken {
@@ -49,6 +50,7 @@ contract BurnPool {
     event Claimed(address indexed account, uint256 amount);
     error NotMine();
     error Retired();
+    error Paused();
     error BadValue();
     error TransferFailed();
     error NothingToClaim();
@@ -91,6 +93,7 @@ contract BurnPool {
     function burn(uint256 amount) external nonReentrant {
         if (amount == 0) revert BadValue();
         if (mine.retired()) revert Retired();
+        if (mine.paused()) revert Paused();
         _checkpoint(msg.sender);
         if (useBurnSink) {
             _pull(gameToken, BURN_SINK, amount);

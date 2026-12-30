@@ -81,6 +81,25 @@ contract InkMineDiagnosticsTest is Test {
         _expectPhase(Lens.Phase.Expired);
     }
 
+    function test_maintenanceBlocksEntryButExposesPendingProofAndRefund() public {
+        mine.setPaused(true);
+        Lens.RoundStatus memory idle = lens.roundStatus(mine);
+        assertTrue(idle.paused);
+        assertEq(idle.closesAt, 0);
+        assertEq(uint8(idle.phase), uint8(Lens.Phase.Paused));
+        mine.setPaused(false);
+        mine.deployForRound(idle.windowId, new uint8[](1), 1e6);
+        mine.setPaused(true);
+        _expectPhase(Lens.Phase.Paused);
+        vm.warp(DUE);
+        _expectPhase(Lens.Phase.ProofReady);
+        assertTrue(lens.roundStatus(mine).paused);
+        vm.warp(DUE + TIMEOUT + 1);
+        _expectPhase(Lens.Phase.Expired);
+        mine.voidRound();
+        _expectPhase(Lens.Phase.Paused);
+    }
+
     function test_earlyBlockCloseAndBatchedRefund() public {
         _fundBatch(0);
         vm.roll(mine.endBlock());

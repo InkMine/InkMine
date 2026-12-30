@@ -1,7 +1,10 @@
 import { phase, quotron, rewardQuote, enrichRows, hktPrice, HKT_POOL, STATE_VIEW } from "./ledger.mjs";
 import { fetchProof, beaconTime, beaconURL } from "./quicknet.mjs";
 import { installDiagnostics } from "./diagnostics.mjs";
-import { loadApr } from "./apr.mjs";
+import { walletPicker } from "./wallet.mjs";
+import { animateRoll, describeHistory, proofRoll } from "./fairness.mjs";
+import { historyFilter, hitPage, historyNav, relativeTime, installRelativeTimes, mountMiners } from "./explore.mjs";
+import { loadApr, APR_REFRESH_MS } from "./apr.mjs";
 import { renderApr } from "./rates.mjs";
 const LOCAL_CHAIN_ID = 31337n;
 const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
@@ -170,7 +173,7 @@ function renderBoard() {
     const valueSpan = el.querySelector(".value span");
     if (valueSpan.textContent !== compact(value)) {
       valueSpan.textContent = compact(value);
-      valueSpan.style.fontSize = compact(value).length > 5 ? "2.55cqw" : "";
+      valueSpan.classList.toggle("long",compact(value).length>5);
       if (!matchMedia("(prefers-reduced-motion: reduce)").matches)
         valueSpan.animate(
           [
@@ -180,14 +183,7 @@ function renderBoard() {
           { duration: 230 },
         );
     }
-    const icon = el.querySelector(".value img");
     el.classList.toggle("vacant", !miners && !value);
-    const asset = !miners && !value ? "gem" : "usdc";
-    if (icon.dataset.token !== asset) {
-      icon.dataset.token = asset;
-      icon.src = asset === "gem" ? "./assets/gem-icon.png" : "./assets/usdc.svg";
-      icon.className = asset === "gem" ? "gem" : "";
-    }
     el.querySelector(".miners span").textContent = miners;
     el.title =
       "Tile " +
@@ -211,7 +207,7 @@ function share(a, b) {
 const AUTO_ABI = [
   "function plan(address) view returns(uint8[] tiles,uint256 cost,uint256 last,uint256 remaining,uint256 total)",
   "function start(uint256,uint8[],uint256,uint256)",
-  "function stop()",
+  "function stop()", "function topUp(uint256)",
 ];
 let autoMode = false;
 const roundsInput = $("autoRounds");
@@ -244,9 +240,11 @@ function renderPlan(s, cost, pending) {
   set("totalName", autoMode ? "Plan budget" : "Total");
   set("total", rounds ? money(cost * BigInt(rounds)) : "—");
   $("autoRunning").hidden = !running;
+  $("planDone").hidden = running || !plan?.total;
+  if (!$("planDone").hidden) set("planDone","AutoMiner ended · Last entry #"+plan.last+" · No prepaid rounds left");
   if (running) {
     const played = plan.total - plan.remaining;
-    set("autoStatus", s.archive ? "AutoMiner · Archived" : "AutoMiner · Running");
+    set("autoStatus", s.archive ? "AutoMiner · Archived" : s.paused ? "AutoMiner · Paused" : "AutoMiner · Running");
     set("autoProgress", played + " / " + plan.total + " rounds");
     $("autoMeter").max = Number(plan.total);
     $("autoMeter").value = Number(played);
@@ -254,6 +252,9 @@ function renderPlan(s, cost, pending) {
     set("autoTileList", tileNames(plan.tiles));
     set("autoRemaining", money(plan.cost * plan.remaining) + " USDC left");
     $("stopAuto").disabled = pending;
+    $("topUpAuto").hidden = !s.v5 || !!s.archive;
+    $("topUpAuto").disabled = pending || s.paused || plan.remaining>=100n;
+    if ($("topDialog").open) topPreview();
   }
   return rounds;
 }
@@ -267,6 +268,63 @@ $("stopAuto").onclick = () => {
   if (!state?.plan?.remaining || stale || busy) return;
   transact(session => session.auto.stop(), "Stopped · Unspent USDC returned to your wallet");
 };
+function topPreview() {
+  const plan = state?.plan, input=$("topRounds");
+  const rounds = /^\d{1,2}$/.test(input.value) ? BigInt(input.value) : 0n;
+  const cost = (plan?.cost || 0n)*rounds;
+  const valid = !!(rounds && plan?.remaining && plan.remaining+rounds<=100n);
+  set("topPreview", !valid ? "Choose up to "+(plan ? 100n-plan.remaining : 0)+" extra rounds."
+    : cost>state.balance ? "Insufficient USDC" : money(cost)+" USDC · "+(plan.remaining+rounds)+" rounds remaining");
+  $("topConfirm").disabled = !valid || cost>state.balance || state.paused || state.archive || stale || busy;
+  return {cost,rounds};
+}
+$("topRounds").oninput=topPreview;
+$("topUpAuto").onclick=()=>{
+  if (!state?.plan?.remaining || !state.v5 || state.archive || state.paused || busy || stale) return;
+  const session=chain, plan=state.plan, dialog=$("topDialog");
+  const limit=100n-plan.remaining;
+  $("topRounds").max=String(limit);
+  $("topRounds").value=String(limit<5n ? limit : 5n);
+  set("topCost",money(plan.cost)+" USDC per round · Same tiles. Unspent USDC is refundable.");
+  topPreview();
+  dialog.returnValue="";
+  dialog.onclose=()=>{
+    if (dialog.returnValue!=="top" || session!==chain || busy || stale) return;
+    const {cost,rounds}=topPreview();
+    if ($("topConfirm").disabled) return;
+    transact(async active=>{
+      const {auto,usdc,account}=active;
+      const samePlan=async()=>{
+        const p=await auto.plan(account);
+        if (active!==chain || stale || state.paused || !p.remaining || p.remaining+rounds>100n ||
+          p.cost!==plan.cost || String(p.tiles)!==String(plan.tiles)) throw Error("Plan changed. Review remaining rounds.");
+      };
+      await samePlan();
+      if (await usdc.allowance(account,auto.target)!==cost) {
+        if (active!==chain) throw Error("Wallet changed");
+        await (await usdc.approve(auto.target,cost)).wait();
+        await samePlan();
+      }
+      return auto.topUp(rounds);
+    },"AutoMiner funded");
+  };
+  dialog.showModal();
+};
+$("maintenance").onclick=()=>{
+  if (!state?.operator || !state.v5 || busy || stale) return;
+  const next=!state.paused, dialog=$("maintDialog"), session=chain;
+  set("maintTitle",next?"Pause new entries?":"Resume mining?");
+  set("maintDetail",next?"Current rounds and draws settle on schedule. Claims, withdrawals and AutoMiner refunds stay open."
+    : "New entries will reopen. Existing AutoMiner plans can spend their remaining prepaid rounds.");
+  dialog.returnValue="";
+  dialog.onclose=()=>{
+    if (dialog.returnValue!=="confirm" || session!==chain || !state?.operator || state.paused===next || busy || stale) return;
+    transact(({deployment:d,wallet})=>new E.Contract(d.registry,registryABI,wallet).setPaused(d.season,next),
+      next?"Maintenance enabled":"Mining resumed");
+  };
+  dialog.showModal();
+};
+
 function reviewAuto() {
   if (!autoMode || !state?.account || !state.canDeploy || !planRounds() || !selected.size || busy || stale) return;
   const session = chain, id = state.roundId, periods = planRounds();
@@ -452,7 +510,7 @@ function render() {
     1.2, 0.9, 0.675, 0.50625, 0.3796875, 0.284765625, 0.21357421875, 0.1601806640625, 0.12,
   ].findIndex((x) => x === Number(s?.rate));
   document.querySelectorAll(".histogram i").forEach((el, i) => el.classList.toggle("lit", i === stage));
-  set("motherResult", s?.motherlodeHit);
+  if (!chain?.rollRow) set("motherResult", s?.motherlodeHit);
   set("odds", "1 / 625");
   set("drawStatus", !s ? "—" : s.jackpotOpen
     ? s.locked ? "Entries closed" : "Closes in " + (s.drawClose - s.now) + "s"
@@ -461,12 +519,23 @@ function render() {
   $("lastWinner").title = s?.jackpotWinner || "";
   set("ticketShare", logged ? share(s.weight, s.totalWeight) : "—");
   const pending = busy || connecting || stale;
+  const historyLine=describeHistory(s);
+  const queued = s?.allocating ? " · HKT allocation pending" : s?.buys ? " · Token swaps pending" : "";
+  for (const id of ["mineTimeline","exploreTimeline"]) set(id,historyLine+queued);
+  $("maintenance").hidden = !(s?.operator && s.v5);
+  $("maintenance").disabled = pending;
+  set("maintenance",s?.paused ? "Resume" : "Pause");
+  $("maintNote").hidden = !s?.paused;
+  set("maintNote", s?.paused ? "Maintenance · New entries paused. Settlement, claims, unstaking and AutoMiner refunds remain available." : "");
+  set("boostStatus",s?.v5 ? s.boost>0n ? "2× Power · "+s.boost+" settled rounds left" : "A Motherlode payout starts 240 rounds of 2× Power." : "");
+  const gross=logged ? E.parseEther(s.unrefined) : 0n;
+  set("refineTerms",s?.v5 ? "10% GEM fee"+(gross ? " · Est. net "+label(E.formatEther(gross-gross/10n),6)+" GEM" : " · Last holder’s fee goes to dev") : "10% GEM fee when others hold unrefined GEM.");
   $("resetSeason").hidden = !s?.operator;
   $("resetSeason").disabled = pending || !s?.resetReady;
   $("resetSeason").title = s?.resetReady ? "Start fresh test contracts" : "Wait for settlement, draws and swaps";
   $("connectBtn").disabled = pending;
   const amount = powerAmount();
-  const valid = logged && !s.archive && amount > 0n && amount <= s.power && !s.locked;
+  const valid = logged && !s.paused && !s.archive && amount > 0n && amount <= s.power && !s.locked;
   set("epoch", s ? "#" + s.epoch : "—");
   set("entered", logged ? label(usdc(s.weight)) + " / " + label(usdc(s.totalWeight)) : "—");
   set("powerStreak", logged ? s.streak + " / 100" : "—");
@@ -522,8 +591,14 @@ function render() {
   $("deploy").disabled = pending || (logged && (!s.canDeploy || !total || !periods || alreadyRan || insufficient));
   $("claim").disabled =
     pending || !logged || s.processing || ![s.usdcClaim, s.unrefined, s.hktClaim].some((n) => Number(n) > 0);
-  set("stakeBtn", logged ? "Stake" : "Connect wallet");
-  $("stakeBtn").disabled = pending || !!s?.archive;
+  if (s?.paused) {
+    set("deploy","Mining paused");
+    $("deploy").disabled = true;
+    $("enterDraw").disabled = true;
+    set("enterDraw","Draw entries paused");
+  }
+  set("stakeBtn", s?.paused ? "Paused" : logged ? "Stake" : "Connect wallet");
+  $("stakeBtn").disabled = pending || !!s?.paused || !!s?.archive;
   if (s?.archive) {
     set("deploy", "Archived · Claims only");
     $("deploy").disabled = true;
@@ -560,6 +635,7 @@ async function loadDeployment() {
 }
 
 const registryABI = [
+  "function setPaused(uint256,bool)",
   "function season() view returns(uint256)", "function operator() view returns(address)",
   "function mines(uint256) view returns(address)", "function reset(uint256) returns(address)"
 ];
@@ -618,24 +694,27 @@ async function chooseSeason(d) {
   const registry = new E.Contract(d.registry, registryABI, rpc);
   const v2 = new E.Contract("0x76cc80A2143597Db8719CFF4359B79cD41a43Ee8",registryABI,rpc);
   const ctx = {deployment:d};
+  const v4 = new E.Contract("0x4566e2942516c12b3b5FAfb9Df9C1D8a28F24b4F",registryABI,rpc);
   const v3 = new E.Contract("0xaa50dB5eF53b8D41cF1D5fFcb557DD2C5719Cc4D",registryABI,rpc);
-  const [latest, operator, oldCount, v3Count=0n] = await batch(ctx, [[registry,"season"],[registry,"operator"],
-    [v2,"season"],...(d.version===4 ? [[v3,"season"]] : [])]);
+  const [latest, operator, oldCount, v3Count=0n, v4Count=0n] = await batch(ctx, [[registry,"season"],[registry,"operator"],
+    [v2,"season"],...(d.version>=4 ? [[v3,"season"]] : []),...(d.version===5 ? [[v4,"season"]] : [])]);
   const requested = query.get("season");
   const legacy = requested === "v1";
-  const previous = /^v[23]-\d+$/.test(requested) ? Number(requested.slice(3)) : 0;
+  const previous = /^v[234]-\d+$/.test(requested) ? Number(requested.slice(3)) : 0;
   const isV2 = previous > 0 && requested.startsWith("v2-") && previous <= Number(oldCount);
   const isV3 = previous > 0 && requested.startsWith("v3-") && previous <= Number(v3Count);
+  const isV4 = previous > 0 && requested.startsWith("v4-") && previous <= Number(v4Count);
   const index = Number(requested);
-  const season = isV2 || isV3 ? previous : Number.isSafeInteger(index) && index > 0 && index <= Number(latest) ? index : Number(latest);
-  const archive = legacy || isV2 || isV3 || season !== Number(latest);
+  const season = isV2 || isV3 || isV4 ? previous : Number.isSafeInteger(index) && index > 0 && index <= Number(latest) ? index : Number(latest);
+  const archive = legacy || isV2 || isV3 || isV4 || season !== Number(latest);
   const menu = $("seasons");
   menu.replaceChildren(new Option("Live · Season " + latest, ""));
   for (let i = Number(latest)-1; i > 0; i--) menu.add(new Option("Season " + i, i));
+  for (let i = Number(v4Count); i > 0; i--) menu.add(new Option("V4 · Season " + i, "v4-" + i));
   for (let i = Number(v3Count); i > 0; i--) menu.add(new Option("V3 · Season " + i, "v3-" + i));
   for (let i = Number(oldCount); i > 0; i--) menu.add(new Option("V2 · Season " + i, "v2-" + i));
   menu.add(new Option("Original V1", "v1"));
-  menu.value = legacy ? "v1" : isV2 || isV3 ? requested : archive ? String(season) : "";
+  menu.value = legacy ? "v1" : isV2 || isV3 || isV4 ? requested : archive ? String(season) : "";
   menu.onchange = () => location.assign((menu.value ? "?season=" + menu.value : "./") + "#mine");
   $("archives").hidden = false;
   $("archiveNote").hidden = !archive;
@@ -646,19 +725,19 @@ async function chooseSeason(d) {
     if (old.mine.toLowerCase() !== "0x4400c5c045909dbf49f1c573b13491732bbbdd41") throw Error("Wrong V1");
     return {...old, legacy, archive};
   }
-  const source = isV2 ? v2 : isV3 ? v3 : registry;
+  const source = isV2 ? v2 : isV3 ? v3 : isV4 ? v4 : registry;
   const [mine] = await batch(ctx,[[source,"mines",season]]);
   const fields = {usdc:"usdc",gameToken:"gameToken",hkt:"hkt",quotron:"quotron",vault:"prizeVault",swap:"swapAdapter",verifier:"verifier"};
   if (!isV2) fields.autoMiner = "autoMiner";
   const contract = new E.Contract(mine,Object.values(fields).map(m=>"function "+m+"() view returns(address)"),rpc);
   const values = await batch(ctx,Object.values(fields).map(m=>[contract,m]));
   const {burnPool,useBurnSink,startedAt,deployedAtBlock,...base} = d;
-  const config = isV2 || isV3 ? {...base,version:isV2 ? 2 : 3} : season === 1 ? d : base;
+  const config = isV2 || isV3 || isV4 ? {...base,version:isV2 ? 2 : isV3 ? 3 : 4} : season === 1 ? d : base;
   return {...config,registry:source.target,autoMiner:null,...Object.fromEntries(Object.keys(fields).map((key,i)=>[key,values[i]])),mine,season,operator,archive};
 }
 
 function calibrate(session, id, deadline, now, received, duration, active, processing) {
-  if (session.deployment.archive) { clock = null; return; }
+  if (session.deployment.archive || !deadline) { clock = null; return; }
   const sample = received + (deadline-now)*1000;
   const same = clock?.session === session && clock.deadline === deadline;
   // Smooth out RPC jitter without allowing the dial to run backwards at a poll.
@@ -763,7 +842,7 @@ async function connectLocal(deployment) {
     throw new Error("Connect an injected wallet for this network");
   }
   const ethers = window.ethers;
-  const abi = await (await fetch("./abi/InkGridMine.json?v=6")).json();
+  const abi = await (await fetch("./abi/InkGridMine.json?v=7")).json();
   const provider = new ethers.JsonRpcProvider(deployment.rpcUrl);
   if ((await provider.getNetwork()).chainId !== LOCAL_CHAIN_ID) throw new Error("Local RPC chain mismatch");
   await provider.getBlockNumber();
@@ -782,25 +861,25 @@ async function connectLocal(deployment) {
   chain = { ethers, provider, wallet, mine, vault, usdc, gem, deployment, kind: "local miner" };
 }
 
-async function connectInjected(deployment) {
+async function connectInjected(deployment, injected) {
   assertPlayableDeployment(deployment);
-  if (!window.ethereum) throw new Error("No injected wallet");
+  if (!injected) throw new Error("No injected wallet");
   const ethers = window.ethers;
-  const abi = await (await fetch("./abi/InkGridMine.json?v=6")).json();
-  let provider = new ethers.BrowserProvider(window.ethereum);
+  const abi = await (await fetch("./abi/InkGridMine.json?v=7")).json();
+  let provider = new ethers.BrowserProvider(injected);
   await provider.send("eth_requestAccounts", []);
   const expected = BigInt(deployment.chainId);
   const network = await provider.getNetwork();
   if (network.chainId !== expected) {
     const hexId = chainIdHex(expected);
     try {
-      await window.ethereum.request({
+      await injected.request({
         method: "wallet_switchEthereumChain",
         params: [{ chainId: hexId }],
       });
     } catch (err) {
       if (expected === INK_SEPOLIA_CHAIN_ID && Number(err.code) === 4902) {
-        await window.ethereum.request({
+        await injected.request({
           method: "wallet_addEthereumChain",
           params: [
             {
@@ -817,7 +896,7 @@ async function connectInjected(deployment) {
       }
     }
   }
-  provider = new ethers.BrowserProvider(window.ethereum);
+  provider = new ethers.BrowserProvider(injected);
   if ((await provider.getNetwork()).chainId !== expected)
     throw new Error("Wallet network does not match deployment");
   const signer = await provider.getSigner();
@@ -855,7 +934,7 @@ const BURN_ABI = [
 async function attachBurnPool(session) {
   if (session.hasBurn != null) return;
   const {deployment:d, mine, wallet, provider} = session;
-  if (d.version !== 4 && BigInt(d.chainId) !== LOCAL_CHAIN_ID) {
+  if (d.version !== 4 && d.version !== 5 && BigInt(d.chainId) !== LOCAL_CHAIN_ID) {
     session.hasBurn = false;
     return;
   }
@@ -876,19 +955,17 @@ async function attachBurnPool(session) {
 function refreshRates(session, s) {
   $("poolRates").hidden = $("refineApr").hidden = !session.hasBurn;
   if (!session.hasBurn) return;
-  const key = [s.poolRaw, s.poolBurned, s.gemRate, s.lastPlayed, s.unrefined, Math.floor(s.now/300)].join("/");
-  if (session.readingRates || (key === session.rateKey && Date.now() < session.rateNext)) return;
+  if (session.readingRates || Date.now() < (session.rateNext ?? 0)) return;
   const paint = result => {
     if (session !== chain) return;
     for (const kind of ["stake","burn","refine"]) renderApr($(kind+"Apr"),kind,result);
   };
-  if (!session.rateKey) paint(null);
+  if (!session.rateNext) paint(null);
   session.readingRates = true;
-  session.rateKey = key;
   const d = session.deployment;
   publicRead(d, rpc=>loadApr({ethers:E, rpc, mine:session.mine, pool:session.burnPool,
     chainId:d.chainId, gemRate:s.gemRate})).then(result=>{
-    session.rateNext = Date.now()+300000;
+    session.rateNext = Date.now()+APR_REFRESH_MS;
     paint(result);
   }).catch(()=>{
     session.rateNext = Date.now()+30000;
@@ -907,17 +984,22 @@ async function refreshChain() {
     session.account = account;
     const hasWallet = session.kind !== "reader";
     const registry = d.registry && new E.Contract(d.registry,registryABI,readRPC(d));
+    if (BigInt(d.chainId)===LOCAL_CHAIN_ID) d.version=5;
+    const v5=d.version===5;
     const started = performance.now();
     const [roundId,roundOpen,rewardPool,motherlode,motherlodeHkt,jackpotOpen,lastWinner,roundBlocks,
-      upkeep,vaultBal,poolRaw,emission,rate,epoch,drawCloseRaw,timeout,windowData,season] =
+      upkeep,vaultBal,poolRaw,emission,rate,epoch,drawCloseRaw,timeout,...remainingCalls] =
       await batch(session,[
         ...["roundId","roundOpen","rewardPool","motherlodePot","motherlodeHktPot","jackpotDrawOpen",
           "lastJackpotWinner","roundBlocks","upkeep"].map(method=>[mine,method]),
         [vault,"quotronBalance"],...["totalStaked","currentRoundEmission","currentEmissionRate",
           "jackpotFillEpoch","drawClosesAt","revealTimeout"].map(method=>[mine,method]),
+        ...(v5 ? [[mine,"paused"],[mine,"powerBoostRemaining"]] : []),
         ...(!d.legacy ? [[mine,"currentWindow"]] : []),
         ...(registry ? [[registry,"season"]] : [])
       ]);
+    const [paused,boost]=v5 ? remainingCalls.splice(0,2) : [false,0n];
+    const [windowData,season]=remainingCalls;
     const received = (started + performance.now())/2;
     if (chain !== session || version !== connectionVersion || busy) return;
     if (registry && !d.archive && Number(season) !== d.season) { location.replace("./"); return; }
@@ -926,7 +1008,7 @@ async function refreshChain() {
     const [displayId,closesAt,played] = windowData || [roundId,0n,roundId];
     const latest = Number(played)-(roundOpen ? 1 : 0);
     const showBoard = roundOpen || (d.archive && roundId>0n);
-    const showResult = !roundOpen && roundId>0n && (d.archive || !state || state.active);
+    const showResult = !roundOpen && roundId>0n;
     session.swap ??= new E.Contract(d.swap,["function tokensPerUsdc(address) view returns(uint256)"],session.provider);
     await attachBurnPool(session);
     const calls = [[mine,"epochTotalWeight",epoch],[session.swap,"tokensPerUsdc",d.gameToken],
@@ -973,9 +1055,10 @@ async function refreshChain() {
     failures = 0;
     stale = false;
     calibrate(session,displayId,Number(closesAt),now,received,Number(roundBlocks),roundOpen,processing);
-    const status = d.archive ? "Archive" : processing ? "Settling" : awaiting ? "Quicknet" : "Open";
+    const status = d.archive ? "Archive" : paused && !roundOpen ? "Paused" : processing ? "Settling" : awaiting ? "Quicknet" : "Open";
     const previous = state;
     state = {
+      paused, boost, v5, awaiting, buys, allocating, lastVoid:showResult && !settled,
       rawGem:motherlode, rawHkt:motherlodeHkt, rawDraw:vaultBal, gemRate,hktRate,drawRefunded,
       drawEnd:previous?.drawClose === Number(drawCloseRaw) && Math.abs(previous.drawEnd-received-(Number(drawCloseRaw)-now)*1000)<1800
         ? previous.drawEnd : received + (Number(drawCloseRaw)-now)*1000,
@@ -1015,7 +1098,7 @@ async function refreshChain() {
       volume: usdc(volume),
       personal: usdc(personal),
       latest,
-      canDeploy: !d.archive && !awaiting && !processing,
+      canDeploy: !paused && !d.archive && !awaiting && !processing,
       power, streak, epoch, mineBeacon, drawBeacon, now, timeout: Number(timeout),
       drawClose: Number(drawCloseRaw), locked: jackpotOpen && now >= Number(drawCloseRaw), faucet: !used,
     };
@@ -1026,6 +1109,7 @@ async function refreshChain() {
     $("chainBanner").hidden = true;
     render();
     refreshRates(session, state);
+    if (route==="mine" || route==="prize") void loadRoll(session,latest);
     updateHistory();
     updateRecent();
     settlementChange(previous,state,session).catch(()=>{});
@@ -1213,10 +1297,10 @@ function paintStake() {
   $("flexActions").hidden = $("unstakeAll").hidden = burnMode;
   $("reviewBurn").hidden = !burnMode;
   $("stakeAmt").setAttribute("aria-invalid",String(!!stakeAmtInput.value && !amount));
-  $("stakeBtn").disabled = pending || !!s?.archive || !!(s?.account && (!amount || insufficient));
+  $("stakeBtn").disabled = pending || !!s?.paused || !!s?.archive || !!(s?.account && (!amount || insufficient));
   $("unstakeBtn").disabled = pending || !s?.account || !amount || amount > s.stakedRaw;
-  $("reviewBurn").disabled = pending || !s?.hasBurn || !!s.archive || !!(s.account && (!amount || insufficient));
-  set("reviewBurn", !s?.hasBurn || s.archive ? "Burn unavailable" : s.account ? "Review burn" : "Connect wallet");
+  $("reviewBurn").disabled = pending || !!s?.paused || !s?.hasBurn || !!s.archive || !!(s.account && (!amount || insufficient));
+  set("reviewBurn", s?.paused ? "Paused" : !s?.hasBurn || s.archive ? "Burn unavailable" : s.account ? "Review burn" : "Connect wallet");
   const position = burnMode ? s?.burned : s?.stakedRaw;
   const pool = burnMode ? s?.poolBurned : s?.poolRaw;
   const earned = burnMode ? s?.burnYield : s?.stakeYield;
@@ -1242,7 +1326,7 @@ function paintStake() {
   set("stakeShare", logged ? share(position,pool) : "—");
   $("poolShareFill").style.width = (logged && pool ? Number(position*10000n/pool)/100 : 0)+"%";
   set("yieldNote", s?.hasBurn === false ? "This archive supports ordinary staking only."
-    : "Pool fees come from losing tiles. USDC streams over 24 hours. APR uses up to seven days of past rewards.");
+    : "Pool fees come from losing tiles. USDC streams over 24 hours. APR uses the past 24 hours or available history, updated every 30 min.");
   $("afterStake").hidden = !s?.account || !amount || insufficient || !!s.archive || (burnMode && !s.hasBurn);
   if (!$("afterStake").hidden) {
     $("afterStake").firstElementChild.textContent = burnMode ? "Share after burn" : "Share after stake";
@@ -1268,7 +1352,7 @@ $("flexMode").onclick = () => pickStakeMode(false);
 stakeAmtInput.addEventListener("input",paintStake);
 $("burnAck").onchange = () => { $("burnConfirm").disabled = !$("burnAck").checked; };
 $("reviewBurn").onclick = () => {
-  if (!state?.hasBurn || !burnMode || stale || busy || state.archive) return;
+  if (state?.paused || !state?.hasBurn || !burnMode || stale || busy || state.archive) return;
   if (!state.account) return connect();
   const session = chain, amount = stakeAmount(), account = state.account;
   if (!amount || amount > E.parseEther(state.gemBal)) return;
@@ -1280,11 +1364,11 @@ $("reviewBurn").onclick = () => {
   set("burnSummary", action+" · "+E.formatEther(amount)+" GEM on "+state.mode+" · "+shortAddr(account)+"?");
   dialog.onclose = () => {
     if (dialog.returnValue !== "burn" || !$("burnAck").checked || session !== chain ||
-        !burnMode || !state?.hasBurn || state.account !== account || stakeAmount() !== amount ||
+        !burnMode || !state?.hasBurn || state.paused || state.account !== account || stakeAmount() !== amount ||
         route !== "stake" || stale || busy || state.archive) return;
     transact(async active => {
       await ensureGemApproval(active,amount,active.burnPool.target);
-      if (active !== session || state?.account !== account || route !== "stake") throw Error("Review your position again");
+      if (active !== session || state?.paused || state?.account !== account || route !== "stake") throw Error("Review your position again");
       const tx = await active.burnPool.burn(amount);
       stakeAmtInput.value = "";
       return tx;
@@ -1387,7 +1471,15 @@ function banner(message) {
   set("chainBanner", message);
   $("chainBanner").hidden = !message;
 }
+const picker=walletPicker($("walletDialog"));
 function resetSession() {
+  picker.clear();
+  for(const id of ["maintDialog","topDialog","autoDialog","resetDialog"]) if ($(id).open) $(id).close("cancel");
+  reelVersion++;
+  clearRoll();
+  set("rollRound","");
+  set("rollSource","Quicknet · 000 wins");
+  $("playRoll").disabled=true;
   if ($("burnDialog").open) $("burnDialog").close("cancel");
   revealVersion++;
   dismissReveal();
@@ -1411,9 +1503,17 @@ async function connect() {
   try {
     const config = await chooseSeason(await loadDeployment());
     if (!config?.mine || config.ready === false) throw new Error("No test deployment is available yet.");
-    if (window.ethereum) await connectInjected(config);
-    else if (config.allowLocalMiner) await connectLocal(config);
-    else throw new Error("Open a browser wallet to connect.");
+    if (!window.ethereum && config.allowLocalMiner) await connectLocal(config);
+    else {
+      const choice=await picker.pick(state?.account);
+      if (!choice) return;
+      if (choice.disconnect) {
+        try { await picker.disconnect(); } finally { resetSession(); }
+        return;
+      }
+      await connectInjected(config, choice.provider);
+      picker.watch(choice,walletChanged);
+    }
     connectionVersion++;
     state = null;
     roundCache.clear();
@@ -1424,15 +1524,16 @@ async function connect() {
   } finally {
     connecting = false;
     render();
+    if (!chain) void boot();
   }
 }
 function walletChanged() {
   if (chain?.kind !== "wallet") return;
   resetSession();
   banner("Wallet changed. Reconnect to see your balances.");
+  void boot();
 }
-for (const event of ["accountsChanged", "chainChanged", "disconnect"])
-  window.ethereum?.on?.(event, walletChanged);
+
 
 // Cache completed rounds only. Ongoing and partial settlements must never look final.
 let historyKey = "",
@@ -1442,9 +1543,8 @@ let route = "mine",
 const roundCache = new Map();
 const historyColumns = ["Round","Winner","Deployed","HKT Earned","GEM Mined","Miners","Time"];
 const ledgerNumber = value => value == null ? "—" : label(E.formatEther(value),6);
-const ledgerTime = row => row.time ? new Date(row.time*1000).toLocaleString("en-GB",{
-  month:"short",day:"numeric",hour:"2-digit",minute:"2-digit",second:"2-digit",hour12:false
-}) : "—";
+const ledgerTime = row => relativeTime(row.time);
+installRelativeTimes();
 function historyTable(rows) {
   return '<div class="box ledger"><div class="history-row headings">' +
     historyColumns.map((title,i)=>'<span>'+([2,3,4].includes(i) ?
@@ -1537,26 +1637,73 @@ function updateRecent() {
     });
 }
 const cell = (name, v) => '<div class="row"><span>' + name + "</span><b>" + v + "</b></div>";
-async function verifyResult(session, id, button) {
-  button.disabled = true;
-  button.textContent = "Checking proof…";
+async function verifyRoll(session, r) {
+  if (r.voided) throw Error("Refunded round");
+  const m=session.mine;
+  const [address,tileDomain,motherDomain]=await batch(session,["verifier","TILE_DOMAIN","MOTHERLODE_DOMAIN"].map(name=>[m,name]));
+  const proof=await fetchProof(r.beacon);
+  const verifier=new E.Contract(address,["function verify(bytes,uint64) view returns(bytes32)"],session.provider);
+  const random=await publicRead(session.deployment,rpc=>verifier.connect(rpc).verify(proof,r.beacon));
+  const result=proofRoll(E,random,session.deployment.chainId,m.target,r.id,tileDomain,motherDomain);
+  if (result.tile!==r.tile || (result.roll===0)!==r.hit) throw Error("Result mismatch");
+  return result;
+}
+
+async function verifyResult(session,id,button) {
+  button.disabled=true;
+  button.textContent="Checking proof…";
   try {
-    const m = session.mine;
-    const [beacon, address, tileDomain, motherDomain, r] = await Promise.all([
-      m.roundBeacon(id), m.verifier(), m.TILE_DOMAIN(), m.MOTHERLODE_DOMAIN(), readRound(session, id)
-    ]);
-    const verifier = new E.Contract(address, ["function verify(bytes,uint64) view returns (bytes32)"], session.provider);
-    const random = await verifier.verify(await fetchProof(beacon), beacon);
-    const hash = (types, data) => E.keccak256(E.AbiCoder.defaultAbiCoder().encode(types, data));
-    const seed = hash(["bytes32","uint256","address","uint256"], [random,session.deployment.chainId,m.target,id]);
-    const roll = domain => BigInt(hash(["bytes32","bytes32"], [seed,domain]));
-    const match = Number(roll(tileDomain) % 25n) === r.tile && (roll(motherDomain) % 625n === 0n) === r.hit;
-    button.textContent = match ? "Verified · tile and Motherlode match" : "Result mismatch";
-  } catch {
-    button.textContent = "Couldn’t verify · Retry";
-    button.disabled = false;
+    const result=await verifyRoll(session,await readRound(session,id));
+    if (session!==chain || !button.isConnected) return;
+    const digits=$("proofDigits");
+    digits.hidden=false;
+    animateRoll(digits,result,!reducedMotion.matches);
+    button.textContent="Verified · tile #"+number(result.tile+1)+" · Roll "+String(result.roll).padStart(3,"0");
+    button.disabled=false;
+  } catch(e) {
+    button.textContent=e.message==="Result mismatch" ? e.message : "Couldn’t verify · Retry";
+    button.disabled=false;
   }
 }
+
+let reelVersion=0;
+function clearRoll() {
+  for(const digit of $("rollDigits").children) digit.textContent="–";
+  $("rollDigits").classList.remove("motherHit");
+  $("rollDigits").setAttribute("aria-label","No proof yet");
+}
+async function loadRoll(session,end,play=false) {
+  if (!session || !end || session!==chain || (session.reelAt===end && !play)) return;
+  const serial=++reelVersion;
+  session.reelAt=end;
+  const current=()=>session===chain && serial===reelVersion && end===state?.latest;
+  clearRoll();
+  set("rollRound","");
+  set("rollSource","Verifying Quicknet…");
+  $("playRoll").disabled=true;
+  try {
+    const row=session.rollRow?.position===end ? session.rollRow.r : (await rounds(session,end,1))[0];
+    if (!current()) return;
+    session.rollRow={position:end,r:row};
+    set("rollRound","#"+row.id);
+    $("rollLink").href="#explore/"+row.id;
+    if (row.voided) {set("rollSource","Refunded · no draw");set("motherResult","Refunded");return;}
+    set("motherResult",row.hit?"Hit":"Miss");
+    const result=await verifyRoll(session,row);
+    if (!current()) return;
+    animateRoll($("rollDigits"),result,!reducedMotion.matches && route==="mine");
+    set("playRoll","Replay");
+    set("rollSource",result.roll===0 ? "Verified · 000 hit" : "Verified · 000 wins");
+    $("rollDigits").title="Quicknet #"+row.beacon+" · "+result.digest+" mod 625 = "+result.roll;
+  } catch(e) {
+    if (!current()) return;
+    set("rollSource",e.message==="Result mismatch" ? "Result mismatch" : "Proof unavailable");
+    set("playRoll","Retry");
+  }
+  if(current()) $("playRoll").disabled=false;
+}
+$("playRoll").onclick=()=>loadRoll(chain,state?.latest,true);
+
 async function updateHistory() {
   if (route !== "explore") return;
   const list = $("history"),
@@ -1565,7 +1712,10 @@ async function updateHistory() {
   const key = [connectionVersion, end, arg].join("-");
   if (historyKey === key) return;
   historyKey = key;
-  if (!state || !end) {
+  const current = () => key === historyKey && session === chain && route === "explore";
+  const hits = /^hits-\d+$/.test(arg);
+  $("historyFilters").innerHTML = /^\d+$/.test(arg) ? "" : historyFilter(arg);
+  if (!state || (!end && !/^\d+$/.test(arg))) {
     list.innerHTML =
       '<div class="box empty">' +
       (!state ? "Retrieving round history…" : "No completed rounds yet. Empty windows are skipped.") +
@@ -1575,38 +1725,43 @@ async function updateHistory() {
   list.innerHTML = '<div class="empty" role="status">Loading rounds…</div>';
   const detail = /^\d+$/.test(arg);
   const id = Number(arg);
-  const page = /^page-\d+$/.test(arg) ? Number(arg.slice(5)) : 1;
+  const page = /^(?:page|hits)-\d+$/.test(arg) ? Number(arg.split("-")[1]) : 1;
   const last = end - (page - 1) * 10;
-  if ((detail && (!Number.isSafeInteger(id) || !id || id > state.lastPlayed)) || last < 1 || page < 1) {
+  if (detail && Number.isSafeInteger(id) && id>0 && id<=Number(state.roundId) && (id>state.lastPlayed || (state.active && id===state.lastPlayed))) {
+    const msg = id===Number(state.roundId) ? state.paused && !state.active ? "Paused before opening" : state.processing ? "Settlement in progress" : state.awaiting ? "Waiting for Quicknet" : "Still open" : "No entries · no settlement required";
+    list.innerHTML='<div class="box empty">#'+id+' · '+msg+' <a href="#explore">Played rounds ↗</a></div>';
+    historyKey="";
+    return;
+  }
+  if ((detail && (!Number.isSafeInteger(id) || !id || id > state.lastPlayed)) || (!detail && last < 1) || !Number.isSafeInteger(page) || page < 1) {
     list.innerHTML =
       '<div class="box empty">No completed round found. <a href="#explore">Latest rounds</a></div>';
     return;
   }
   try {
-    let html;
+    let html, minerContext;
     if (detail) {
       const m = session.mine;
-      if (!session.deployment.legacy && !roundCache.has(id) && !(await m.roundDeployed(id))) {
+      if (!session.deployment.legacy && !roundCache.has(id) && !(await batch(session,[[m,"roundDeployed",id]]))[0]) {
         if (key === historyKey) list.innerHTML = '<div class="box empty">No entries in this window. <a href="#explore">View played rounds</a></div>';
         return;
       }
-      const [r, totals, counts, mine, personal, beacon] = await Promise.all([
-        readRound(session, id),
-        m.getTileTotals(id),
-        m.getTileMinerCounts(id),
-        state.account ? m.getMinerTileDeploys(id, state.account) : null,
-        state.account ? m.minerRoundDeploy(id, state.account) : null,
-        m.roundBeacon(id),
+      const player=state.account;
+      const [r, [totals,counts,beacon,mine=null,personal=null]]=await Promise.all([
+        readRound(session,id),
+        batch(session,[[m,"getTileTotals",id],[m,"getTileMinerCounts",id],[m,"roundBeacon",id],
+          ...(player ? [[m,"getMinerTileDeploys",id,player],[m,"minerRoundDeploy",id,player]] : [])])
       ]);
       await fillLedger(session,[r]);
       if (key !== historyKey || session !== chain) return;
       retryLedger([r],key);
+      minerContext = {session,row:r,totals,publicRead,beaconTime,current,account:state.account};
       const position = session.deployment.legacy ? id : session.positions?.get(id);
       const neighbors = position ? [
         position > 1 ? position-1 : 0, position < end ? position+1 : 0
       ] : [0,0];
       const [prev,next] = session.deployment.legacy ? neighbors : await Promise.all(
-        neighbors.map(pos=>pos ? m.playedRounds(pos-1) : 0));
+        neighbors.map(async pos=>pos ? (await batch(session,[[m,"playedRounds",pos-1]]))[0] : 0));
       const grid = totals
         .map(
           (amount, i) =>
@@ -1632,7 +1787,7 @@ async function updateHistory() {
         (position ? 1 + Math.floor((end - position) / 10) : 1) +
         '">← All rounds</a><section class="box panel detail"><h2>Round #' +
         id +
-        "</h2>" +
+        '</h2><div class="statGrid">' +
         cell(r.voided ? "Status" : "Winning tile", win) +
         cell("Total deployed", label(r.volume) + " USDC") +
         cell("HKT earned",r.budget && !r.allocated ? "Pending" : ledgerNumber(r.hkt)) +
@@ -1640,39 +1795,43 @@ async function updateHistory() {
         cell("Miners", r.players) +
         cell("Settlement time",ledgerTime(r)) +
         (r.tx && session.deployment.explorer ? cell("Settlement",'<a href="'+session.deployment.explorer+'/tx/'+r.tx+'" target="_blank" rel="noopener">Transaction ↗</a>'):"") +
-        (!r.voided ? '<button class="relay" id="replayRound">Replay result</button>' : "") +
         cell("Quicknet", '<a href="' + beaconURL(beacon) + '" target="_blank" rel="noopener">#' + beacon + ' ↗</a>') +
-        (r.voided ? "" : '<button class="relay" id="verifyRound">Verify tile &amp; Motherlode</button>') +
         cell("Motherlode", r.voided ? "—" : r.hit ? (totals[r.tile] ? "Hit" : "Hit · Rolled over") : "Miss") +
         (personal !== null ? cell("Your deployment", label(usdc(personal)) + " USDC") : "") +
-        '<p>USDC per tile</p><div class="mini">' +
+        '</div>' +
+        (r.voided ? "" : '<div class="proofTools"><button class="relay" id="replayRound">Replay result</button>' +
+          '<button class="relay" id="verifyRound">Verify tile &amp; Motherlode</button>' +
+          '<div id="proofDigits" class="rollDigits" role="img" hidden><span class="rollDigit"></span><span class="rollDigit"></span><span class="rollDigit"></span></div></div>') +
+        '<details><summary>USDC &amp; miners by tile</summary><div class="mini">' +
         grid +
-        '</div></section><div class="pagination">' +
+        '</div></details></section><div id="roundMiners"></div><div class="pagination">' +
         (prev ? '<a href="#explore/' + prev + '">← Previous round</a>' : "<span></span>") +
         (next ? '<a href="#explore/' + next + '">Next round →</a>' : "") +
         "</div>";
     } else {
-      const rows = await rounds(session, last, 10);
-      if (key !== historyKey || session !== chain) return;
+      const filtered = hits ? await hitPage({session,batch,end,page,current}) : null;
+      if (!current()) return;
+      if (hits && !filtered.ids.length) {
+        list.innerHTML = '<div class="box empty">' + (filtered.total ? "No results on this page." : "No Motherlode hits in completed rounds yet.") + ' <a href="#explore">All rounds</a></div>';
+        return;
+      }
+      const rows = hits ? await readRows(session,filtered.ids) : await rounds(session,last,10);
+      if (!current()) return;
       list.innerHTML = historyTable(rows);
       await fillLedger(session,rows);
-      if (key !== historyKey || session !== chain) return;
+      if (!current()) return;
       retryLedger(rows,key);
-      html = historyTable(rows) + '<div class="pagination">' +
-        (page > 1 ? '<a href="#explore/page-' + (page - 1) + '">← Newer</a>' : "<span></span>") +
-        "<small>Page " +
-        page +
-        " of " +
-        Math.ceil(end / 10) +
-        "</small>" +
-        (last > 10 ? '<a href="#explore/page-' + (page + 1) + '">Older →</a>' : "<span></span>") +
-        "</div>";
+      html = historyTable(rows) + historyNav(page,hits ? filtered.total : end,hits);
     }
     if (key === historyKey && session === chain) {
       list.innerHTML = html;
+      if (minerContext) void mountMiners({root:$("roundMiners"),...minerContext});
       const verify = $("verifyRound");
       if (verify) verify.onclick = () => verifyResult(session, id, verify);
-      if ($("replayRound")) $("replayRound").onclick = () => revealRound(roundCache.get(id));
+      if ($("replayRound")) $("replayRound").onclick = () => {
+        revealRound(minerContext.row);
+        if(verify && !verify.disabled) void verifyResult(session,id,verify);
+      };
     }
   } catch {
     if (key !== historyKey) return;
@@ -1715,6 +1874,7 @@ function navigate() {
   updateHistory();
   updateRecent();
   paintDraw();
+  if (route==="mine" || route==="prize") void loadRoll(chain,state?.latest);
 }
 window.addEventListener("hashchange", navigate);
 navigate();
@@ -1739,7 +1899,7 @@ async function boot() {
       const provider = readRPC(deployment);
       if ((await provider.getNetwork()).chainId !== BigInt(deployment.chainId))
         throw Error("Network mismatch");
-      const abi = await (await fetch("./abi/InkGridMine.json?v=6")).json();
+      const abi = await (await fetch("./abi/InkGridMine.json?v=7")).json();
       if (chain || connecting) return;
       chain = {
         ethers: E,

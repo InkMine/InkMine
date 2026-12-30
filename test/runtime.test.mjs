@@ -89,7 +89,7 @@ test('public site excludes local signing fixtures and uses a static-host compati
  assert.equal(manifest.rpcUrl,'https://rpc-gel-sepolia.inkonchain.com');
  assert.equal(manifest.mock,true);
  if (manifest.ready) {
-   assert.equal(manifest.version,4);
+   assert.equal(manifest.version,5);
    assert.equal(manifest.useBurnSink,false);
    assert.match(manifest.burnPool,/^0x[0-9a-f]{40}$/i);
    assert(manifest.startedAt>0 && manifest.deployedAtBlock>0);

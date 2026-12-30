@@ -13,8 +13,8 @@ const git = (...args) => run("git",args);
 if (push) run(process.execPath,["scripts/sepolia.mjs","verify"],{stdio:["ignore","pipe","inherit"]});
 run(process.execPath,["scripts/build-static.mjs"],{env:{...process.env, INKMINE_ENV:"ink-sepolia",INKMINE_DIST:"dist-sepolia"}});
 const manifest = JSON.parse(fs.readFileSync(path.join(out,"deployments/ink-sepolia.json")));
-if (manifest.chainId!==763373 || manifest.allowLocalMiner || !manifest.mock || (push && (!manifest.ready || manifest.version!==4 || !manifest.burnPool))) throw Error("Check Ink Sepolia deployment first.");
-const assets = ["index.html","ledger.js","diagnostics.js","rates.css","apr.js","rates.js","assets/ink-avatar-purple.svg","assets/ink-logo-white.svg",
+if (manifest.chainId!==763373 || manifest.allowLocalMiner || !manifest.mock || (push && (!manifest.ready || manifest.version!==5 || !manifest.burnPool))) throw Error("Check Ink Sepolia deployment first.");
+const assets = ["index.html","ledger.js","diagnostics.js","rates.css","stake.css","explore.css","v5.css","explore.js","wallet.js","fairness.js","assets/power.svg","apr.js","rates.js","assets/ink-avatar-purple.svg","assets/ink-logo-white.svg",
   "assets/ibmplexmono.woff2","assets/spacegrotesk.woff2",
   "assets/ibmplexmono-OFL.txt","assets/spacegrotesk-OFL.txt","styles.css","app.js","quicknet.js","config.json","deployments/legacy.json","deployments/ink-sepolia.json","abi/InkGridMine.json","assets/usdc.svg","vendor/ethers.umd.min.js",
   ...["eth-icon","favicon","gem-icon","hkt-icon","inkmine-icon","quotron-icon","usdc-icon"].map(s=>"assets/"+s+".png")];
