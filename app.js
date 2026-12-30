@@ -2,6 +2,8 @@ import { phase, quotron, rewardQuote, enrichRows, hktPrice, HKT_POOL, STATE_VIEW
 import { fetchProof, beaconTime, beaconURL } from "./quicknet.js";
 import { installDiagnostics } from "./diagnostics.js";
 import { walletPicker } from "./wallet.js?v=8";
+import { gemQuote } from "./claim.js";
+import { legacyRefineSplit } from "./refine.js";
 import { animateRoll, describeHistory, proofRoll } from "./fairness.js";
 import { historyFilter, hitPage, historyNav, relativeTime, installRelativeTimes, mountMiners } from "./explore.js";
 import { loadApr, APR_REFRESH_MS } from "./apr.js";
@@ -495,7 +497,7 @@ function render() {
   set("usdcBalance", logged ? label(usdc(s.balance)) : "—");
   set("modeBadge", s?.mode || "Offline");
   set("accountLine", connecting ? "Connecting…" : logged ? shortAddr(s.account) : "Connect wallet");
-  for (const id of ["gemBal", "stakedBal", "usdcClaim", "unrefined", "hktClaim"])
+  for (const id of ["gemBal", "stakedBal", "usdcClaim", "hktClaim"])
     set(id, logged ? label(s[id]) : "—");
   set("burnedBal", logged && s.hasBurn ? label(E.formatEther(s.burned)) : "—");
   for (const id of ["potGem", "motherlode"]) set(id, label(s?.motherlode, 4));
@@ -528,8 +530,7 @@ function render() {
   $("maintNote").hidden = !s?.paused;
   set("maintNote", s?.paused ? "Maintenance · New entries paused. Settlement, claims, unstaking and AutoMiner refunds remain available." : "");
   set("boostStatus",s?.v5 ? s.boost>0n ? "2× Power · "+s.boost+" settled rounds left" : "A Motherlode payout starts 240 rounds of 2× Power." : "");
-  const gross=logged ? E.parseEther(s.unrefined) : 0n;
-  set("refineTerms",s?.v5 ? "10% GEM fee"+(gross ? " · Est. net "+label(E.formatEther(gross-gross/10n),6)+" GEM" : " · Last holder’s fee goes to dev") : "10% GEM fee when others hold unrefined GEM.");
+  renderGemClaim(logged ? s.gemQuote : null);
   $("resetSeason").hidden = !s?.operator;
   $("resetSeason").disabled = pending || !s?.resetReady;
   $("resetSeason").title = s?.resetReady ? "Start fresh test contracts" : "Wait for settlement, draws and swaps";
@@ -590,7 +591,7 @@ function render() {
   );
   $("deploy").disabled = pending || (logged && (!s.canDeploy || !total || !periods || alreadyRan || insufficient));
   $("claim").disabled =
-    pending || !logged || s.processing || ![s.usdcClaim, s.unrefined, s.hktClaim].some((n) => Number(n) > 0);
+    pending || !logged || s.processing || ![s.usdcClaim, s.gemQuote?.gross, s.hktClaim].some((n) => Number(n) > 0);
   if (s?.paused) {
     set("deploy","Mining paused");
     $("deploy").disabled = true;
@@ -672,15 +673,17 @@ async function publicRead(d, read) {
 async function batch(session, calls) {
   if (!calls.length) return [];
   if (Number(session.deployment.chainId) === 31337)
-    return Promise.all(calls.map(([c, method, ...args]) => c[method](...args)));
+    return Promise.all(calls.map(([c, method, ...args]) => method==="unrefinedPrincipal"
+      ? c[method](...args).catch(()=>null) : c[method](...args)));
   const mc = new E.Contract("0xcA11bde05977b3631167028862bE2a173976CA11",
     ["function aggregate3((address target,bool allowFailure,bytes callData)[] calls) payable returns ((bool success,bytes returnData)[])"],
     readRPC(session.deployment));
   const data = calls.map(([c, method, ...args]) =>
-    [c.target, false, c.interface.encodeFunctionData(method, args)]);
+    [c.target, method==="unrefinedPrincipal", c.interface.encodeFunctionData(method, args)]);
   const results = await publicRead(session.deployment, rpc=>mc.connect(rpc).aggregate3.staticCall(data));
   return results.map((r,i) => {
     const [c, method] = calls[i];
+    if (method==="unrefinedPrincipal" && (!r.success || r.returnData==="0x")) return null;
     const decoded = c.interface.decodeFunctionResult(method, r.returnData);
     return decoded.length === 1 ? decoded[0] : decoded;
   });
@@ -975,6 +978,32 @@ function refreshRates(session, s) {
   }).finally(()=>{ session.readingRates = false; });
 }
 
+function renderGemClaim(quote) {
+  const combined=Boolean(quote && !quote.split);
+  $("refinedRow").hidden=combined;
+  set("unrefinedLabel",combined ? "Pending GEM" : "Unrefined GEM");
+  for(const [id,amount] of [["unrefined",quote?.split?.unrefined ?? quote?.gross],["refined",quote?.split?.refined],
+    ["gemClaimFee",quote?.fee],["gemClaimNet",quote?.net]]) {
+    const exact=amount==null ? "" : E.formatEther(amount);
+    set(id,exact ? label(exact,6) : "—");
+    $(id).title=exact;
+  }
+  set("gemClaimNote",quote?.note || "Connect a wallet to preview your GEM claim.");
+}
+
+function loadLegacyBreakdown(session, account, gross) {
+  if (session.readingSplit || gross===0n) return;
+  session.readingSplit=true;
+  const d=session.deployment;
+  legacyRefineSplit({ethers:E, provider:readRPC(d), mine:d.mine, account, gross, fromBlock:d.deployedAtBlock ?? null})
+    .then(split=>{
+      if (!split || chain!==session || state?.account!==account || state.gemQuote?.gross!==gross) return;
+      session.split={account,gross,value:split};
+      state.gemQuote=gemQuote(gross,null,5,split);
+      renderGemClaim(state.gemQuote);
+    }).catch(()=>{}).finally(()=>{ session.readingSplit=false; });
+}
+
 async function refreshChain() {
   if (!chain || busy || refreshInFlight) return;
   refreshInFlight = true;
@@ -1034,7 +1063,12 @@ async function refreshChain() {
       calls.push([mine,"totalStakingFundedUsdc"],[pool,"totalFundedUsdc"],[pool,"totalBurned"]);
       if (hasWallet) calls.push([pool,"burnedOf",account],[pool,"earned",account]);
     }
+    if (hasWallet) {
+      session.basis ??= new E.Contract(d.mine,["function unrefinedPrincipal(address) view returns(uint256)"],session.provider);
+      calls.push([session.basis,"unrefinedPrincipal",account]);
+    }
     const values = await batch(session, calls);
+    const principal=hasWallet ? values.pop() : null;
     const burnYield = session.hasBurn && hasWallet ? usdc(values.pop()) : "0";
     const burned = session.hasBurn && hasWallet ? values.pop() : 0n;
     const poolBurned = session.hasBurn ? values.pop() : 0n;
@@ -1059,6 +1093,8 @@ async function refreshChain() {
     calibrate(session,displayId,Number(closesAt),now,received,Number(roundBlocks),roundOpen,processing);
     const status = d.archive ? "Archive" : paused && !roundOpen ? "Paused" : processing ? "Settling" : awaiting ? "Quicknet" : "Open";
     const previous = state;
+    if (session.split?.gross!==unrefined || session.split?.account!==account) session.split=null;
+    const liveV5=v5 && Number(d.chainId)===763373 && principal===null;
     state = {
       paused, boost, v5, awaiting, buys, allocating, lastVoid:showResult && !settled,
       rawGem:motherlode, rawHkt:motherlodeHkt, rawDraw:vaultBal, gemRate,hktRate,drawRefunded,
@@ -1074,7 +1110,7 @@ async function refreshChain() {
       miners,
       mine: mineAmt,
       usdcClaim: ethers.formatUnits(usdcClaim, USDC_DECIMALS),
-      unrefined: ethers.formatEther(unrefined),
+      gemQuote: gemQuote(unrefined,principal,liveV5 ? 5 : 0,session.split?.value),
       hktClaim: ethers.formatEther(hktClaim),
       gemBal: ethers.formatEther(gemBal),
       stakedBal: ethers.formatEther(stakedBal),
@@ -1110,6 +1146,7 @@ async function refreshChain() {
     }
     $("chainBanner").hidden = true;
     render();
+    if (hasWallet && liveV5 && !session.split) loadLegacyBreakdown(session,account,unrefined);
     refreshRates(session, state);
     if (route==="mine" || route==="prize") void loadRoll(session,latest);
     updateHistory();
