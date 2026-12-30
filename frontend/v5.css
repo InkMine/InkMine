@@ -1,0 +1,145 @@
+/* The board follows the available width. Short screens scroll vertically. */
+.mine-layout .arena .field #honey {width:min(94%,850px);margin:10px auto 14px}
+#honey .hex {gap:1.14cqw}
+#honey .hex .id,#honey .hex .miners {font:550 clamp(10px,2.12cqw,16px)/1.1 var(--mono);display:flex;align-items:center;color:#bfb2d2}
+#honey .hex .id {gap:.66cqw}
+#honey .hex .id:before {content:"";background:url("./assets/gem-icon.png") center / contain no-repeat;width:2.3cqw;height:2.3cqw}
+#honey .hex .value {grid-row:2;font-size:clamp(10px,2.84cqw,23px);letter-spacing:-.04em;gap:.58cqw}
+#honey .hex .value span {display:inline}
+#honey .hex .value .long {font-size:2.1cqw}
+#honey .hex.vacant:not(.sel) .value {color:#c9bfdc}
+#honey .hex .value img {width:2.4cqw;height:2.4cqw}
+#honey .hex .miners svg {width:2.4cqw;height:2.4cqw}
+#honey .hex.sel :is(.id,.miners),#honey .hex.win :is(.id,.miners) {color:#fff}
+#honey .hex:not(.vacant):not(.sel):not(.win):after {background:radial-gradient(ellipse at top,#49396a,#221934 88%)}
+.timeline {font-size:13px;line-height:1.45;color:#beb1d1;font-variant-numeric:tabular-nums}
+#mineTimeline {margin:6px 22px 4px;text-align:center}
+#exploreTimeline {margin:12px 0}
+#planDone {color:#cdb6ef;margin:0 0 10px;display:block}
+#topUpAuto {border:1px solid #8e67dc;background:#422e69;color:#f4e9ff}
+#autoRunning .actions {gap:7px;margin-top:7px}
+#autoRunning .actions button {font-size:13px;min-height:34px;padding:4px 9px}
+#autoTileList {max-height:45px;overflow:auto}
+#maintNote {margin:6px auto 14px;border:1px solid #785235;padding:9px 16px;border-radius:12px;color:#ffd6b5;background:#332419;font-size:14px}
+#maintenance {white-space:nowrap;padding:5px 8px;border-radius:7px;color:#ffce9c;border:1px solid #735238;background:#322217}
+.wallets {display:grid;gap:6px;margin-bottom:12px}
+.wallets button,#walletDialog button[value=cancel] {padding:12px 16px;border:1px solid #56486a;border-radius:11px;background:#211a32;width:100%}
+.wallets button:hover {background:#503a73}
+.wallets .emailLogin {background:#d6b8ff;color:#221134;font-weight:700;border-color:#ecd9ff}
+.wallets .emailLogin:hover {background:#e6d4ff}
+#topDialog .input {margin:10px 0}
+.mine-layout .rewards .row {padding:6px 0;line-height:1.35}
+.mine-layout .rewards img {width:21px;height:21px;flex:none}
+.rewards .row > span {flex:none}
+.rewards .row b {font:550 13px/1.35 var(--mono);letter-spacing:-.025em}
+.gemBreakdown .row > span {color:#d4cae4}
+.mine-layout .gemBreakdown #refinedRow {border:0;padding-top:0}
+#refinedRow > span {position:relative}
+#refinedRow > span:after {content:"";position:absolute;left:13px;top:-1px;width:9px;height:9px;background:#a0ffdf;clip-path:polygon(50% 0,64% 36%,100% 50%,64% 64%,50% 100%,36% 64%,0 50%,36% 36%)}
+.mine-layout .gemBreakdown .gemFee {font-size:12px;border:0;padding:1px 0 6px 29px}
+.gemBreakdown .gemFee :is(span,b) {color:#bcb1ce;font-size:12px}
+.mine-layout .gemBreakdown .gemNet {padding:7px 0 3px;border-top:1px dashed #493b57}
+.gemBreakdown .gemNet :is(span,b) {color:#91e5c9;font-weight:600}
+.gemBreakdown .gemNet b {font-size:15px}
+.rewards #claim {margin-top:5px}
+.mine-layout .rewards .gemTerms {margin-top:8px;line-height:1.45}
+.gemTerms a {white-space:nowrap}
+#help-refining > p {margin-top:12px}
+@media(max-width:360px){
+  .mine-layout .panel.rewards {padding:15px}
+  .rewards .row > span,.rewards .row b {font-size:12px}
+  .gemBreakdown .gemNet b {font-size:14px}
+}
+#lodeReel {margin:15px 18px 5px;display:flex;align-items:center;justify-content:space-between;gap:9px;padding:12px 16px;border-radius:14px;border:1px solid #503866;background:radial-gradient(ellipse at center,#362253,#191325 76%)}
+.reelInfo strong,.rollActions {display:flex;align-items:center;gap:7px}
+.reelInfo strong {font-weight:600}
+.reelInfo img {width:19px}
+.reelInfo span,.reelInfo small {font-size:12px;color:#b9a7d5}
+.reelInfo small {display:block;margin:3px 0 0}
+.rollDigits {display:flex;gap:4px;align-items:center}
+.rollDigit {display:block;height:1em;overflow:hidden;width:1em;text-align:center;font:600 28px/1 var(--mono);background:#120d1e;color:#e1c6ff;box-shadow:0 0 0 1px #59486a;border-radius:5px}
+.rollDigit i {display:block;font-style:normal;height:1em}
+.rollDigit span {display:block}
+.motherHit .rollDigit {color:#fdecaa;box-shadow:0 0 10px #f5a73563}
+.rollActions {font-size:13px;gap:14px}
+.rollActions button {background:#392858;padding:6px 11px;border:1px solid #674890;color:#e6d7ff;border-radius:8px}
+#motherPrize {background:radial-gradient(ellipse at 50% 14%,#4a277564,transparent 47%),var(--panel)}
+#motherPrize h2,#drawPrize h2 {display:flex;align-items:center;gap:8px}
+.lodeArt {display:grid;place-items:center;position:relative;isolation:isolate;overflow:hidden}
+.lodeArt:after {content:"";position:absolute;bottom:0;width:94%;height:2px;background:linear-gradient(90deg,transparent,#a97dfe,transparent);box-shadow:0 0 28px #7146e577}
+.lodeArt svg {width:95%;max-width:320px;height:140px;stroke:none;fill:none;filter:drop-shadow(0 0 18px #8053f05e)}
+#motherPrize .prize-value {text-align:center;margin:16px 0 4px}
+#motherHelp {display:block;text-align:center;font-size:13px;color:#b4a6c7}
+.potTokens,.potTokens span {display:flex;align-items:center;justify-content:center}
+.potTokens {flex-wrap:wrap;gap:14px;margin:18px 0}
+.potTokens span {font-size:13px;gap:4px;color:#beb5cc}
+.potTokens b {font:600 14px var(--mono);color:white}
+.potTokens img {width:21px}
+#motherPrize .power-ledger {display:block;margin-top:19px;padding-top:17px}
+.power-ledger a,.moreLink {font-size:13px;margin-left:auto}
+.moreLink {display:block;width:max-content;margin-top:12px}
+#boostStatus {display:block;margin-top:10px;line-height:1.4;color:#80d7c0}
+[data-page=prize] .panel {padding:22px}
+[data-page=prize] .panel .row {padding-block:11px}
+[data-page=prize] .power-form {margin-top:10px}
+[data-page=prize] .drawStage {margin:10px 0}
+@media(max-width:920px){
+  #lodeReel {margin-inline:9px;padding:11px;gap:7px}
+  .reelInfo strong {font-size:13px;gap:3px}
+  .reelInfo span,.reelInfo small {font-size:11px}
+  .rollDigit {font-size:21px}
+  .rollActions {gap:6px;font-size:12px}
+  .rollActions button {padding:6px}
+}
+@media(max-width:720px){
+  .mine-layout .arena .field #honey {width:99%;margin-top:6px}
+  #mineTimeline {font-size:11px;margin-inline:7px}
+  #honey .hex .value {font-size:2.68cqw}
+  #honey .hex .id,#honey .hex .miners {font-size:clamp(8px,2.3cqw,12px)}
+  #honey .hex .value .long {font-size:1.95cqw}
+  #honey .hex .value img {width:2.8cqw;height:2.8cqw}
+  #honey .hex .id:before {width:2.7cqw;height:2.7cqw}
+  #honey .hex .miners svg {height:3cqw;width:3cqw}
+  #honey .hex .miners {gap:2px}
+  #lodeReel {margin-inline:6px;padding:10px 8px}
+  .rollActions {flex-direction:column;gap:4px}
+  .rollActions button {padding:3px 7px}
+  .reelInfo img {width:14px}
+  #archives:has(#maintenance:not([hidden])) label {display:none}
+  #archives:has(#maintenance:not([hidden])) {gap:4px}
+  #maintenance,#resetSeason {font-size:11px;padding:4px}
+  #motherPrize .lodeArt svg {height:110px}
+  [data-page=prize] .panel {padding:16px}
+}
+@media(max-width:390px){
+  .reelInfo strong {font-size:12px}
+  .reelInfo img {display:none}
+  .rollDigit {font-size:18px}
+  #archives:has(#maintenance:not([hidden])) select {max-width:100px}
+}
+
+#history .detail {padding:18px 22px}
+#history .detail h2 {font-size:20px;margin-bottom:15px}
+.statGrid {display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:16px 20px}
+#history .statGrid .row {display:grid;gap:6px;padding:0;border:none;justify-content:stretch;font-size:13px;min-width:0}
+#history .statGrid .row b {font-size:15px;overflow-wrap:anywhere;text-align:left;justify-self:start;margin:0}
+#history .detail summary {cursor:pointer;font-size:13px;color:#c5a8ff;padding-top:12px}
+#history .detail details {border-top:1px solid var(--line);margin-top:14px}
+.proofTools {display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-top:14px}
+.proofTools .relay {width:auto;font-size:13px;padding:7px 12px;border:1px solid #4d3b66;border-radius:10px;margin:0;background:#251e35;color:#e2cbff}
+#proofDigits .rollDigit {font-size:20px}
+#epoch {margin-left:auto;font:500 14px var(--mono);color:#8adfc3}
+#drawPrize .prize-value {margin:17px 0 9px}
+#drawPrize .power-form {margin-top:5px;padding-top:8px}
+#drawPrize .presets {margin:8px 0}
+#drawPrize #enterDraw {margin-top:7px}
+#drawPrize #entryNote {margin-top:8px}
+#drawPrize p {margin:12px 0 0}
+#lodeReel {margin-top:10px;padding-block:9px}
+@media(max-width:900px){.statGrid{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:600px){
+  .statGrid{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 8px}
+  #history .detail {padding:14px}
+  #history .statGrid .row b {font-size:13px}
+  #lodeReel {padding-block:6px}
+}

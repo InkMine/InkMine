@@ -2,7 +2,7 @@
 pragma solidity ^0.8.28;
 
 /// @notice USDC-in swap used for HKT, QUOTRON, and game-token buybacks.
-/// Local tests use MockSwapAdapter. A live adapter is out of scope for v1.
+/// Local and Sepolia deployments use MockSwapAdapter. The Ink candidate is for fork rehearsal.
 interface ISwapAdapter {
     function swapExactTokensForTokens(
         address tokenIn,

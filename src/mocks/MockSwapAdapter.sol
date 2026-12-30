@@ -12,19 +12,34 @@ interface IERC20Like {
 /// @notice Local mock swap. Fixed rates versus 1 USDC (6 decimals). Optional forced failure.
 /// Never talks to a live pool.
 contract MockSwapAdapter is ISwapAdapter {
+    address public immutable creator = msg.sender;
+    address public mine;
     mapping(address => uint256) public tokensPerUsdc; // token wei out per 1 USDC in
     bool public failSwaps;
 
+    error NotCreator();
+    error InvalidMine();
     error SwapFailed();
     error UnknownToken();
     error Slippage();
     error InsufficientInventory();
 
-    function setRate(address token, uint256 tokensPerUsdc_) external {
+    modifier onlyCreator() {
+        if (msg.sender != creator) revert NotCreator();
+        _;
+    }
+
+    /// @dev TestSeasons binds the adapter before funding it. Standalone fixtures may leave it unbound.
+    function bindMine(address mine_) external onlyCreator {
+        if (mine != address(0) || mine_.code.length == 0) revert InvalidMine();
+        mine = mine_;
+    }
+
+    function setRate(address token, uint256 tokensPerUsdc_) external onlyCreator {
         tokensPerUsdc[token] = tokensPerUsdc_;
     }
 
-    function setFailSwaps(bool fail) external {
+    function setFailSwaps(bool fail) external onlyCreator {
         failSwaps = fail;
     }
 
@@ -35,6 +50,7 @@ contract MockSwapAdapter is ISwapAdapter {
         uint256 minOut,
         address recipient
     ) external returns (uint256 amountOut) {
+        if (mine != address(0) && msg.sender != mine) revert InvalidMine();
         if (failSwaps) revert SwapFailed();
         uint256 rate = tokensPerUsdc[tokenOut];
         if (rate == 0) revert UnknownToken();

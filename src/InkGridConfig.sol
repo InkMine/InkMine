@@ -17,8 +17,8 @@ library InkGridConfig {
     address internal constant HKT_INK = 0xcf010BA185Fd6ee6027b141e2C32614D673f8258;
     /// @dev Ink mainnet QUOTRON. Name QUOTRONS, symbol QUOTRON, 18 decimals, totalSupply 901e18.
     address internal constant QUOTRON_INK = 0xfe858a0Dd13DB45Cc11E89902B44e139865e2012;
-    /// @dev No canonical Ink USDC address is documented in this repository.
-    /// Local and test stacks use MockUSDC with 6 decimals. Mainnet wiring is out of scope here.
+    /// @dev Circle USDC for Ink fork rehearsals. Local and Ink Sepolia deployments use MockUSDC.
+    address internal constant USDC_INK = 0x2D270e6886d130D724215A266106e6832161EAEd;
 
     uint256 internal constant TILE_COUNT = 25;
 
@@ -26,7 +26,8 @@ library InkGridConfig {
     uint256 internal constant WIN_REFUND_BPS = 9_900; // 99% of winning-tile deploy
     uint256 internal constant WIN_PROTOCOL_BPS = 100; // 1% of winning-tile deploy
     uint256 internal constant LOSE_REFUND_BPS = 8_800; // 88% of losing-tile deploy
-    uint256 internal constant LOSE_BUYBACK_BPS = 800; // 8% buys GEM to 0xdead
+    uint256 internal constant LOSE_BUYBACK_BPS = 400; // 4% buys GEM to 0xdead
+    uint256 internal constant LOSE_BURN_BPS = 400; // 4% USDC streamed exclusively to Burn positions
     uint256 internal constant LOSE_HKT_BPS = 100; // 1% buys HKT for winning-tile miners
     uint256 internal constant LOSE_QUOTRON_BPS = 100; // 1% buys QUOTRON for the jackpot
     uint256 internal constant LOSE_PROTOCOL_BPS = 100; // 1% protocol
@@ -64,7 +65,7 @@ library InkGridConfig {
     uint256 internal constant EMISSION_T7_RATE = 0.21357421875 ether;
     uint256 internal constant EMISSION_T8_RATE = 0.1601806640625 ether;
 
-    uint256 internal constant DEFAULT_ROUND_BLOCKS = 30; // ~60s if blocks are ~2s
+    uint256 internal constant DEFAULT_ROUND_BLOCKS = 60; // One second per block on Ink.
     uint256 internal constant DEFAULT_REVEAL_TIMEOUT = 256;
     uint256 internal constant STREAK_CAP = 100;
     uint256 internal constant STREAK_SKIP_KEEP = 2; // skipping up to 2 rounds keeps the streak

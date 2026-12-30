@@ -1,160 +1,595 @@
 <!doctype html>
 <html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="color-scheme" content="dark">
-  <title>InkMine</title>
-  <link rel="icon" type="image/png" href="./assets/favicon.png">
-  <link rel="apple-touch-icon" href="./assets/inkmine-icon.png">
-  <link rel="stylesheet" href="./styles.css">
-</head>
-<body>
-  <header class="top">
-    <div class="brand">
-      <img class="brand-icon" src="./assets/inkmine-icon.png" width="32" height="32" alt="InkMine">
-      <span class="word">InkMine</span>
-      <span class="local" id="modeBadge">local</span>
-    </div>
-    <nav class="nav" aria-label="Primary">
-      <a class="on" href="#mine"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 13 8 3l5 10H3z" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>Mine</a>
-      <a href="#claims"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="4" width="10" height="9" rx="2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M6 4V3h4v1" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>Claims</a>
-      <a href="#pools"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M8 5v3l2 1" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>Jackpot</a>
-      <a href="#stake"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="3" y="8" width="10" height="5" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M5 8V6.5A3 3 0 0 1 11 6.5V8" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>Stake</a>
-    </nav>
-    <button class="wallet" id="connectBtn" type="button"><span class="dot"></span><span id="accountLine">Connect</span></button>
-  </header>
-
-  <section class="pools" id="pools" aria-label="Prize pools">
-    <article class="pool">
-      <span class="pool-icon" aria-hidden="true">
-        <img src="./assets/gem-icon.png" width="28" height="28" alt="">
-      </span>
-      <div class="pool-main">
-        <div class="pool-name">Motherlode</div>
-        <div class="pool-amt" id="motherlode">0 <small>GEM</small></div>
-        <div class="pool-amt" id="motherlodeHkt">0 <small>HKT</small></div>
-      </div>
-      <div class="pool-meta">Last hit<br><span id="motherlodeHit">—</span></div>
-      <span class="pool-go" aria-hidden="true">↗</span>
-    </article>
-    <article class="pool">
-      <span class="pool-icon" aria-hidden="true">
-        <img src="./assets/quotron-icon.png" width="28" height="28" alt="">
-      </span>
-      <div class="pool-main">
-        <div class="pool-name">QUOTRON jackpot</div>
-        <div class="pool-amt"><span id="jackpotBal">0</span> <small>/ 1 QUOTRON</small></div>
-      </div>
-      <div class="pool-progress">
-        <div class="bar" aria-hidden="true"><i id="jackpotFill"></i></div>
-        <span id="jackpotPct">0%</span>
-      </div>
-      <span class="pool-go" aria-hidden="true">↗</span>
-    </article>
-  </section>
-
-  <p class="chain-banner" id="chainBanner" hidden>Local chain is not running. Start it with <code>npm run dev</code>.</p>
-
-  <main class="stage" id="mine">
-    <section class="board-col" aria-label="Mine board">
-      <div class="board-wrap">
-        <div class="timer-badge" aria-label="Round countdown">
-          <span id="roundLabel">Round —</span>
-          <b id="timer">--:--</b>
-          <small id="roundStatus">Idle</small>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="dark" />
+    <title>Mine · InkMine</title>
+    <link rel="preload" href="./vendor/ethers.umd.min.js" as="script" />
+    <link rel="modulepreload" href="./app.js?v=9" />
+    <link rel="icon" href="./assets/favicon.png" />
+    <link rel="preload" href="./assets/spacegrotesk.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="./assets/ibmplexmono.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="stylesheet" href="./styles.css?v=7" />
+    <link rel="stylesheet" href="./rates.css?v=7" />
+    <link rel="stylesheet" href="./stake.css?v=7" />
+    <link rel="stylesheet" href="./explore.css?v=7" />
+    <link rel="stylesheet" href="./v5.css?v=9" />
+  </head>
+  <body>
+    <svg class="sprites" aria-hidden="true" width="0" height="0">
+      <defs>
+        <linearGradient id="oreLight" x1="0" y1="0" x2=".7" y2="1">
+          <stop stop-color="#e8caff"/><stop offset=".35" stop-color="#ae6bff"/><stop offset="1" stop-color="#4b238d"/>
+        </linearGradient>
+        <g id="shard" stroke="none">
+          <path d="M0 0 -10 -28 -5 -48 8 -36 10 -12Z" fill="url(#oreLight)"/>
+          <path d="M-5 -48 8 -36 10 -12 0 0 2 -29Z" fill="#5a2faf" opacity=".75"/>
+          <path d="M-5 -48 -10 -28 2 -29Z" fill="#e5c5ff"/>
+          <path d="M-5 -48 2 -29 8 -36Z" fill="#9161f0"/>
+          <path d="M-10 -28 0 0 2 -29Z" fill="#ba71ff" opacity=".35"/>
+          <path d="M-5 -48 -10 -28 2 -29 0 0 1 -28 -9 -27Z" fill="#fff"/>
+        </g>
+        <g id="crystals">
+          <use href="#shard" transform="rotate(-38) scale(.7)"/>
+          <use href="#shard" transform="rotate(36) scale(.88)"/>
+          <use href="#shard" transform="rotate(-7) scale(1.16)"/>
+          <use href="#shard" transform="translate(7 1) rotate(17) scale(.54)"/>
+          <use href="#shard" transform="translate(-5 1) rotate(-23) scale(.38)"/>
+        </g>
+        <path id="spark" d="M0-6 1-1 5 0 1 1 0 6 -1 1 -5 0 -1-1Z" fill="currentColor" stroke="none"/>
+        <g id="vein">
+          <path fill="#221735" stroke="none" d="M0 0 24 16 36 61 23 90 53 148 30 177 73 230 48 292 74 345 134 383 132 426 205 463 295 500H0Z"/>
+          <path d="M0 28 18 55 8 86 37 146 15 184 57 231 30 298 55 351 113 397 109 431 181 473 237 500M4 119 22 145 3 190 39 238 12 299 38 362 94 409 88 442 147 483 190 500M0 192 19 241 0 285M0 324 22 368 76 414 65 454 151 500M0 373 54 431 42 456 99 500M0 402 31 436 22 464 56 500" stroke="#8055bb" stroke-width="1.3" opacity=".52"/>
+          <use href="#crystals" transform="translate(67 363) rotate(25) scale(1.55)"/>
+          <use href="#crystals" transform="translate(18 195) rotate(58) scale(.8)"/>
+          <use href="#crystals" transform="translate(141 458) rotate(-10) scale(.7)"/>
+          <path d="m0 337 54 7 28 21 38 47 3 24 42 26 75 38H0Z" fill="#151120" stroke="none"/>
+          <path d="m0 337 54 7 28 21 38 47 3 24 42 26 75 38M60 500l-23-24 9-27-31-37L0 405M120 412l-28 7-27-31-11-44m11 44-34-7L0 351" stroke="#674096" opacity=".64"/>
+        </g>
+        <g id="pitMiner">
+          <path d="M20 43Q10 41 18 32Q22 28 22 20Q22 16 29 15L39 13L46 5Q52 0 57 6L73 27L65 39Q44 30 20 40Z" fill="currentColor"/>
+          <ellipse cx="29" cy="25" rx="5" ry="7" fill="#241534"/><ellipse cx="29" cy="25" rx="3" ry="5" fill="#fff4bf"/>
+          <path d="M26 42L30 41Q31 55 37 54Q55 53 70 39L78 30Q82 46 74 57Q61 71 65 90Q65 97 60 96Q55 95 57 83C60 63 46 62 49 80Q51 88 45 87Q41 87 43 78C46 66 38 65 37 74Q35 80 32 77Q30 75 32 70Q34 64 30 57Q25 50 26 42" fill="currentColor"/>
+          <path d="M10 61L23 70L34 87ZM7 73L18 78L30 90ZM74 74L96 56L82 79L69 92ZM78 85L94 77L86 88L71 95Z" fill="#a67dff"/>
+        </g>
+        <path id="axe" d="M56 5Q70 4 82 12L85 10L90 14L88 17Q97 27 96 37Q91 24 85 21L54 64Q49 70 45 63Q48 65 51 61L81 18Q72 9 56 5Z"/>
+      </defs>
+    </svg>
+    <header>
+      <div class="top">
+        <div class="identity">
+          <a class="brand" href="#mine"><img src="./assets/favicon.png" alt="" width="36" height="36" />InkMine</a>
+          <a class="onInk" href="https://inkonchain.com/" rel="noopener" target="_blank" aria-label="Built on Ink"><img src="./assets/ink-logo-white.svg" alt="Ink"/></a>
         </div>
-        <div class="honey" id="honey"></div>
+        <nav aria-label="Main">
+          <a href="#mine"
+            ><svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M4 20 16 8m-7-4c6-1 12 5 11 11l-4-5-3-3zM3 18l3 3" /></svg
+            >Mine</a
+          >
+          <a href="#stake"
+            ><svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M4 6c0-5 16-5 16 0S4 11 4 6v12c0 5 16 5 16 0V6M4 12c0 5 16 5 16 0" /></svg
+            >Stake</a
+          >
+          <a href="#explore"
+            ><svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M3 11a9 9 0 1 1 2 7M3 5v6h6m3-4v6l4 2" /></svg
+            >Explore</a
+          >
+          <a href="#prize"
+            ><svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M6 3h12v6a6 6 0 0 1-12 0zM6 5H2q0 8 6 7M18 5h4q0 8-6 7m-4 3v6m-5 0h10" /></svg
+            >Prize</a
+          >
+          <a href="#about"
+            ><svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 11v6m0-10v.5" /></svg
+            >About</a
+          >
+        </nav>
+        <button id="connectBtn">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M20 8V6H4a2 2 0 0 1 2-2h11M4 5v14h16v-5M15 9h6v5h-6z" /></svg
+          ><span id="accountLine">Connect wallet</span>
+        </button>
       </div>
-      <p class="board-note">One tile wins. Rewards on that tile are shared by USDC on that tile. Winning tile returns 99% USDC. Losing tile returns 88% USDC. First-tranche emission is 1.2 GEM per round. Motherlode hits 1/625 and pays 80%.</p>
-    </section>
-
-    <aside class="rail">
-      <section class="panel">
-        <div class="modes" role="tablist" aria-label="Deploy mode">
-          <button type="button" class="mode" disabled title="Auto is not in this local build">Auto</button>
-          <button type="button" class="mode on">Manual</button>
-        </div>
-
-        <label class="field">
-          <span>USDC per tile</span>
-          <div class="input-row">
-            <input id="amt" type="text" inputmode="decimal" value="1" aria-label="USDC per tile">
-            <em>USDC</em>
+    </header>
+    <main>
+      <div id="maintNote" hidden role="status"></div>
+      <div id="archiveNote" hidden>Archived test season · You can claim, unstake and stop old plans. <a href="./">Back to live mine ↗</a></div>
+      <div id="chainBanner" role="status" hidden></div>
+      <section data-page="mine">
+        <div class="mine-layout">
+          <div class="pools box">
+            <a href="#prize/motherlode" class="motherLink" aria-describedby="motherHelp">
+              <img src="./assets/gem-icon.png" alt="" />
+              <div>Motherlode <span class="payoutHint">80% reward</span>
+                <div class="potSwap">
+                  <strong class="cash"><b id="rewardValue">—</b> <small>test USDC</small></strong>
+                  <strong class="tokens"><span><b id="motherlodeHkt">—</b> HKT</span><span><b id="motherlode">—</b> GEM</span></strong>
+                </div>
+              </div>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 18 18 6M7 6h11v11"/></svg>
+            </a>
+            <a href="#prize/quotron"
+              ><img src="./assets/quotron-icon.png" alt="" />
+              <div>
+                QUOTRON draw<strong><b id="jackpotBal">—</b> <small>/ 1</small></strong>
+              </div>
+              <div class="track"><i id="jackpotFill"></i></div>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 18 18 6M7 6h11v11" /></svg
+            ></a>
           </div>
-        </label>
-
-        <div class="tiles-row">
-          <span>Tiles</span>
-          <div class="stepper">
-            <button type="button" id="all">ALL</button>
-            <button type="button" id="minus" aria-label="Fewer tiles">−</button>
-            <b id="count">0</b>
-            <button type="button" id="plus" aria-label="More tiles">+</button>
+          <a class="emission box" href="#about/emission"
+            ><div>
+              Round emission<strong><b id="emission">—</b> GEM</strong>
+            </div>
+            <span class="histogram" aria-hidden="true"
+              ><i style="height: 40px"></i><i style="height: 31px"></i><i style="height: 25px"></i
+              ><i style="height: 20px"></i><i style="height: 16px"></i><i style="height: 13px"></i
+              ><i style="height: 10px"></i><i style="height: 8px"></i><i style="height: 6px"></i></span
+          ></a>
+          <div class="arena">
+            <div class="score">
+              <div class="roundIntro">
+                <svg class="minerMark" viewBox="0 0 100 100" aria-hidden="true"><use href="#pitMiner"/><use class="tool" href="#axe"/></svg>
+                <div><h1 id="roundLabel">Round —</h1><span id="roundStatus">Offline</span></div>
+              </div>
+              <div class="volume">
+                <strong><img src="./assets/usdc.svg" alt="" /><b id="volume">—</b></strong
+                ><span
+                  ><b id="players">—</b> <span id="minerWord">miners</span> · Yours
+                  <b id="myTotal">—</b></span
+                >
+              </div>
+              <div class="clock" role="timer" aria-label="Time remaining">
+                <svg viewBox="0 0 72 80" aria-hidden="true">
+                  <path d="M36 2 68 20.5V59.5L36 78 4 59.5V20.5Z"/>
+                  <path id="timeArc" d="M36 2 68 20.5V59.5L36 78 4 59.5V20.5Z" pathLength="100" stroke-dasharray="100" stroke-dashoffset="100"/>
+                </svg>
+                <b id="timer">--:--</b>
+              </div>
+            </div>
+            <div id="mineTimeline" class="timeline"></div>
+            <section id="lodeReel" aria-label="Motherlode proof">
+              <div class="reelInfo"><strong><img src="./assets/gem-icon.png" alt=""/>Motherlode <span id="rollRound"></span></strong>
+                <small id="rollSource">Quicknet · 000 wins</small></div>
+              <div class="rollDigits" id="rollDigits" role="img" aria-label="No proof yet"><span class="rollDigit">–</span><span class="rollDigit">–</span><span class="rollDigit">–</span></div>
+              <div class="rollActions"><button id="playRoll" disabled>Replay</button><a href="#about/mother" id="rollLink">Verify ↗</a></div>
+            </section>
+            <div class="field">
+              <svg class="cavern" viewBox="0 0 860 500" preserveAspectRatio="none" aria-hidden="true">
+                <use href="#vein"/><use href="#vein" transform="translate(860 0) scale(-1 1)"/>
+                <g class="glints"><use href="#spark" x="72" y="273"/><use href="#spark" x="32" y="98"/><use href="#spark" x="805" y="282"/><use href="#spark" x="773" y="404"/></g>
+              </svg>
+              <div id="lockLine" role="status" hidden><i></i><span id="lockText">Confirming round</span></div>
+              <div id="honey" aria-label="Choose mining tiles"></div>
+            </div>
+            <div class="board-tools">
+              <button id="random">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M3 6h3c5 0 7 12 12 12h3m-4-4 4 4-4 4M3 18h3c5 0 7-12 12-12h3m-4-4 4 4-4 4" /></svg
+                >Random</button
+              ><button id="clear">Clear</button><span id="selection" aria-live="polite"></span>
+            </div>
+            <div class="recent">
+              <span>Recent wins</span>
+              <div id="wins">—</div>
+              <a href="#explore"
+                >Explore <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 18 18 6M7 6h11v11" /></svg
+              ></a>
+            </div>
           </div>
+          <aside>
+            <section class="box panel">
+              <h2>
+                Deploy USDC
+                <a href="#about" aria-label="Mining rules"
+                  ><svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 11v6m0-10v.5" /></svg
+                ></a>
+              </h2>
+              <section id="autoRunning" aria-label="Active AutoMiner plan" hidden>
+                <div class="row"><b id="autoStatus">AutoMiner</b><span id="autoProgress"></span></div>
+                <progress id="autoMeter" value="0" max="1" aria-label="Rounds entered"></progress>
+                <div id="autoPosition"></div>
+                <div id="autoTileList"></div>
+                <div class="row"><span>Prepaid</span><b id="autoRemaining"></b></div>
+                <div class="actions"><button id="topUpAuto" hidden>Top up</button><button id="stopAuto">Stop &amp; refund</button></div>
+              </section>
+              <small id="planDone" hidden></small>
+              <div id="mineMode" role="group" aria-label="Mining mode">
+                <button id="manualMode" aria-pressed="true">Manual</button>
+                <button id="autoMode" aria-pressed="false">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11a9 9 0 0 1 15-6l3 3m0-5v5h-5M21 13a9 9 0 0 1-15 6l-3-3m0 5v-5h5"/></svg>AutoMiner
+                </button>
+              </div>
+              <div class="row">
+                <label for="amt">Per tile</label><span>Balance <b id="usdcBalance">—</b></span>
+              </div>
+              <div class="input">
+                <img src="./assets/usdc.svg" alt="" /><input
+                  aria-label="USDC amount"
+                  id="amt"
+                  maxlength="36"
+                  inputmode="decimal"
+                  autocomplete="off"
+                  value="1"
+                /><strong>USDC</strong><button id="amtMax">Max</button>
+              </div>
+              <small id="amountError" role="status" hidden
+                >Enter a positive USDC amount with up to six decimals.</small
+              >
+              <div class="presets">
+                <button data-amount="0.1">0.1</button><button data-amount="0.5">0.5</button
+                ><button data-amount="1">1</button><button data-amount="5">5</button>
+              </div>
+              <div class="row tiles">
+                <span>Tiles <button id="all">Select all</button></span><button id="minus" aria-label="Remove a tile">−</button><b id="count">0</b
+                ><button id="plus" aria-label="Add a tile">+</button>
+              </div>
+              <div id="autoSetup" hidden>
+                <div class="row"><label for="autoRounds">Rounds</label>
+                  <div class="roundChoices">
+                    <button data-rounds="5">5</button><button data-rounds="10">10</button><button data-rounds="25">25</button>
+                    <input id="autoRounds" inputmode="numeric" aria-label="Custom round count" value="10" maxlength="3" autocomplete="off"/>
+                  </div>
+                </div>
+                <small id="autoError" role="status" hidden>Enter 2 to 100 whole rounds.</small>
+                <div class="row"><span>Per round</span><b id="autoCost">0 USDC</b></div>
+                <small>Same tiles each round, even with this tab closed. Stop to refund unused USDC.</small>
+              </div>
+              <div class="row total">
+                <span id="totalName">Total</span
+                ><strong><img src="./assets/usdc.svg" alt="" /><b id="total">—</b> USDC</strong>
+              </div>
+              <button id="deploy" class="primary">Connect wallet</button>
+              <button class="relay" id="resolveRound" hidden>Submit Quicknet proof</button>
+              <button class="relay" id="faucet" hidden>Get 100 test USDC</button>
+            </section>
+            <section class="box panel rewards">
+              <h2>Rewards</h2>
+              <div class="row">
+                <span><img src="./assets/usdc.svg" alt="" />USDC refund</span><b id="usdcClaim">—</b>
+              </div>
+              <div class="row">
+                <span><img src="./assets/hkt-icon.png" alt="" />HKT</span><b id="hktClaim">—</b>
+              </div>
+              <div class="gemBreakdown" role="group" aria-label="GEM claim breakdown">
+                <div class="row">
+                  <span><img src="./assets/gem-icon.png" alt="" /><span id="unrefinedLabel">Unrefined GEM</span></span>
+                  <b id="unrefined">—</b>
+                </div>
+                <div class="row" id="refinedRow">
+                  <span><img src="./assets/gem-icon.png" alt="" />Refined GEM</span>
+                  <b id="refined">—</b>
+                </div>
+                <div class="row gemFee"><span>Refining fee (GEM)</span><b id="gemClaimFee">—</b></div>
+                <div class="row gemNet"><span>GEM you receive</span><b id="gemClaimNet">—</b></div>
+              </div>
+              <div id="refineApr" class="apr-chart" hidden></div>
+              <button id="claim" aria-describedby="gemClaimNote" disabled>Claim rewards</button>
+              <small class="gemTerms"><span id="gemClaimNote">V5 charges 10% on the combined GEM balance.</span>
+                <a href="#about/refining">Fee rules ↗</a></small>
+            </section>
+          </aside>
         </div>
-        <p class="selection" id="selection">Selected 0 tiles · 0 USDC</p>
-
-        <button type="button" class="deploy" id="deploy">Deploy</button>
-        <p class="toast" id="toast" hidden></p>
       </section>
-
-      <section class="panel rewards" id="claims">
-        <h2>Rewards</h2>
-        <div class="reward">
-          <span class="reward-icon usdc"><img src="./assets/usdc-icon.png" width="46" height="46" alt="USDC"></span>
-          <div>
-            <b>USDC refund</b>
-            <small>Returned USDC ready to claim</small>
-          </div>
-          <em id="usdcClaim">0</em>
+      <section data-page="stake" hidden class="sub">
+        <div class="stake-head">
+          <div><h1>Stake &amp; Burn</h1><p>Two pools. Separate USDC rewards.</p></div>
+          <svg class="forgeArt" viewBox="0 0 240 105" aria-hidden="true">
+            <g class="glints"><use href="#spark" x="56" y="26"/><use href="#spark" x="204" y="17"/><use href="#spark" x="144" y="12"/></g>
+            <use href="#crystals" transform="translate(191 92) scale(1.27)"/>
+            <use href="#crystals" transform="translate(44 93) scale(.68)"/>
+            <g class="minerMark" transform="translate(169 2) scale(-1 1)"><use href="#pitMiner"/><use class="tool" href="#axe"/></g>
+          </svg>
         </div>
-        <div class="reward">
-          <span class="reward-icon token"><img src="./assets/gem-icon.png" width="46" height="46" alt="GEM"></span>
-          <div>
-            <b>GEM</b>
-            <small>From the winning tile</small>
-          </div>
-          <em id="unrefined">0</em>
+        <div class="rate-pair" id="poolRates" hidden>
+          <div id="stakeApr" class="apr-chart"></div>
+          <div id="burnApr" class="apr-chart"></div>
         </div>
-        <div class="reward">
-          <span class="reward-icon hkt"><img src="./assets/hkt-icon.png" width="46" height="46" alt="HKT"></span>
-          <div>
-            <b>HKT</b>
-            <small>Shared on the winning tile</small>
+        <div class="duo stake-panels">
+          <div class="box panel stake-form">
+            <div class="stake-switch" role="group" aria-label="Stake mode">
+              <button id="flexMode" aria-pressed="true">Stake</button>
+              <button id="burnMode" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2c1 6-6 7-6 13a7 7 0 0 0 14 0c0-3-2-6-4-8 0 2-.5 3-1.5 4C15 7 14 4 12 2Z"/><path d="M12 21c-5-3 0-6 1-8 1 3 5 5 0 8"/></svg>Burn</button>
+            </div>
+            <p id="stakeTerms">Withdraw GEM anytime. Share 0.5% of losing tile deposits.</p>
+            <div class="row"><span>In wallet</span><b id="gemBal">—</b></div>
+            <div class="row"><span>Withdrawable</span><b id="stakedBal">—</b></div>
+            <div class="row"><span>Burned GEM</span><b id="burnedBal">—</b></div>
+            <div class="input">
+              <img src="./assets/gem-icon.png" alt="" /><input
+                aria-label="GEM amount"
+                id="stakeAmt"
+                placeholder="0.00"
+                maxlength="42"
+                inputmode="decimal"
+                autocomplete="off"
+                value="1"
+              /><strong>GEM</strong><button id="stakeAmtMax">Max</button>
+            </div>
+            <div class="row positionPreview"><span id="positionLabel">New stake</span><b id="nextPosition">—</b></div>
+            <div class="row" id="afterStake" hidden><span>Share after deposit</span><b id="postShare">—</b></div>
+            <small id="stakeHint" role="status" hidden></small>
+            <div class="actions" id="flexActions">
+              <button id="stakeBtn" class="primary">Stake</button><button id="unstakeBtn">Unstake</button>
+            </div>
+            <button id="unstakeAll">Unstake all</button>
+            <button class="primary burnAction" id="reviewBurn" hidden disabled>Review burn</button>
           </div>
-          <em id="hktClaim">0</em>
+          <div class="box panel yield">
+            <h2><img src="./assets/usdc.svg" alt="" /> <span id="yieldHeading">Stake rewards</span></h2>
+            <b id="stakeYield">—</b><button class="primary" id="claimYield">Claim USDC</button>
+            <div class="row" id="poolCutRow"><span>Share of losing deposits</span><b id="poolCut">0.5%</b></div>
+            <div class="row"><span id="poolLabel">Total staked</span><b id="poolStake">—</b></div>
+            <div class="row" id="poolFundsRow" hidden><span>USDC funded to date</span><b id="poolFunds">—</b></div>
+            <div class="row"><span>Your share</span><b id="stakeShare">—</b></div>
+            <div class="shareTrack" aria-hidden="true"><i id="poolShareFill"></i></div>
+          </div>
         </div>
-        <button type="button" class="claim" id="claim">Claim</button>
-        <p class="fine">Claiming GEM takes a 10% refine fee.</p>
+        <p>
+          <span id="yieldNote">USDC streams over 24 hours. APR updates every 30 minutes.</span>
+          <a href="#about/staking">Pools &amp; APR ↗</a>
+        </p>
       </section>
-
-      <section class="panel stake" id="stake">
-        <h2>Stake</h2>
-        <p class="fine">Stake GEM with no lock, cooldown, or unstake fee. The 0.5% losing-tile USDC slice streams to stakers over 24 hours.</p>
-        <label class="field">
-          <span>GEM amount</span>
-          <div class="input-row">
-            <input id="stakeAmt" type="text" inputmode="decimal" value="1" aria-label="GEM amount">
-            <em>GEM</em>
-          </div>
-        </label>
-        <div class="stake-stats">
-          <div><small>Wallet GEM</small><b id="gemBal">0</b></div>
-          <div><small>Staked</small><b id="stakedBal">0</b></div>
-          <div><small>Yield</small><b id="stakeYield">0 USDC</b></div>
+      <section data-page="explore" hidden class="sub">
+        <div class="heading">
+          <div><h1>Explore</h1><span class="subhead">Settled rounds &amp; refunds</span></div>
+          <form id="lookup">
+            <input type="text" inputmode="numeric" aria-label="Round number" placeholder="Round #" /><button>
+              Go
+            </button>
+          </form>
         </div>
-        <div class="stake-actions">
-          <button type="button" class="deploy" id="stakeBtn">Stake</button>
-          <button type="button" class="claim" id="unstakeBtn">Unstake</button>
-          <button type="button" class="claim" id="claimYield">Claim yield</button>
+        <div id="historyFilters"></div>
+        <div id="exploreTimeline" class="timeline"></div>
+        <div id="history"></div>
+        <p class="ledgerNote">Only played rounds appear here. ★ marks a Motherlode hit. Hover over the time for your local timestamp.</p>
+      </section>
+      <section data-page="prize" hidden class="sub">
+        <h1>Prize</h1>
+        <div class="duo">
+          <article id="motherPrize" class="box panel">
+            <h2><img src="./assets/gem-icon.png" alt="" /> Motherlode</h2>
+            <div class="lodeArt" aria-hidden="true">
+              <svg viewBox="0 0 300 125"><use href="#crystals" transform="translate(148 114) scale(1.88)"/><use href="#crystals" transform="translate(202 113) scale(-.88 .88)"/><use href="#crystals" transform="translate(96 113) scale(.85)"/><g class="glints"><use href="#spark" x="77" y="30"/><use href="#spark" x="220" y="18"/><use href="#spark" x="245" y="60"/></g></svg>
+            </div>
+            <div class="prize-value"><b id="prizeValue">—</b> <small>test USDC</small></div>
+            <small id="motherHelp">80% of the pool · shared by winning miners</small>
+            <div class="potTokens"><span><img src="./assets/hkt-icon.png" alt=""/><b id="potHkt">—</b> HKT</span><span><img src="./assets/gem-icon.png" alt=""/><b id="potGem">—</b> GEM</span></div>
+            <div class="row"><span>Odds per round</span><b id="odds">—</b></div>
+            <div class="row"><span>Last roll</span><b id="motherResult">—</b></div>
+            <a class="moreLink" href="#explore/hits-1">Motherlode history ↗</a>
+            <div class="power-ledger">
+              <h2><img src="./assets/power.svg" alt=""/> Mining Power <a href="#about/tickets">Rules ↗</a></h2>
+              <div class="row"><span>Streak</span><b id="powerStreak">—</b></div>
+              <div class="row"><span>Available</span><b id="powerLedger">—</b></div>
+              <small id="boostStatus"></small>
+            </div>
+          </article>
+          <article id="drawPrize" class="box panel">
+            <h2><img src="./assets/quotron-icon.png" alt="" /> QUOTRON draw <span id="epoch">—</span></h2>
+            <div class="prize-value"><b id="drawBal">—</b> <small>QUOTRON in vault</small></div>
+            <div class="track"><i id="prizeFill"></i></div>
+            <div id="drawStage" class="drawStage">
+              <div class="drawOrbit" aria-hidden="true"><img src="./assets/quotron-icon.png" alt=""/><i></i><i></i><i></i></div>
+              <div><small id="drawPhase">QUOTRON</small><strong id="drawCounter">—</strong></div>
+              <button id="replayDraw" hidden>Replay</button>
+            </div>
+            <div hidden><b id="drawStatus">—</b></div>
+
+            <div class="row"><span>Entered / total Power</span><b id="entered">—</b></div>
+            <div class="row"><span>Your current share</span><b id="ticketShare">—</b></div>
+            <div class="row"><span>Last winner</span><b id="lastWinner">—</b></div>
+            <div class="power-form">
+              <div class="row"><label for="powerAmt">Available Power</label><b id="availablePower">—</b></div>
+              <div class="input"><img src="./assets/power.svg" alt=""/><input id="powerAmt" aria-label="Power to enter" maxlength="32" inputmode="decimal" placeholder="0" autocomplete="off"><strong>Power</strong><button id="maxPower">Max</button></div>
+              <div class="presets"><button data-power="25">25%</button><button data-power="50">50%</button><button data-power="75">75%</button></div>
+              <div class="row"><span>Share after entry</span><b id="powerPreview">—</b></div>
+              <button class="primary" id="enterDraw">Connect wallet</button>
+              <small id="entryNote" role="status">Mine to earn Power. Entries are final.</small>
+              <button class="relay" id="resolveDraw" hidden>Submit draw proof</button>
+            </div>
+            <p>One winner · 1 QUOTRON. <a href="#about/tickets">Power rules</a></p>
+          </article>
+        </div>
+        <a href="#explore"
+          >Round history <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 18 18 6M7 6h11v11" /></svg
+        ></a>
+      </section>
+      <section data-page="about" hidden class="sub guide">
+        <div class="manual">
+          <div class="chapters" aria-label="Guide contents">
+            <strong>Field guide</strong>
+            <a href="#about/start">01 &nbsp; First round</a><a href="#about/fees">02 &nbsp; USDC split</a>
+            <a href="#about/emission">03 &nbsp; GEM supply</a><a href="#about/refining">04 &nbsp; Refining</a>
+            <a href="#about/mother">05 &nbsp; Motherlode</a><a href="#about/tickets">06 &nbsp; Power &amp; QUOTRON</a>
+            <a href="#about/staking">07 &nbsp; Stake &amp; Burn</a><a href="#about/settlement">08 &nbsp; Verify a round</a>
+            <a href="#about/help">09 &nbsp; Troubleshooting</a>
+          </div>
+          <div class="chapters-body">
+            <h1>How to play</h1>
+            <p>Mine GEM on a board of 25 tiles. One tile wins each round. Your share of the USDC on that tile determines your share of its GEM and HKT.</p>
+            <article id="help-start">
+              <h2>01 &nbsp; Your first round</h2>
+              <p>Connect a wallet on Ink Sepolia. Keep test ETH for gas and use <b>Get 100 test USDC</b> on <a href="#mine">Mine</a>. All tokens here are test assets.</p>
+              <ol><li>Select one or more tiles. The input amount applies to <b>each</b> tile. Selecting three at 2 USDC costs 6 USDC.</li>
+              <li>Check the total. Approve the required USDC if prompted, then confirm Deploy. Only a confirmed Deploy enters the round.</li>
+              <li>A new window opens every 60 seconds on an idle board. Joining halfway through leaves only the remaining time. Empty windows cost no gas, issue no GEM and do not count toward streaks or Explore history. After a played round, the next window starts when settlement finishes.</li>
+              <li>Open <a href="#explore">Explore</a> for the result, then claim your balances on Mine. Network fees are separate.</li></ol>
+              <div class="example"><b>Two miners on tile 07</b><p>You deployed 2 USDC. Another miner put in 6. If 07 wins, your 25% share earns 0.25 GEM from a 1 GEM miner reward, plus your share of HKT. Your USDC return on tile 07 is 1.98.</p></div>
+              <h3>AutoMiner</h3>
+              <p>Choose tiles and the USDC per tile, then set 2–100 rounds. For example, three tiles at 0.5 USDC for ten rounds require 15 USDC up front. The first entry must land in the displayed round. Later entries use the same tiles and amount. Manual entries are separate.</p>
+              <p>The keeper can run the plan while you are offline. Each successful entry counts once. Missed windows cost nothing and do not count. A voided entry counts as played and its USDC becomes claimable under Rewards. Rewards and Power go to your wallet under the usual rules.</p>
+              <p>Use Top up to add rounds at the same price and tile selection, up to 100 remaining. Top-ups do not enter an extra round immediately. Stop &amp; refund returns unused USDC when your transaction confirms. A completed entry stays in its round. After a test reset, select the old season in Test history to recover any unused budget.</p>
+              <p>The keeper pays gas on its own batches. Keep test ETH for your own wallet transactions. There is no ETH deposit. During maintenance new entries, stakes, burns and top-ups pause. Played rounds settle normally. You can still claim, unstake and stop an AutoMiner.</p>
+            </article>
+            <article id="help-fees">
+              <h2>02 &nbsp; Where the USDC goes</h2>
+              <p>Winning tiles return 99% to their miners and pay a 1% protocol fee. Each losing tile returns 88%. The other 12% is split below.</p>
+              <div class="row">GEM buyback to the burn address<b>4%</b></div>
+              <div class="row">USDC for the Burn pool<b>4%</b></div>
+              <div class="row">HKT for winning miners<b>1%</b></div>
+              <div class="row">QUOTRON prize vault<b>1%</b></div>
+              <div class="row">Protocol fee<b>1%</b></div>
+              <div class="row">Motherlode HKT<b>0.5%</b></div>
+              <div class="row">USDC for GEM stakers<b>0.5%</b></div>
+              <p>These splits apply from V4 onward. The earlier V1–V3 mines used 8% for buybacks and had no Burn pool. Fee rounding is calculated per miner and tile.</p>
+              <div class="example"><b>Covering all 25 tiles</b><p>At 1 USDC each, you spend 25 and receive 0.99 + 24 × 0.88 = 22.11 USDC back. The difference is 2.89 USDC before rewards and gas. Covering every tile does not guarantee a profit.</p></div>
+            </article>
+            <article id="help-emission">
+              <h2>03 &nbsp; GEM supply &amp; emission</h2>
+              <p>Of 1,000,000 test GEM, 900,000 fund mining. The other 100,000 supply the test swap on Sepolia. The V5 test swap uses a simulated 1 USDC per GEM. This sets no market price. Each round allocates five sixths of its release to the winning tile and the rest to Motherlode.</p>
+              <p>Each step depends on cumulative GEM released. An empty winning tile leaves the miners’ GEM in reserve and carries their HKT budget forward. The last release is capped by the remaining reserve.</p>
+              <details><summary>All nine emission stages</summary>
+              <div class="row"><span>GEM already released</span><span>GEM per round</span></div>
+              <div class="row"><span>0</span><b>1.2</b></div>
+              <div class="row"><span>126,000</span><b>0.9</b></div>
+              <div class="row"><span>245,700</span><b>0.675</b></div>
+              <div class="row"><span>359,415</span><b>0.50625</b></div>
+              <div class="row"><span>467,444.25</span><b>0.3796875</b></div>
+              <div class="row"><span>570,072.0375</span><b>0.284765625</b></div>
+              <div class="row"><span>667,568.435625</span><b>0.21357421875</b></div>
+              <div class="row"><span>760,190.01384375</span><b>0.1601806640625</b></div>
+              <div class="row"><span>848,180.5131515625</span><b>0.12</b></div>
+              </details>
+            </article>
+            <article id="help-refining">
+              <h2>04 &nbsp; Claims &amp; refining</h2>
+              <p><b>Unrefined GEM</b> comes from mining and Motherlode payouts. <b>Refined GEM</b> is your share of fees paid by other miners when they claim. Both balances keep earning a share of fees until you claim.</p>
+              <p>Use <b>Claim rewards</b> once to collect all available rewards. Your wallet may ask for separate confirmations for USDC, GEM and HKT. Only GEM has a refining fee. You can stake or burn GEM after it reaches your wallet.</p>
+              <div class="example">
+                <b>Example · 10 unrefined + 2 refined GEM</b>
+                <p><b>Live V5</b> charges 10% on the combined 12 GEM. The fee is 1.2 GEM and you receive 10.8 GEM.</p>
+                <p><b>Updated rule for future deployments</b> charges 10% on the 10 unrefined GEM. You keep all 2 refined GEM. The fee is 1 GEM and you receive 11 GEM.</p>
+              </div>
+              <p>Fees go to the remaining holders in proportion to their shares. In V5 and under the updated rule, the last holder’s fee goes to the protocol fee recipient. <b>V1–V4</b> charge 10% on the combined balance while other holders remain. The last holder pays no fee.</p>
+              <p>On V5, Rewards uses the mine’s event history to split your balance. If that history cannot be verified, <b>Pending GEM</b> shows the combined amount. The contract determines the final payout when the transaction executes.</p>
+              <p><b>Refine APR</b> measures fees distributed to holders against the mine’s total pending GEM. It excludes newly mined GEM and fees sent to the protocol fee recipient. Claiming ends your share on that balance.</p>
+            </article>
+            <article id="help-mother">
+              <h2>05 &nbsp; Motherlode</h2>
+              <p>Each settled round gets a separate 1 in 625 roll. The GEM reserve and HKT purchases feed two pots. On a hit, the winning tile shares 80% of each pot by deployed USDC. The other 20% rolls over.</p>
+              <p>If the winning tile is empty, both pots carry forward. No Power is required. The Mine reel shows the verified Quicknet result modulo 625, from 000 to 624. Only 000 hits. Replay uses the same proof. Check the live pots on <a href="#prize/motherlode">Prize</a>.</p>
+            </article>
+            <article id="help-tickets">
+              <h2>06 &nbsp; Power &amp; QUOTRON</h2>
+              <p>Mining earns Power whether you win or lose. You choose how much to spend on <a href="#prize/quotron">Prize</a>. Unspent Power stays in your account and cannot be traded.</p>
+              <div class="example"><b>V5 Power = USDC deployed × (streak + 25 ÷ distinct tiles) ÷ 100</b>
+              <p>At streak 1, deploying 2 USDC on a single tile earns 0.52 Power. Splitting the same 2 across five tiles earns 0.12. One USDC across all 25 tiles starts at 0.02 Power. Power is rounded down to six decimals.</p></div>
+              <p>Your streak begins at 1 and grows by one each time you play, up to 100. Skip up to two settled rounds and keep it. Skip three and your next round starts at 1. Voided rounds do not count.</p>
+              <p>A paid Motherlode doubles everyone’s Power for the next 240 settled rounds. A new payout refreshes the duration. Empty windows, refunds and maintenance do not use it up. Older seasons use the original unscaled Power formula.</p>
+              <ol><li>Enter any available amount. Add more before the deadline. Confirmed Power cannot be withdrawn.</li>
+              <li>Once the vault has at least 1 QUOTRON and someone has entered, a 60-second countdown begins. Only entries confirmed before it ends count.</li>
+              <li>With 20 of 100 Power you have a 20% share. Further entries can change it. One winner gets 1 QUOTRON directly. All submitted Power is spent, and any excess QUOTRON remains.</li></ol>
+              <p>If a timed-out draw is voided, your submitted Power becomes available again automatically. Each new draw needs a fresh entry.</p>
+            </article>
+            <article id="help-staking">
+              <h2>07 &nbsp; Stake &amp; Burn</h2>
+              <p>On <a href="#stake">Stake</a>, choose a pool, enter claimed GEM and approve that amount. Each pool has its own USDC balance and claim button. Staking and burning never change your share of the other pool.</p>
+              <p><b>Stake · 0.5%</b> of USDC on losing tiles goes to stakers. Your share is your stake divided by all staked GEM. Unstake anytime without an exit fee. Accrued USDC remains claimable.</p>
+              <p><b>Burn · 4%</b> goes to players who permanently burn GEM in the Burn pool. Your share is your cumulative burn divided by all player burns in this mine. Protocol buybacks earn no share. Burns cannot be withdrawn or transferred. Other players’ burns can reduce your share.</p>
+              <div class="example"><b>1,000 USDC on losing tiles</b><p>40 USDC buys GEM for the burn address, 40 funds Burn and 5 funds Stake. A 10% Burn share earns 4 USDC. A 20% Stake share earns 1 USDC. This assumes unchanged shares throughout release and ignores rounding.</p></div>
+              <p>Each deposit of rewards streams over 24 hours. An empty pool holds funds until participation resumes. Positions stay in their original season. Use Test history to claim from older mines.</p>
+              <p><b>Reading APR</b> · Rates refresh every 30 minutes. The last 24 hours of rewards, or all available time on newer mines, are annualized over 365 days without compounding. Short samples can fluctuate sharply. Stake and Burn use released USDC divided by the current test USDC value of all staked or burned GEM. Refine uses redistributed GEM. Charts show four-hour intervals when available. Fees paid to the dev address are excluded.</p>
+              <p>Test quotes are simulated. Rates change with activity and pool size. Burn APR measures rewards relative to GEM already destroyed. It does not include a return of principal or guarantee recovery.</p>
+            </article>
+            <article id="help-settlement">
+              <h2>08 &nbsp; Verify a round</h2>
+              <p>On Ink, entries close at the block or time limit, whichever comes first. A late signature cannot enter the next round. If the window closes during approval, check the new round before submitting again. Before anyone knows the result, the contract pins a future <a href="https://docs.drand.love/developer/" target="_blank" rel="noopener">drand Quicknet</a> round.</p>
+              <p>Open a round in Explore. Follow its Quicknet number to the public signature, or use Verify to check it against the on-chain verifier and recompute the tile and Motherlode roll. QUOTRON uses its own draw number and a separate calculation.</p>
+              <p>The relay usually submits the proof. Any wallet may submit it and pay gas. After the proof deadline (256 seconds after publication time by default), anyone may void an unresolved round for a full USDC refund. Large rounds settle in batches.</p>
+            </article>
+            <article id="help-help">
+              <h2>09 &nbsp; Troubleshooting</h2>
+              <p>Click the network name in the bottom bar to inspect a single block. Copy report includes the mine address, round, proof timing, pending work and token reserves. It does not include your wallet or RPC URL. You can review the report before sharing it.</p>
+              <details><summary>My wallet approved USDC but the board is empty</summary><p>Approval alone does not put USDC on the board. Check your wallet for a second transaction and verify the round number in Explore before trying again.</p></details>
+              <details><summary>Why is HKT still pending?</summary><p>A swap can wait for a fresh quote or for liquidity. USDC returns and mined GEM can be claimed independently.</p></details>
+              <details><summary>Why is the result delayed?</summary><p>A late beacon, a busy network or a large group of miners can delay settlement. Check the round status on Mine. An expired round must be voided before refunds can be claimed.</p></details>
+            </article>
+            <p id="emailNotices" hidden>Portions © 2025 Reown, Inc. All Rights Reserved<br/>
+              <a href="./licenses.txt" target="_blank" rel="noopener">Licenses and third-party notices ↗</a>
+            </p>
+            <a href="#mine">Back to Mine →</a>
+          </div>
         </div>
       </section>
+    </main>
+    <footer>
+      <button id="healthBtn" aria-haspopup="dialog" title="Open read-only network diagnostics">
+        <img src="./assets/ink-avatar-purple.svg" alt=""/><span id="modeBadge">Offline</span>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 13h5l3-9 4 16 3-10 2 3h3"/></svg>
+      </button><span id="footerNote">Test assets only</span>
+      <div class="quotes" aria-label="Token prices">
+        <a id="hktQuote" href="https://www.hookit.fun/docs" target="_blank" rel="noopener"><img src="./assets/hkt-icon.png" alt=""/>HKT <b id="hktPrice">—</b><small id="hktSource">Ink</small></a>
+        <span id="gemQuote"><img src="./assets/gem-icon.png" alt=""/>GEM <b id="gemPrice">—</b><small>Test USDC</small></span>
+      </div>
+      <span id="archives" hidden>
+        <label for="seasons">Test history</label>
+        <select id="seasons" aria-label="Test season"></select>
+        <button id="maintenance" hidden>Pause</button>
+        <button id="resetSeason" hidden>Reset test</button>
+      </span><a href="#about" class="guideLink">How to play</a>
+    </footer>
+    <dialog id="walletDialog" aria-labelledby="walletTitle">
+      <h2 id="walletTitle">Wallet</h2><p></p>
+      <form method="dialog"><div class="wallets"></div><button value="cancel">Close</button></form>
+    </dialog>
+    <dialog id="topDialog" aria-labelledby="topTitle">
+      <h2 id="topTitle">Top up AutoMiner</h2>
+      <p id="topCost"></p>
+      <form method="dialog">
+        <label for="topRounds">Extra rounds</label>
+        <div class="input"><input id="topRounds" type="number" inputmode="numeric" min="1" max="99" required value="5"/></div>
+        <p id="topPreview" role="status"></p>
+        <div class="actions"><button value="cancel" formnovalidate autofocus>Cancel</button><button id="topConfirm" value="top" class="primary">Top up</button></div>
+      </form>
+    </dialog>
+    <dialog id="maintDialog" aria-labelledby="maintTitle">
+      <h2 id="maintTitle"></h2><p id="maintDetail"></p>
+      <form method="dialog" class="actions"><button value="cancel" autofocus>Cancel</button><button value="confirm" class="primary">Confirm</button></form>
+    </dialog>
+    <dialog id="healthDialog" aria-labelledby="healthTitle">
+      <div class="row"><h2 id="healthTitle">Mine diagnostics</h2><button id="healthClose" aria-label="Close diagnostics">×</button></div>
+      <p id="healthState" role="status"></p>
+      <dl id="healthDetails"></dl>
+      <p class="privacy">Read-only. The report contains public contract data only. No wallet address, RPC URL or signatures.</p>
+      <div class="actions"><button id="healthRefresh">Refresh</button><button id="healthCopy" class="primary" disabled>Copy report</button></div>
+      <textarea id="healthText" aria-label="Public diagnostic report" readonly hidden></textarea>
+    </dialog>
+    <dialog id="burnDialog" aria-labelledby="burnTitle">
+      <h2 id="burnTitle">Burn GEM permanently?</h2>
+      <p id="burnSummary"></p>
+      <p>This action is permanent. Your Burn share stays with this address in this season. Future USDC rewards depend on activity and other burns. Your ordinary stake is unchanged.</p>
+      <label class="ack"><input type="checkbox" id="burnAck"/>I understand that I cannot recover this GEM.</label>
+      <form method="dialog" class="actions"><button value="cancel" autofocus>Cancel</button><button value="burn" class="primary burnAction" id="burnConfirm" disabled>Burn GEM</button></form>
+    </dialog>
+    <aside id="reveal" aria-live="polite" hidden>
+      <div class="burst" aria-hidden="true"></div>
+      <svg class="minerMark" viewBox="0 0 100 100" aria-hidden="true"><use href="#pitMiner"/><use class="tool" href="#axe"/></svg>
+      <div><small id="resultType"></small><strong id="resultValue"></strong><a id="resultLink" href="#explore">View round ↗</a></div>
+      <button id="dismissResult" aria-label="Dismiss result">×</button>
     </aside>
-  </main>
-
-  <footer id="footerNote">Commit-reveal randomness. Local mock chain only. Nothing here is a live Ink deployment.</footer>
-  <script src="./vendor/ethers.umd.min.js"></script>
-  <script type="module" src="./app.js"></script>
-</body>
+    <dialog id="autoDialog" aria-labelledby="autoTitle">
+      <h2 id="autoTitle">Start AutoMiner?</h2>
+      <p id="autoSummary"></p>
+      <p id="autoDetail"></p>
+      <p>The full budget goes into the AutoMiner contract. The first entry is immediate. The keeper enters later rounds without further signatures. Stop to recover any unspent balance.</p>
+      <form method="dialog" class="actions"><button value="cancel">Cancel</button><button value="start" class="primary">Confirm plan</button></form>
+    </dialog>
+    <dialog id="resetDialog" aria-labelledby="resetTitle">
+      <h2 id="resetTitle">Start a fresh test season?</h2>
+      <p>Everyone will switch to a new mine, faucet and test tokens. Balances, Power, prizes and approvals start over. Old positions stay in Test history for claims, unstaking and unused AutoMiner refunds.</p>
+      <p>Finish any active round, draw or swap first. This spends Ink Sepolia test ETH.</p>
+      <form method="dialog" class="actions"><button value="cancel">Cancel</button>
+        <button value="reset" class="primary">Start new season</button></form>
+    </dialog>
+    <p id="toast" role="status" hidden></p>
+    <script src="./vendor/ethers.umd.min.js"></script>
+    <script type="module" src="./app.js?v=9"></script>
+  </body>
 </html>

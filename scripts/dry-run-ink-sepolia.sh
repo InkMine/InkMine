@@ -5,10 +5,13 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 export PATH="$HOME/.foundry/bin:$PATH"
 
-if [[ "${1:-}" == "--broadcast" ]] || [[ "${BROADCAST:-}" == "1" ]]; then
+if [[ $# != 0 ]] || [[ "${BROADCAST:-}" == "1" ]]; then
   echo "Refusing to broadcast. Ink Sepolia deployment needs explicit user approval."
   exit 1
 fi
+
+export INK_SEPOLIA_DRY_RUN=true
+export INK_SEPOLIA_BROADCAST_APPROVED=false
 
 if ! command -v forge >/dev/null; then
   echo "forge not found. Install Foundry first."
@@ -25,7 +28,6 @@ if [[ "$RPC_URL" == "http://127.0.0.1:8545" || "$RPC_URL" == "http://localhost:8
     echo "Local dry-run needs Anvil on chain 31337. Start it with npm run dev, or set INK_SEPOLIA_DRY_RUN_RPC_URL."
     exit 1
   fi
-  export INK_SEPOLIA_DRY_RUN=true
   # Public Foundry/Anvil account 0, local simulation only.
   if [[ -z "${PRIVATE_KEY:-}" ]]; then
     PRIVATE_KEY="$(cast wallet private-key --mnemonic 'test test test test test test test test test test test junk' --mnemonic-index 0)"
@@ -40,16 +42,15 @@ else
     echo "RPC chain id is '${CHAIN_ID:-unknown}', expected Ink Sepolia 763373. Refusing to continue."
     exit 1
   fi
-  export INK_SEPOLIA_DRY_RUN=false
   if [[ -z "${PRIVATE_KEY:-}" ]]; then
     echo "No PRIVATE_KEY set. Using a dummy key for simulation only. Nothing will be broadcast."
     export PRIVATE_KEY=1
   fi
 fi
 
-echo "Dry-running DeployInkSepolia against $RPC_URL (chain ${CHAIN_ID}). No transactions will be broadcast."
-forge script script/DeployInkSepolia.s.sol:DeployInkSepolia --rpc-url "$RPC_URL"
+echo "Dry-running DeployInkSepoliaV5 on chain ${CHAIN_ID}. No transactions will be broadcast."
+forge script script/DeployInkSepoliaV5.s.sol:DeployInkSepoliaV5 --rpc-url "$RPC_URL"
 
 echo
-echo "Wrote frontend/deployments/ink-sepolia.plan.json from the simulation."
+echo "Wrote frontend/deployments/ink-sepolia-v5.simulation.json from the simulation."
 echo "This is not a live deployment. A later approved broadcast also needs INK_SEPOLIA_BROADCAST_APPROVED=true."

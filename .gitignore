@@ -24,3 +24,10 @@ frontend/deployments/ink-sepolia.plan.json
 dist/
 dist-sepolia/
 .anvil/
+
+# Local keeper process locks
+.keeper/
+frontend/deployments/ink-sepolia-v2*.json
+frontend/deployments/ink-sepolia-v3*.json
+frontend/deployments/ink-sepolia-v4*.json
+frontend/deployments/ink-sepolia-v5*.json

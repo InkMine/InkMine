@@ -1,0 +1,62 @@
+/* Leave the fixed navigation and footer their measured space. The form stays
+   in normal flow so longer balances and validation messages can still wrap. */
+@media (min-width:871px) {
+  [data-page="stake"].sub {
+    --stake-gap: clamp(7px, 3svh - 14.6px, 15px);
+    --row-pad: clamp(4px, 2.2svh - 11.85px, 10px);
+    margin-block: clamp(0px, 5svh - 40px, 16px) 0;
+  }
+  .stake-head .forgeArt { height: clamp(56px, 15svh - 52px, 96px); width: auto; }
+  .stake-head h1 { font-size: clamp(27px, 4svh, 34px); line-height: 1.15; }
+  .stake-head p { font-size: 14px; line-height: 1.4; }
+  [data-page="stake"] .rate-pair, .duo.stake-panels { margin-block: var(--stake-gap) 0; }
+  .stake-panels .panel {
+    padding: clamp(12px, 5svh - 24px, 23px) clamp(18px, 2vw, 25px);
+    min-width: 0;
+  }
+  .stake-panels .stake-switch button { padding-block: calc(var(--row-pad) + 1px); }
+  .stake-panels #stakeTerms {
+    line-height: 1.35;
+    min-height: 0;
+    margin: var(--stake-gap) 0;
+    text-wrap: balance;
+  }
+  .stake-panels .row { padding-block: var(--row-pad); }
+  .stake-panels .input { margin-top: var(--row-pad); }
+  .stake-panels .input input { padding-block: calc(var(--row-pad) + 1px); }
+  .stake-panels .primary, .stake-panels .actions button {
+    min-height: clamp(38px, 5.25svh, 44px);
+    padding-block: 7px;
+  }
+  .stake-panels .actions, .stake-panels #reviewBurn { margin-top: var(--row-pad); }
+  .stake-panels #unstakeAll { padding: 5px 4px 0; min-height: 24px; }
+  .stake-panels #stakeHint { margin-bottom: var(--row-pad); }
+  .stake-panels .yield { display: flex; flex-direction: column; }
+  .stake-panels .yield h2 { margin-bottom: 0; }
+  .stake-panels .yield img { width: 29px; height: 29px; }
+  .stake-panels #stakeYield {
+    font-size: clamp(26px, 3.7svh, 32px);
+    margin-block: var(--stake-gap);
+  }
+  .stake-panels #claimYield { margin-block: 0 calc(var(--stake-gap) + 5px); }
+  .stake-panels .yield .row { flex: 1; }
+  [data-page="stake"].sub > p {
+    margin-top: var(--stake-gap);
+    font-size: 13px;
+    line-height: 1.45;
+  }
+  [data-page="stake"].sub > p a { white-space: nowrap; }
+}
+
+@media (min-width:871px) and (max-height:800px) {
+  .rate-pair .apr-content { min-height: 62px; padding-block: 6px; }
+  .rate-pair .apr-chart .apr-number { font-size: 23px; line-height: 26px; }
+  .rate-pair .apr-plot { height: 25px; }
+}
+
+@media (max-width:870px) {
+  [data-page="stake"].sub { margin-block: 14px; }
+  .stake-panels .panel { min-width: 0; }
+  .stake-panels #stakeYield { overflow-wrap: anywhere; }
+  .stake-panels .yield .row { flex-wrap: wrap; }
+}
