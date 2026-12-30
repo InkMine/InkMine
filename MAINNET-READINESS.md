@@ -33,10 +33,18 @@ Use the [GEM/HKT test](test/HktRoute.t.sol) for this release. A single market ta
 
 | Fork block | HKT deposited | Initial USDC equivalent per GEM | QUOTRON to PrizeVault | GEM to sink |
 |---:|---:|---:|---:|---:|
-| 65,079,056 | 14,204.864484 | 4.015052 | 0.000066557648150870 | 0.222367238398183821 |
-| 65,129,447 | 15,265.278578 | 4.000192 | 0.000057666745267264 | 0.223194135793784974 |
+| 65,079,056 | 14,204.864484 | 4.015052 | 0.000068074333180140 | 0.222367913889045889 |
+| 65,129,447 | 15,265.278578 | 4.000192 | 0.000059465810381072 | 0.223194619520584226 |
 
-Each row models an independent local issuance, a dedicated owner EOA, a paused mine with 90,000 GEM funded, a 25 USDC round across all tiles, and settlement. The 24 USDC on losing tiles generates four swap budgets. The miner and Motherlode HKT routes use 0.24 and 0.12 USDC respectively. Buyback uses 0.96 USDC via HKT into GEM for the sink. Prize funding uses 0.24 USDC via HKT and native ETH into QUOTRON for PrizeVault. This last step needs no ETH deposit from the player. Network transactions still require gas. Either the GEM or QUOTRON leg can defer while the other succeeds. The tests check exact receipts, remaining liabilities, independent retry and zero repeat spending.
+Each row models an independent local issuance, a dedicated owner EOA, a paused mine with 90,000 GEM funded, a 25 USDC round across all tiles, and settlement. The 24 USDC on losing tiles generates four swap budgets. The miner and Motherlode HKT routes use 0.24 and 0.12 USDC respectively. Buyback uses 0.96 USDC via HKT into GEM for the sink. Prize funding uses 0.24 USDC via the USDC/native ETH pool into QUOTRON on Calamari for PrizeVault. This last step needs no ETH deposit from the player. Network transactions still require gas. Either the GEM or QUOTRON leg can defer while the other succeeds. The tests check exact receipts, remaining liabilities, independent retry and zero repeat spending.
+
+A separate test spends only the prize budget and checks that the USDC/native ETH pool moves while USDC/HKT and native ETH/HKT stay unchanged. An earlier three-hop path bought 0.000066557648150870 and 0.000057666745267264 QUOTRON respectively at these blocks. These two observations cannot predict later execution.
+
+### Who receives each fee
+
+The [Factory V3 documentation](https://www.hookit.fun/docs) ties creator credit to the launch sender. The two issuer cases in [HktRoute](test/HktRoute.t.sol) verify the token creator and the HKT credit emitted by FeeEscrow. At 65,129,447 the example buyback credited 3.113156894832112673 HKT to the issuer in both cases. The mine's separate 0.25 USDC protocol fee was claimed by Dev in both cases.
+
+To route both revenue streams to Dev, review [Dev as issuer](PREPARE-HKT.md) and allocate the 90,000 GEM reserve to Deployer. In that case Dev approves the limited HKT amount, launches and clears the allowance using its own wallet. Deployer funds deployment gas, verifies the reserve and follows the [offline plan](PLAN-INK.md). Confirm issuer choice, custody and backup before funding. A Deployer-issued token credits the creator share to Deployer even when the game points to Dev.
 
 The pool is simulated. Recheck the factory configuration, real GEM/HKT pool key, HKT value, minimum net outputs, creator routing and launch funding before issuing. The tests do not approve a production deployment.
 
@@ -135,7 +143,7 @@ The figures below describe the original rehearsal at Ink block **65,079,056**. T
 - Both ETH and HKT market fixtures call Hookit's deployed Open V3 factory, with a 100% single market, tick spacing 60, factory default hook, no dev buy, no additional opening tax, no quote seed and default FDV. These are rehearsal parameters. Reconfirm every one before signing.
 - The test uses 1,000,000 GEM, 18 decimals, a 900,000 reserve and a 100,000 pool budget. It reconciles issuance, pool deposits, the factory rounding burn and the exact reserve transfer to the mine. The ETH fixture burned 16 base units, the HKT fixture zero. The allocation address is temporary in the test. Establish a reviewed custody or atomic funding plan before issuance.
 - A 25 USDC round exercises all 25 tiles, a real Quicknet proof, winner and loser accounting, pending buys, USDC refund and HKT claim. The 24 USDC on losing tiles allocates 0.96 USDC to buyback, 0.96 USDC to BurnPool and 0.12 USDC to ordinary Stake. The fixture burns GEM claimed by the winner, checks the supply reduction and claims the released Burn USDC after 24 hours. The ordinary Stake allocation stays held. Another test checks two half-QUOTRON deposits followed by payment of one whole token from the vault. Test actors receive simulated balances on the local fork.
-- The adapter accepts only USDC from its one bound mine. It uses fixed Uniswap v4 USDC/HKT and HKT/native pools. GEM uses the selected Open pool. QUOTRON uses native ETH on Calamari. Each hop requires full input consumption. The existing mine independently verifies final receipt and exact USDC spend. The adapter rejects unbound calls and arbitrary callbacks. Its creator must bind it once to the intended mine.
+- The adapter accepts only USDC from its one bound mine. The HKT route starts with Uniswap v4 USDC/HKT. Only the older ETH/GEM variant continues through HKT/native. GEM uses the selected Open pool. The current QUOTRON route goes directly through USDC/native ETH and then Calamari. Each hop requires full input consumption. The existing mine independently verifies final receipt and exact USDC spend. The adapter rejects unbound calls and arbitrary callbacks. Its creator must bind it once to the intended mine.
 - The 500,000 gas limit deferred the real multi-hop route. The candidate uses a finite 1,500,000 **per buy**. A complete batch costs more. During the ETH rehearsal one buy remained pending until the next attempt 30 seconds later. The HKT rehearsal completed in one call. Preserve deferred buys and independent settlement. Measure both paths again with fresh liquidity and cold transactions.
 
 ### Historical fee and launch settings

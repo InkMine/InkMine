@@ -53,3 +53,33 @@ node ops/windows-probe.mjs report 192.0.2.1 22
 ```
 
 首轮安装后核对定时器为 active。24 小时前出现 partial 属于样本不足。此服务不执行真实交易。
+
+### Windows 提示 255 时如何判断
+
+程序先执行 [OpenSSH 的 `ssh -G`](https://man.openbsd.org/ssh.1#G) 在本机检查配置。自检通过后才连接服务器。旧版启动器遗漏了 [Windows OpenSSH 使用的 `ProgramData`](https://learn.microsoft.com/en-us/windows-server/administration/openssh/openssh-server-configuration)。在 Windows OpenSSH 9.5p2 上可以复现连 `ssh -V` 都无输出并返回 255 的情况。新版保留该变量并让 OpenSSH 直接使用当前终端。
+
+- 若提示「本机 OpenSSH 自检失败」，先在普通 PowerShell 中执行 `ssh -V`、`$env:ProgramData`，检查 OpenSSH 客户端和系统环境。
+- 若自检通过后出现连接超时，请核对面板中的 IP、SSH 端口及实例状态。若显示 `Permission denied`，请核对面板设置的账户和登录方式。指纹不符时停止连接，向服务商核实。
+- 255 本身不能证明密码输入错误。不要在聊天中提供密码、私钥或完整日志。
+
+## 可选的只读报告授权
+
+运维人员可单独启用 [OpenSSH 固定命令及 restrict 限制](https://man.openbsd.org/sshd.8#AUTHORIZED_KEYS_FILE_FORMAT)。前提是本机已验证主机密钥，探针正在运行。以下示例中的地址与端口需要换成本机已经确认的服务器。只生成一把专用密钥，已有时跳过生成步骤，不得覆盖已有密钥。
+
+```powershell
+New-Item -ItemType Directory -Force "$HOME/.inkmine/ops" | Out-Null
+ssh-keygen -t ed25519 -f "$HOME/.inkmine/ops/inkmine-report" -C inkmine-report-only
+node ops/viewer.mjs grant 192.0.2.1 22
+node ops/viewer.mjs read 192.0.2.1 22
+```
+
+`grant` 需要本机交互式授权，只发送公钥与安装脚本。登录账户 `inkmine-report` 只允许请求 `report`，没有日志组权限，不能修改授权文件。独立服务 `inkmine-publish` 每五分钟在计划采样后一分钟生成最近 24 小时的 JSON 摘要。检查摘要时间和缺失窗口，SSH 退出码 0 仅代表成功读取文件。摘要可用性不决定探针是否继续工作。
+
+`read` 使用固定身份、已知主机、批处理模式，不调用代理或提示口令。无人值守读取需由本机权限妥善保护专用密钥。需要口令保护时可另用交互式 OpenSSH 客户端读取。禁止把这把密钥加入 root 或其他账号。更换公钥前先在服务器管理终端撤销旧授权。
+
+```sh
+sudo rm -f /var/lib/inkmine-report/.ssh/authorized_keys
+sudo systemctl disable --now inkmine-summary.timer
+```
+
+撤销后原采样定时器继续运行。变更服务、安装 Keeper 或调整访问权限仍须另行授权。

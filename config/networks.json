@@ -52,7 +52,7 @@
     "routes": {
       "miningAndMotherlode": ["USDC", "HKT"],
       "buyback": ["USDC", "HKT", "GEM"],
-      "prizeVault": ["USDC", "HKT", "ETH", "QUOTRON"]
+      "prizeVault": ["USDC", "ETH", "QUOTRON"]
     },
     "quotron": "0xfe858a0Dd13DB45Cc11E89902B44e139865e2012",
     "quotronName": "QUOTRONS",

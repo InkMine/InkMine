@@ -14,7 +14,7 @@ const template = [
   "# InkMine 57073 | PUBLIC ADDRESSES ONLY. No private keys, passwords or seed phrases.",
   "# 只填 0x 开头的 42 位公开地址。不要写私钥、助记词或解锁密码。",
   "# Deployer 发行部署 / Owner 单签管理 / Dev 收款 / Keeper 报价",
-  "# 可留空，已导入的角色会从本机加密钱包读取公开地址。Dev 只填地址。",
+  "# 请填写全部角色的公开地址。部分 Foundry 加密钱包不会保存公开地址。Dev 只填地址。",
   "INK_CHAIN_ID=57073",
   ...Object.keys(roles).map(role=>envKey(role)+"="), ""
 ].join("\n");
@@ -40,7 +40,7 @@ function publicAddress(input,role) {
   catch { throw Error("Invalid address checksum for "+role); }
 }
 
-export function localRoles(dir=home) {
+export function accountInventory(dir=home) {
   regular(dir,true);
   regular(envName(dir));
   regular(keyDir(dir),true);
@@ -54,25 +54,46 @@ export function localRoles(dir=home) {
     fields.set(k,line.slice(i+1).trim());
   }
   if (fields.get("INK_CHAIN_ID")!=="57073") throw Error("Expected Ink chain 57073");
-  const result={};
+  const result={}, files={};
   for (const [role,field] of Object.entries(roles)) {
     const input=fields.get(envKey(role));
     let address=input ? publicAddress(input,role) : null;
     const path=join(keyDir(dir),"inkmine-"+role);
+    files[role]=role==="dev" ? "receiving address" : "no local keystore";
     if (role!=="dev" && existsSync(path)) {
       regular(path);
       let file;
       try {file=JSON.parse(readFileSync(path,"utf8"));} catch {throw Error("Invalid encrypted account for "+role);}
-      if (file?.version!==3 || !(file.crypto || file.Crypto)?.ciphertext || typeof file.address!=="string") {
-        throw Error("Expected a Foundry encrypted account with public address for "+role);
+      const c=file?.crypto ?? file?.Crypto;
+      if (file?.version!==3 || typeof c?.ciphertext!=="string" || !/^[0-9a-f]{64}$/i.test(c.ciphertext)
+          || !/^[0-9a-f]{64}$/i.test(c.mac ?? "") || !c.cipher || !c.kdf || !c.kdfparams || !c.cipherparams) {
+        throw Error("Invalid encrypted V3 account for "+role);
       }
-      const keyAddress=publicAddress("0x"+file.address.replace(/^0x/,""),role);
-      if (address && address!==keyAddress) throw Error("Address and account disagree for "+role);
-      address=keyAddress;
+      // cast wallet import can omit address. An address supplied in the manifest
+      // is a target for comparison, never evidence of control of this file.
+      files[role]="encrypted, address not embedded";
+      if (file.address!=null && file.address!=="") {
+        if (typeof file.address!=="string") throw Error("Invalid account metadata for "+role);
+        const keyAddress=publicAddress("0x"+file.address.replace(/^0x/,""),role);
+        if (address && address!==keyAddress) throw Error("Address and account disagree for "+role);
+        address=keyAddress;
+        files[role]="encrypted, address metadata only";
+      }
     }
     result[field]=address;
   }
-  return result;
+  return {addresses:result,files};
+}
+
+export function localRoles(dir=home) {
+  return accountInventory(dir).addresses;
+}
+
+export function verifyUnlockedAddress(expected,output) {
+  const derived=publicAddress(String(output).trim(),"unlocked wallet");
+  if (!expected) throw Error("请先在地址文件中填写此角色的公开地址。");
+  if (publicAddress(expected,"configured wallet")!==derived) throw Error("解锁后的钱包与配置地址不符，请暂停使用并检查钱包角色。");
+  return derived;
 }
 
 if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
@@ -82,9 +103,9 @@ if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
     else if (args.length) throw Error("Usage: node scripts/ink-accounts.mjs [--init]");
     const {inspectDraft}=await import("./check-ink.mjs");
     const cfg=JSON.parse(readFileSync(new URL("../config/gem-draft.json",import.meta.url),"utf8"));
-    const local=localRoles();
+    const {addresses:local,files}=accountInventory();
     inspectDraft({...cfg,...local});
-    for(const [role,field] of Object.entries(roles)) console.log(role,local[field]??"not configured");
+    for(const [role,field] of Object.entries(roles)) console.log(role,local[field]??"not configured",files[role]);
     console.log("Address check only. Signing and broadcasting are disabled.");
   } catch(error) {
     console.error(error.message);

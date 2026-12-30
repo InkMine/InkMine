@@ -4,7 +4,7 @@ import {mkdtempSync,readFileSync,writeFileSync,rmSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {gunzipSync} from "node:zlib";
-import {initAccounts,localRoles} from "../scripts/ink-accounts.mjs";
+import {initAccounts,localRoles,accountInventory,verifyUnlockedAddress} from "../scripts/ink-accounts.mjs";
 import {files,remoteCommand,sshArgs} from "../ops/windows-probe.mjs";
 
 function fixture(t) {
@@ -40,10 +40,34 @@ test("unrecognized fields, raw secrets, wrong chain and duplicate entries never 
   }
 });
 
+const envelope={version:3,crypto:{ciphertext:"ab".repeat(32),mac:"cd".repeat(32),
+  kdf:"scrypt",cipher:"aes-128-ctr",kdfparams:{},cipherparams:{}}};
+
+test("Foundry V3 files without address stay unverified and do not block other roles",t=>{
+  const {dir,env}=fixture(t);
+  const path=join(dir,"keystores","inkmine-deployer");
+  writeFileSync(path,JSON.stringify(envelope));
+  assert.equal(localRoles(dir).launcher,null);
+  const owner="0x"+"4".repeat(40), launcher="0x"+"2".repeat(40);
+  writeFileSync(env,readFileSync(env,"utf8").replace("INK_OWNER_ADDRESS=","INK_OWNER_ADDRESS="+owner)
+    .replace("INK_DEPLOYER_ADDRESS=","INK_DEPLOYER_ADDRESS="+launcher));
+  const {files,addresses}=accountInventory(dir);
+  assert.match(files.deployer,/not embedded/);
+  assert.equal(files.owner,"no local keystore");
+  assert.equal(addresses.launcher,launcher);
+  assert.equal(addresses.owner,owner);
+  assert.equal(verifyUnlockedAddress(launcher,launcher+"\r\n"),launcher);
+  assert.throws(()=>verifyUnlockedAddress(launcher,owner));
+  assert.throws(()=>verifyUnlockedAddress(launcher,launcher+"\n"+owner));
+  assert.throws(()=>verifyUnlockedAddress(null,owner));
+  writeFileSync(path,JSON.stringify({version:3,crypto:{ciphertext:"bad"}}));
+  assert.throws(()=>localRoles(dir),/Invalid encrypted/);
+});
+
 test("local metadata supplies the address, conflicting declarations stop the check",t=>{
   const {dir,env}=fixture(t);
   writeFileSync(join(dir,"keystores","inkmine-deployer"),JSON.stringify({
-    version:3,address:"1".repeat(40),crypto:{ciphertext:"stub"}
+    ...envelope,address:"1".repeat(40)
   }));
   assert.equal(localRoles(dir).launcher,"0x"+"1".repeat(40));
   writeFileSync(env,readFileSync(env,"utf8").replace("INK_DEPLOYER_ADDRESS=","INK_DEPLOYER_ADDRESS=0x"+"3".repeat(40)));

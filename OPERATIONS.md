@@ -10,9 +10,9 @@
 
 | 角色 | 合约权限及核对方法 |
 |---|---|
-| 发行部署钱包 | 负责 Hookit 发行、LP 与储备去向核对、部署和绑定。[PrizeVault](src/PrizeVault.sol) 的 `deployer` 调用 `setMine`，候选 [InkV4Adapter](src/candidate/InkV4Adapter.sol) 的直接创建者调用 `bind`。有效绑定只能做一次，先核实链、目标地址和代码。 |
+| 部署钱包 Deployer | 接收 90,000 GEM 储备，负责 LP 与储备去向核对、部署和绑定。[PrizeVault](src/PrizeVault.sol) 的 `deployer` 调用 `setMine`，候选 [InkV4Adapter](src/candidate/InkV4Adapter.sol) 的直接创建者调用 `bind`。有效绑定只能做一次，先核实链、目标地址和代码。 |
 | 单签管理钱包 `owner()` | 可调用 `setPaused`、`setKeeper`、`setProtocolFeeRecipient`、`setSwapAdapter`、`activateSwapAdapter` 和 `retire`。合约未提供任意提取玩家资产的管理入口。 |
-| 费用金库 `protocolFeeRecipient()` | 只有该地址能调用 `claimProtocolFees()` 领取累计协议 USDC。当前 V5 在最后一名未精炼持有人领取时，将相应 GEM 手续费直接付到该地址。另行核对 Hookit 的 creator 分成是否付到预期 dev 地址，矿场的收款配置不会改变 Hookit 路由。 |
+| 费用金库 `protocolFeeRecipient()` | 只有该地址能调用 `claimProtocolFees()` 领取累计协议 USDC。当前 V5 在最后一名未精炼持有人领取时，将相应 GEM 手续费直接付到该地址。若 Hookit 创作者分成也归 Dev，需要 Dev 自行发币，单独准备 HKT 和 ETH。矿场收款设置无法改变工厂的分成。 |
 | 热钱包 `keeper()` | 专属权限是给 HKT、QUOTRON 和 GEM 设置 `setSwapBounds` 最低净产出及有效期。只保留有预算上限的 Gas 用 ETH，无需保管玩家 USDC、挖矿储备或 LP。报价权限影响兑换损失，必须单独监控。 |
 
 公共中继无需额外的合约角色。任何人都可自付 Gas 提交证明、处理过期作废，或调用 `processSettlement()`、`executeBuys()` 和 AutoMiner 的 `run`。备用中继可使用独立地址，但不能代替指定 Keeper 更新报价。只读监控无需钱包。
@@ -33,9 +33,12 @@ npm run check:ink -- --accounts
 ```
 
 - 地址文件在 `~/.inkmine/mainnet/.env`。只填 `INK_DEPLOYER_ADDRESS`、`INK_OWNER_ADDRESS`、`INK_DEV_ADDRESS`、`INK_KEEPER_ADDRESS` 四个公开地址。固定 `INK_CHAIN_ID=57073`。不使用仓库里的测试网环境文件。未知字段、重复字段、校验和错误、地址冲突和已披露的测试地址都会导致检查失败。
-- 自托管钱包可以全程只配置地址。Owner 建议由单签硬件钱包保管，Dev 仅提供收款地址。需要本地软件签名时，在独立终端使用 [Foundry 加密钱包](https://www.getfoundry.sh/best-practices)。例如在初始化后执行 `cast wallet import inkmine-deployer --keystore-dir "$HOME/.inkmine/mainnet/keystores" --interactive`。仅在 Foundry 隐藏输入框中键入私钥及强口令，分开离线备份，别把它们写进环境文件或聊天记录。
-- Windows x64 可在 `~/.inkmine/bin/cast-1.7.1.exe` 准备官方 `@foundry-rs/cast-win32-amd64@1.7.1` 的二进制，运行 `node scripts/setup-ink-wallets.mjs`。该菜单校验文件摘要后直接启动本机 Foundry，不接受命令行私钥。支持的加密钱包名称是 `inkmine-deployer`、`inkmine-owner` 和 `inkmine-keeper`。文件存在时必须与对应的已填地址一致。Keystore 的公开地址只用于预检，实际签署前仍须核对解锁后的地址。
+- 自托管钱包可以全程只配置地址。Owner 建议由单签硬件钱包保管，Dev 在此配置中只提供公开地址。如选 Dev 发币，由其使用自己的钱包在本机核对、授权和签名。需要本地软件签名时，在独立终端使用 [Foundry 加密钱包](https://www.getfoundry.sh/best-practices)。例如在初始化后执行 `cast wallet import inkmine-deployer --keystore-dir "$HOME/.inkmine/mainnet/keystores" --interactive`。仅在 Foundry 隐藏输入框中键入私钥及强口令，分开离线备份，别把它们写进环境文件或聊天记录。
+- Windows x64 可在 `~/.inkmine/bin/cast-1.7.1.exe` 准备官方 `@foundry-rs/cast-win32-amd64@1.7.1` 的二进制，运行 `node scripts/setup-ink-wallets.mjs`。该菜单校验文件摘要后直接启动本机 Foundry，不接受命令行私钥。支持的加密钱包名称是 `inkmine-deployer`、`inkmine-owner` 和 `inkmine-keeper`。部分 Foundry 加密文件不含地址。文件存在仅能证明已导入，菜单 5、6、7 可在本机解锁并核对对应地址，不签署消息。
 - 本地配置工具不签名、不广播。部署时由 Deployer 核对交易后在本机解锁签名。核验合约和储备后由 Owner 另行授权开矿。没有常驻进程需要部署、Owner 或 Dev 私钥。自动 Keeper 的限额签名器、独立报价和报警需另外部署。不要把本地账户目录复制到服务器。
+
+- `npm run funding:ink -- --accounts` 将四个公开地址提供给两个 Ink 公共 RPC。脚本在同一高度检查区块、ETH、HKT 余额及对 Open V3 工厂的 HKT 授权，仅输出是否有余额、是否能覆盖示例金额及授权是否为零。结果不含估算 Gas。若任一节点超时、数据有分歧或区块过旧，暂停核对。
+- 请按[发行预演](PREPARE-HKT.md)、[部署核对](PLAN-INK.md)、[按金额报价](KEEPER-QUOTES.md)、[调度演练](KEEPER-REHEARSAL.md)和[前端预览](INK-PREVIEW.md)分阶段复核。定时采样的主机可以单独[授权固定的报告命令](ops/README.md)，后续管理仍由管理员在本机确认。
 
 ## 2. VPS 选型与区域验证
 
@@ -96,7 +99,7 @@ node scripts/probe-ink.mjs --samples 289 --interval 300 > ink-probe-sg.json
 
 1. **冻结版本与责任人。** 锁定源码、编译器、优化设置、依赖和 ABI。核对单签管理权限及备份、收款人、独立 Keeper、应急中继和费用预算。用 [发行草稿](config/gem-draft.json) 和 [主网检查说明](MAINNET-READINESS.md) 核对发行与六档排放方案。当前测试矿场的 900,000 GEM 储备不能用来验证拟议的 90,000 GEM 生产储备。
 2. **确认发行和池。** 新提案为 100,000 GEM，其中 10,000 用于初始 LP，90,000 用于挖矿。4 USDC 是目标价。先核实 Hookit 交易对、费率、池 ID、tick spacing、实际深度、储备托管和 dev 收款。验证 GEM 支持 `burn(amount)` 且总供应量相应减少。主网 BurnPool 没有测试代币的转账兼容模式。
-3. **准备奖池和兑换器。** 核对主网固定的 USDC、HKT、QUOTRON 地址、精度及代码。先准备 PrizeVault 和与最终 GEM 池匹配的候选适配器。本次选 GEM/HKT。按未中奖格投入计，4% 通过 USDC → HKT → GEM 回购并发送至销毁地址，1% 通过 USDC → HKT → ETH → QUOTRON 直接进入 PrizeVault。另有 1% 和 0.5% 分别买入矿工和 Motherlode 的 HKT。报价必须按未完成的实际金额计算。预演 HKT、QUOTRON、GEM 三条路线，验证净到账、滑点和失败后预算保留。适配器具备候选路线不代表已经有生产报价服务。
+3. **准备奖池和兑换器。** 核对主网固定的 USDC、HKT、QUOTRON 地址、精度及代码。先准备 PrizeVault 和与最终 GEM 池匹配的候选适配器。本次选 GEM/HKT。按未中奖格投入计，4% 通过 USDC → HKT → GEM 回购并发送至销毁地址，1% 通过 USDC → 原生 ETH → QUOTRON 直接进入 PrizeVault。另有 1% 和 0.5% 分别买入矿工和 Motherlode 的 HKT。报价必须按未完成的实际金额计算。预演 HKT、QUOTRON、GEM 三条路线，验证净到账、滑点和失败后预算保留。适配器具备候选路线不代表已经有生产报价服务。
 4. **检查暂停状态的矿场候选。** `InkMainnetMine` 继承基础矿场。核实构造参数 `gem`、`vault`、`adapter`、`governance`、`treasury`、`relayer`、`minimumPerTile`，其中每格最低额必须大于零，按 USDC 最小单位计。检查 `paused()==true` 和 `owner()==governance`。基础矿场与测试部署并不提供同样的默认暂停保证。核对矿场自行创建的 AutoMiner、BurnPool 和 Quicknet 验证器。
 5. **完成绑定与储备核验。** 分别核对 `PrizeVault.mine()`、适配器 `mine()`、`AutoMiner.mine()` 和 `BurnPool.mine()` 都指向同一目标。禁止在绑定或治理路径不明时注资。候选方案要求首次开矿前至少入账 90,000 GEM，六档累计释放上限同为 90,000 GEM。必要时通过 `syncRewards()` 同步，再对账 `rewardPool()`、已释放量、奖励负债和独立池余额。验证储备不足时无法开矿，额外转入也不突破累计上限。
 6. **先旁路监控，再决定开放。** 只读运行生产候选服务，演练报价偏离、断网、换机、暂停、过期退款和恢复。独立审查及发行、资金操作、公开入口切换均获明确批准后，治理方才能考虑解除暂停。公开入口绑定最终地址并保留旧测试赛季的领取入口。
