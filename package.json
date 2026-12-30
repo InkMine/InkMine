@@ -5,7 +5,10 @@
   "scripts": {
     "build": "forge build",
     "test": "forge test",
-    "test:js": "node --test test/runtime.test.mjs test/ledger.test.mjs test/readiness.test.mjs test/diagnostics.test.mjs test/apr.test.mjs test/sepolia.test.mjs test/explore.test.mjs test/keeper.test.mjs test/v5.test.mjs test/email.test.mjs",
+    "test:js": "node --test test/runtime.test.mjs test/ledger.test.mjs test/readiness.test.mjs test/diagnostics.test.mjs test/apr.test.mjs test/sepolia.test.mjs test/explore.test.mjs test/keeper.test.mjs test/v5.test.mjs test/email.test.mjs test/licenses.test.mjs test/probe.test.mjs test/claim.test.mjs test/refine.test.mjs",
+    "test:usdt-fork": "forge test --match-contract UsdtRouteTest --isolate --fork-url https://rpc-gel.inkonchain.com --fork-block-number 65129447 -vv",
+    "probe:ink": "node scripts/probe-ink.mjs",
+    "check:draft": "node scripts/check-ink.mjs --draft",
     "setup:email": "npm --prefix web-auth ci --ignore-scripts --no-audit --no-fund",
     "test:ink-fork": "forge test --match-test testFork_ --isolate --fork-url https://rpc-qnd.inkonchain.com --fork-block-number 65079056 -vv",
     "check:ink": "node scripts/check-ink.mjs",

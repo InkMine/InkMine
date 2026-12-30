@@ -28,6 +28,28 @@
 .wallets .emailLogin {background:#d6b8ff;color:#221134;font-weight:700;border-color:#ecd9ff}
 .wallets .emailLogin:hover {background:#e6d4ff}
 #topDialog .input {margin:10px 0}
+.mine-layout .rewards .row {padding:6px 0;line-height:1.35}
+.mine-layout .rewards img {width:21px;height:21px;flex:none}
+.rewards .row > span {flex:none}
+.rewards .row b {font:550 13px/1.35 var(--mono);letter-spacing:-.025em}
+.gemBreakdown .row > span {color:#d4cae4}
+.mine-layout .gemBreakdown #refinedRow {border:0;padding-top:0}
+#refinedRow > span {position:relative}
+#refinedRow > span:after {content:"";position:absolute;left:13px;top:-1px;width:9px;height:9px;background:#a0ffdf;clip-path:polygon(50% 0,64% 36%,100% 50%,64% 64%,50% 100%,36% 64%,0 50%,36% 36%)}
+.mine-layout .gemBreakdown .gemFee {font-size:12px;border:0;padding:1px 0 6px 29px}
+.gemBreakdown .gemFee :is(span,b) {color:#bcb1ce;font-size:12px}
+.mine-layout .gemBreakdown .gemNet {padding:7px 0 3px;border-top:1px dashed #493b57}
+.gemBreakdown .gemNet :is(span,b) {color:#91e5c9;font-weight:600}
+.gemBreakdown .gemNet b {font-size:15px}
+.rewards #claim {margin-top:5px}
+.mine-layout .rewards .gemTerms {margin-top:8px;line-height:1.45}
+.gemTerms a {white-space:nowrap}
+#help-refining > p {margin-top:12px}
+@media(max-width:360px){
+  .mine-layout .panel.rewards {padding:15px}
+  .rewards .row > span,.rewards .row b {font-size:12px}
+  .gemBreakdown .gemNet b {font-size:14px}
+}
 #lodeReel {margin:15px 18px 5px;display:flex;align-items:center;justify-content:space-between;gap:9px;padding:12px 16px;border-radius:14px;border:1px solid #503866;background:radial-gradient(ellipse at center,#362253,#191325 76%)}
 .reelInfo strong,.rollActions {display:flex;align-items:center;gap:7px}
 .reelInfo strong {font-weight:600}

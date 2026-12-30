@@ -505,9 +505,10 @@ contract InkGridMineTest is Test {
         assertEq(token.balanceOf(alice), aliceGemBefore + aliceU - fee);
         uint256 bobGross = bobBefore + fee;
         assertEq(mine.unrefinedOf(bob), bobGross);
+        assertEq(mine.unrefinedPrincipal(bob), bobBefore);
         assertEq(mine.totalRefineFeesGem(), fee);
         assertEq(token.balanceOf(admin), 0);
-        uint256 devFee = bobGross / 10;
+        uint256 devFee = bobBefore / 10;
         uint256 bobWallet = token.balanceOf(bob);
         vm.expectEmit(true, false, false, true, address(mine));
         emit InkGridMine.RefineFeePaid(admin, devFee);
@@ -520,6 +521,97 @@ contract InkGridMineTest is Test {
         assertEq(mine.totalRefineFeesGem(), fee);
         assertEq(mine.totalUnrefined(), 0);
         assertEq(mine.totalUnrefinedShares(), 0);
+    }
+
+    function test_refinedDistributionsStayExemptAcrossSuccessiveClaims() public {
+        MineHarness h = MineHarness(payable(address(mine)));
+        h.creditForTest(alice, 10 ether);
+        h.creditForTest(bob, 10 ether);
+        h.creditForTest(carol, 10 ether);
+        uint256 bobBefore = token.balanceOf(bob);
+        uint256 carolBefore = token.balanceOf(carol);
+        vm.prank(alice);
+        mine.claimTokens();
+        assertEq(mine.unrefinedOf(bob), 10.5 ether);
+        assertEq(mine.unrefinedOf(carol), 10.5 ether);
+        // Bob's 0.5 GEM dividend passes through the middle claim without a second fee.
+        vm.expectEmit(true, false, false, true, address(mine));
+        emit InkGridMine.TokensClaimed(bob, 9.5 ether, 1 ether);
+        vm.prank(bob);
+        mine.claimTokens();
+        assertEq(token.balanceOf(bob), bobBefore + 9.5 ether);
+        assertEq(mine.unrefinedOf(carol), 11.5 ether);
+        assertEq(mine.unrefinedPrincipal(carol), 10 ether);
+        assertEq(mine.totalRefineFeesGem(), 2 ether);
+        vm.prank(carol);
+        mine.claimTokens();
+        assertEq(token.balanceOf(carol), carolBefore + 10.5 ether);
+        assertEq(token.balanceOf(admin), 1 ether);
+        assertEq(mine.totalRefineFeesGem(), 2 ether);
+        assertEq(mine.totalUnrefined(), 0);
+        assertEq(token.balanceOf(address(mine)), mine.rewardPool());
+    }
+
+    function test_refineMiningAndMotherlodeTopUpThenClaimAgainWithFreshBasis() public {
+        MineHarness h = MineHarness(payable(address(mine)));
+        h.creditForTest(alice, 10 ether);
+        h.creditForTest(bob, 10 ether);
+        vm.prank(alice);
+        mine.claimTokens();
+        uint256 wallet = token.balanceOf(bob);
+        assertEq(mine.unrefinedOf(bob), 11 ether);
+        vm.prank(bob);
+        mine.deployForRound(1, _tiles(0), USDC);
+        h.settleAccounting(0, true);
+        // The new 1 GEM mining credit and 0.16 Motherlode both add to the basis.
+        assertEq(mine.unrefinedPrincipal(bob), 11.16 ether);
+        assertEq(mine.unrefinedOf(bob), 12.16 ether);
+        vm.expectEmit(true, false, false, true, address(mine));
+        emit InkGridMine.TokensClaimed(bob, 11.044 ether, 1.116 ether);
+        vm.prank(bob);
+        mine.claimTokens();
+        assertEq(token.balanceOf(bob), wallet + 11.044 ether);
+        assertEq(token.balanceOf(admin), 1.116 ether);
+        assertEq(mine.unrefinedPrincipal(bob), 0);
+        assertEq(mine.unrefinedOf(bob), 0);
+        vm.prank(bob);
+        vm.expectRevert(InkGridMine.NothingToClaim.selector);
+        mine.claimTokens();
+
+        vm.prank(bob);
+        mine.deployForRound(2, _tiles(0), USDC);
+        h.settleAccounting(0, false);
+        assertEq(mine.unrefinedPrincipal(bob), 1 ether);
+        vm.prank(bob);
+        mine.claimTokens();
+        assertEq(token.balanceOf(bob), wallet + 11.044 ether + 0.9 ether);
+        assertEq(token.balanceOf(admin), 1.216 ether);
+        assertEq(mine.totalRefineFeesGem(), 1 ether);
+        assertEq(mine.unrefinedPrincipal(bob), 0);
+        assertEq(mine.totalUnrefinedShares(), 0);
+        assertEq(token.balanceOf(address(mine)), mine.rewardPool() + mine.motherlodePot());
+    }
+
+    function test_refineTaxableBasisIsCappedAtBackedCreditAfterShareRounding() public {
+        MineHarness h = MineHarness(payable(address(mine)));
+        h.creditForTest(alice, 10);
+        h.creditForTest(bob, 10);
+        vm.prank(alice);
+        mine.claimTokens();
+        h.creditForTest(carol, 10);
+        assertEq(mine.unrefinedPrincipal(carol), 10);
+        assertEq(mine.unrefinedOf(carol), 9);
+        uint256 wallet = token.balanceOf(carol);
+        vm.prank(carol);
+        mine.claimTokens();
+        assertEq(token.balanceOf(carol), wallet + 9);
+        assertEq(mine.unrefinedPrincipal(carol), 0);
+        assertEq(mine.totalRefineFeesGem(), 1);
+        assertEq(mine.unrefinedOf(bob), 12);
+        vm.prank(bob);
+        mine.claimTokens();
+        assertEq(token.balanceOf(admin), 1);
+        assertEq(token.balanceOf(address(mine)), mine.rewardPool());
     }
 
     function test_singleClaimantPaysCurrentRecipientAndNoRefineApr() public {
@@ -550,22 +642,25 @@ contract InkGridMineTest is Test {
         mine.claimTokens();
     }
 
-    function test_finalClaimIncludesRoundingDustBeforeCalculatingFee() public {
+    function test_finalClaimPaysRoundingDustWithoutTaxingTheDividend() public {
         MineHarness h = MineHarness(payable(address(mine)));
         h.creditForTest(alice, 10);
         h.creditForTest(bob, 9);
         vm.prank(alice);
         mine.claimTokens();
         assertEq(mine.totalRefineFeesGem(), 1);
-        // A truncated index alone would show 9 wei and charge a zero fee.
+        // The final wei belongs to Bob as a dividend. Only nine wei are principal.
         assertEq(mine.unrefinedShares(bob) * mine.unrefinedIndex() / 1e36, 9);
         assertEq(mine.unrefinedOf(bob), 10);
+        assertEq(mine.unrefinedPrincipal(bob), 9);
         assertEq(mine.unrefinedOf(carol), 0);
         uint256 wallet = token.balanceOf(bob);
+        vm.expectEmit(true, false, false, true, address(mine));
+        emit InkGridMine.TokensClaimed(bob, 10, 0);
         vm.prank(bob);
         mine.claimTokens();
-        assertEq(token.balanceOf(bob), wallet + 9);
-        assertEq(token.balanceOf(admin), 1);
+        assertEq(token.balanceOf(bob), wallet + 10);
+        assertEq(token.balanceOf(admin), 0);
         assertEq(mine.totalRefineFeesGem(), 1);
         assertEq(mine.totalUnrefined(), 0);
         h.creditForTest(carol, 9);
@@ -573,7 +668,7 @@ contract InkGridMineTest is Test {
         vm.prank(carol);
         mine.claimTokens();
         assertEq(token.balanceOf(carol), before + 9);
-        assertEq(token.balanceOf(admin), 1);
+        assertEq(token.balanceOf(admin), 0);
         assertEq(mine.totalRefineFeesGem(), 1);
         assertEq(token.balanceOf(address(mine)), mine.rewardPool());
     }
@@ -586,6 +681,7 @@ contract InkGridMineTest is Test {
         vm.expectRevert(InkGridMine.TransferFailed.selector);
         mine.claimTokens();
         assertEq(mine.unrefinedOf(alice), 10 ether);
+        assertEq(mine.unrefinedPrincipal(alice), 10 ether);
         vm.clearMockedCalls();
         vm.mockCall(address(token), abi.encodeCall(token.transfer, (alice, 9 ether)), abi.encode(false));
         vm.prank(alice);
@@ -594,12 +690,14 @@ contract InkGridMineTest is Test {
         assertEq(token.balanceOf(admin), 0);
         assertEq(token.balanceOf(alice), before);
         assertEq(mine.unrefinedOf(alice), 10 ether);
+        assertEq(mine.unrefinedPrincipal(alice), 10 ether);
         assertEq(mine.totalRefineFeesGem(), 0);
         vm.clearMockedCalls();
         vm.prank(alice);
         mine.claimTokens();
         assertEq(token.balanceOf(admin), 1 ether);
         assertEq(token.balanceOf(alice), before + 9 ether);
+        assertEq(mine.unrefinedPrincipal(alice), 0);
         assertEq(mine.totalUnrefined(), 0);
     }
 
@@ -2073,17 +2171,27 @@ contract InkGridMineTest is Test {
         // Fractional shares below the smallest representable unit return to the reserve.
         uint256 dust = mine.rewardPool() + cc - reserve;
         assertEq(dust, mine.unrefinedShares(carol) == 0 ? cc : 0);
+        assertEq(mine.unrefinedPrincipal(alice), 0);
+        assertEq(mine.unrefinedPrincipal(bob), bb);
+        assertEq(mine.unrefinedPrincipal(carol), cc - dust);
         assertLe(mine.unrefinedOf(bob) + mine.unrefinedOf(carol), mine.totalUnrefined());
         uint256 redistributed = aa / 10;
         uint256 devFee;
-        if (dust == 0) redistributed += mine.unrefinedOf(bob) / 10;
-        else devFee = mine.totalUnrefined() / 10;
+        uint256 bobGross = mine.unrefinedOf(bob);
+        uint256 bobFee = (bb < bobGross ? bb : bobGross) / 10;
+        if (dust == 0) redistributed += bobFee;
+        else devFee = bobFee;
+        uint256 bobBefore = token.balanceOf(bob);
         vm.prank(bob);
         mine.claimTokens();
+        assertEq(token.balanceOf(bob), bobBefore + bobGross - bobFee);
         if (dust == 0) {
-            devFee = mine.totalUnrefined() / 10;
+            uint256 carolGross = mine.totalUnrefined();
+            devFee = (cc < carolGross ? cc : carolGross) / 10;
+            uint256 carolBefore = token.balanceOf(carol);
             vm.prank(carol);
             mine.claimTokens();
+            assertEq(token.balanceOf(carol), carolBefore + carolGross - devFee);
         } else {
             vm.prank(carol);
             vm.expectRevert(InkGridMine.NothingToClaim.selector);
@@ -2091,6 +2199,8 @@ contract InkGridMineTest is Test {
         }
         assertEq(token.balanceOf(admin), devFee);
         assertEq(mine.totalRefineFeesGem(), redistributed);
+        assertEq(mine.unrefinedPrincipal(bob), 0);
+        assertEq(mine.unrefinedPrincipal(carol), 0);
         assertEq(token.balanceOf(alice) + token.balanceOf(bob) + token.balanceOf(carol) - before + dust + devFee, aa + bb + cc);
         assertEq(mine.totalUnrefined(), 0);
         assertEq(mine.totalUnrefinedShares(), 0);

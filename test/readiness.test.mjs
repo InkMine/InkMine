@@ -5,7 +5,7 @@ import {readFileSync} from "node:fs";
 import {spawnSync} from "node:child_process";
 import {fileURLToPath} from "node:url";
 import {AbiCoder,ZeroAddress} from "ethers";
-import {inspectDraft,hookPreviewConfig,sizes,rpc} from "../scripts/check-ink.mjs";
+import {inspectDraft,hookPreviewConfig,sizes,rpc,emissionPlan} from "../scripts/check-ink.mjs";
 
 const draft=JSON.parse(readFileSync(new URL("../config/gem-draft.json",import.meta.url)));
 test("the launch proposal prices the GEM side separately from any quote seed",()=>{
@@ -52,6 +52,17 @@ test("reject drift to the historical fork allocation, fee split or an unsupporte
     assert.throws(()=>inspectDraft({...draft,...change}),/Fee policy/);
 });
 
+test("six release budgets conserve the 90,000 GEM reserve and opening split",()=>{
+  const {rows,fullRounds,entryDaysOnly}=emissionPlan(draft);
+  assert.equal(fullRounds,787500);
+  assert.equal(entryDaysOnly,546.875);
+  assert.deepEqual(rows.map(r=>r.rounds),[12500,25000,50000,100000,200000,400000]);
+  assert.deepEqual(rows.map(r=>r.miners),["1.0","0.5","0.25","0.125","0.0625","0.03125"]);
+  assert.deepEqual(rows.map(r=>r.motherlode),["0.2","0.1","0.05","0.025","0.0125","0.00625"]);
+  assert.throws(()=>emissionPlan({...draft,miningReserve:"90001"}),/reserve/);
+  assert.throws(()=>emissionPlan({...draft,emission:{...draft.emission,firstRateGem:"0.36"}}),/policy/);
+});
+
 test("release roles cannot reuse test credentials or the keeper",()=>{
   for (const field of ["launcher","owner","feeRecipient","keeper"]) {
     for (const addr of [ZeroAddress,"0x3FDD1b1592C50d998a19d881195efe795c631ecb"]) {
@@ -59,7 +70,8 @@ test("release roles cannot reuse test credentials or the keeper",()=>{
     }
   }
   const addr="0x"+"1".repeat(40);
-  assert.throws(()=>inspectDraft({...draft,keeper:addr,owner:addr}),/separate keeper/);
+  assert.throws(()=>inspectDraft({...draft,keeper:addr,owner:addr}),/separate/);
+  assert.throws(()=>inspectDraft({...draft,launcher:addr,feeRecipient:addr}),/separate/);
 });
 
 test("preview uses exactly the three selected Hookit destinations and no plugins",()=>{
@@ -79,6 +91,8 @@ test("preview uses exactly the three selected Hookit destinations and no plugins
 test("deployment byte limits include constructor arguments",()=>{
   const artifact=(a,b)=>({deployedBytecode:{object:"0x"+"00".repeat(a)},bytecode:{object:"0x"+"00".repeat(b)}});
   assert.equal(sizes(artifact(24552,35230)).runtimeRemaining,24);
+  assert.equal(sizes(artifact(24553,43161),7).init,43385);
+  assert.throws(()=>sizes({...artifact(300,600),abi:[{type:"constructor",inputs:[]}]},7),/constructor/);
   assert.throws(()=>sizes(artifact(24577,35000)),/limits/);
   assert.throws(()=>sizes(artifact(24000,49152-352+1)),/limits/);
 });

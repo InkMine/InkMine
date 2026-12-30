@@ -11,7 +11,7 @@ const out = path.join(root, name);
 if (fs.existsSync(out) && fs.lstatSync(out).isSymbolicLink()) throw new Error("Output must not be a symlink");
 fs.rmSync(out, { recursive: true, force: true });
 fs.mkdirSync(path.join(out, "deployments"), { recursive: true });
-for (const entry of ["index.html", "styles.css", "app.js", "quicknet.mjs", "ledger.mjs", "diagnostics.mjs", "apr.mjs", "rates.mjs", "rates.css", "stake.css", "explore.css", "v5.css", "explore.mjs", "wallet.mjs", "fairness.mjs", "assets", "vendor", "abi"]) fs.cpSync(path.join(root, "frontend", entry), path.join(out, entry), { recursive: true });
+for (const entry of ["index.html", "styles.css", "app.js", "quicknet.mjs", "ledger.mjs", "diagnostics.mjs", "apr.mjs", "rates.mjs", "rates.css", "stake.css", "explore.css", "v5.css", "explore.mjs", "wallet.mjs", "fairness.mjs", "claim.mjs", "refine.mjs", "assets", "vendor", "abi"]) fs.cpSync(path.join(root, "frontend", entry), path.join(out, entry), { recursive: true });
 if (env === "local") {
  fs.copyFileSync(path.join(root,"frontend/anvil-local.mjs"),path.join(out,"anvil-local.mjs"));
  fs.copyFileSync(path.join(root, "frontend/config.json"), path.join(out, "config.json"));
@@ -40,12 +40,17 @@ if (env === "local") {
  // Some static hosts serve .mjs as binary. Use a normal JS module for browsers.
  const app = path.join(out,"app.js");
  let browser = fs.readFileSync(app,"utf8");
- for (const module of ["quicknet","ledger","diagnostics","apr","rates","explore","wallet","fairness"]) {
+ for (const module of ["quicknet","ledger","diagnostics","apr","rates","explore","wallet","fairness","claim","refine"]) {
    fs.renameSync(path.join(out,module+".mjs"),path.join(out,module+".js"));
    browser = browser.replace('"./'+module+'.mjs"','"./'+module+'.js"');
  }
  const {buildEmailWallet}=await import("../web-auth/build.mjs");
  await buildEmailWallet(path.join(out, "privy.js"));
+ const index = path.join(out,"index.html");
+ const html = fs.readFileSync(index,"utf8");
+ if (!html.includes('id="emailNotices" hidden') || !html.includes('href="./licenses.txt"'))
+   throw Error("Missing email wallet license link");
+ fs.writeFileSync(index,html.replace('id="emailNotices" hidden','id="emailNotices"'));
  browser=browser.replace('"./wallet.js"','"./wallet.js?v=8"');
  if (/0x[0-9a-f]{64}/i.test(browser)) throw Error("Unexpected embedded key in the browser build");
  fs.writeFileSync(app,browser);

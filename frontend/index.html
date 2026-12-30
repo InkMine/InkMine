@@ -6,7 +6,7 @@
     <meta name="color-scheme" content="dark" />
     <title>Mine · InkMine</title>
     <link rel="preload" href="./vendor/ethers.umd.min.js" as="script" />
-    <link rel="modulepreload" href="./app.js?v=8" />
+    <link rel="modulepreload" href="./app.js?v=9" />
     <link rel="icon" href="./assets/favicon.png" />
     <link rel="preload" href="./assets/spacegrotesk.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="preload" href="./assets/ibmplexmono.woff2" as="font" type="font/woff2" crossorigin />
@@ -14,7 +14,7 @@
     <link rel="stylesheet" href="./rates.css?v=7" />
     <link rel="stylesheet" href="./stake.css?v=7" />
     <link rel="stylesheet" href="./explore.css?v=7" />
-    <link rel="stylesheet" href="./v5.css?v=8" />
+    <link rel="stylesheet" href="./v5.css?v=9" />
   </head>
   <body>
     <svg class="sprites" aria-hidden="true" width="0" height="0">
@@ -255,17 +255,24 @@
                 <span><img src="./assets/usdc.svg" alt="" />USDC refund</span><b id="usdcClaim">—</b>
               </div>
               <div class="row">
-                <span><img src="./assets/gem-icon.png" alt="" />Unrefined GEM</span><b id="unrefined">—</b>
-              </div>
-              <div id="refineApr" class="apr-chart" hidden></div>
-              <div class="row">
                 <span><img src="./assets/hkt-icon.png" alt="" />HKT</span><b id="hktClaim">—</b>
               </div>
-              <button id="claim" disabled>Claim rewards</button
-              ><small
-                ><span id="refineTerms">10% GEM refining fee.</span>
-                <a href="#about/refining">Details</a></small
-              >
+              <div class="gemBreakdown" role="group" aria-label="GEM claim breakdown">
+                <div class="row">
+                  <span><img src="./assets/gem-icon.png" alt="" /><span id="unrefinedLabel">Unrefined GEM</span></span>
+                  <b id="unrefined">—</b>
+                </div>
+                <div class="row" id="refinedRow">
+                  <span><img src="./assets/gem-icon.png" alt="" />Refined GEM</span>
+                  <b id="refined">—</b>
+                </div>
+                <div class="row gemFee"><span>Refining fee (GEM)</span><b id="gemClaimFee">—</b></div>
+                <div class="row gemNet"><span>GEM you receive</span><b id="gemClaimNet">—</b></div>
+              </div>
+              <div id="refineApr" class="apr-chart" hidden></div>
+              <button id="claim" aria-describedby="gemClaimNote" disabled>Claim rewards</button>
+              <small class="gemTerms"><span id="gemClaimNote">V5 charges 10% on the combined GEM balance.</span>
+                <a href="#about/refining">Fee rules ↗</a></small>
             </section>
           </aside>
         </div>
@@ -453,9 +460,16 @@
             </article>
             <article id="help-refining">
               <h2>04 &nbsp; Claims &amp; refining</h2>
-              <p>USDC returns, GEM and HKT are separate claims. A wallet can ask you to confirm more than one transaction. HKT is credited after the swap succeeds.</p>
-              <p>Mined GEM starts unrefined. In V5 a 10 GEM claim pays 9 GEM to you. The 1 GEM fee goes to other unrefined holders in proportion to their shares. If you are the last holder, it goes to the dev address. In V1–V4 the last holder is exempt. USDC and HKT claims have no refining fee. Only claimed GEM can be staked or burned.</p>
-              <p><b>Refine APR</b> tracks GEM fees actually shared with unrefined holders, divided by the current unrefined GEM balance across the mine. It excludes newly mined GEM. Claiming ends your share on that balance.</p>
+              <p><b>Unrefined GEM</b> comes from mining and Motherlode payouts. <b>Refined GEM</b> is your share of fees paid by other miners when they claim. Both balances keep earning a share of fees until you claim.</p>
+              <p>Use <b>Claim rewards</b> once to collect all available rewards. Your wallet may ask for separate confirmations for USDC, GEM and HKT. Only GEM has a refining fee. You can stake or burn GEM after it reaches your wallet.</p>
+              <div class="example">
+                <b>Example · 10 unrefined + 2 refined GEM</b>
+                <p><b>Live V5</b> charges 10% on the combined 12 GEM. The fee is 1.2 GEM and you receive 10.8 GEM.</p>
+                <p><b>Updated rule for future deployments</b> charges 10% on the 10 unrefined GEM. You keep all 2 refined GEM. The fee is 1 GEM and you receive 11 GEM.</p>
+              </div>
+              <p>Fees go to the remaining holders in proportion to their shares. In V5 and under the updated rule, the last holder’s fee goes to the protocol fee recipient. <b>V1–V4</b> charge 10% on the combined balance while other holders remain. The last holder pays no fee.</p>
+              <p>On V5, Rewards uses the mine’s event history to split your balance. If that history cannot be verified, <b>Pending GEM</b> shows the combined amount. The contract determines the final payout when the transaction executes.</p>
+              <p><b>Refine APR</b> measures fees distributed to holders against the mine’s total pending GEM. It excludes newly mined GEM and fees sent to the protocol fee recipient. Claiming ends your share on that balance.</p>
             </article>
             <article id="help-mother">
               <h2>05 &nbsp; Motherlode</h2>
@@ -497,6 +511,9 @@
               <details><summary>Why is HKT still pending?</summary><p>A swap can wait for a fresh quote or for liquidity. USDC returns and mined GEM can be claimed independently.</p></details>
               <details><summary>Why is the result delayed?</summary><p>A late beacon, a busy network or a large group of miners can delay settlement. Check the round status on Mine. An expired round must be voided before refunds can be claimed.</p></details>
             </article>
+            <p id="emailNotices" hidden>Portions © 2025 Reown, Inc. All Rights Reserved<br/>
+              <a href="./licenses.txt" target="_blank" rel="noopener">Licenses and third-party notices ↗</a>
+            </p>
             <a href="#mine">Back to Mine →</a>
           </div>
         </div>
@@ -573,6 +590,6 @@
     </dialog>
     <p id="toast" role="status" hidden></p>
     <script src="./vendor/ethers.umd.min.js"></script>
-    <script type="module" src="./app.js?v=8"></script>
+    <script type="module" src="./app.js?v=9"></script>
   </body>
 </html>

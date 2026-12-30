@@ -122,9 +122,11 @@ contract InkGridMine {
     mapping(address => uint256) public usdcClaimable;
     mapping(address => uint256) public hktClaimable;
     mapping(address => uint256) public stakedOf;
-    mapping(address => uint256) public userRewardPerTokenPaid;
-    mapping(address => uint256) public stakingRewards;
+    mapping(address => uint256) internal userRewardPerTokenPaid;
+    mapping(address => uint256) internal stakingRewards;
     mapping(address => uint256) public unrefinedShares;
+    /// @notice Direct miner and Motherlode credits since the last claim, excluding fee distributions.
+    mapping(address => uint256) public unrefinedPrincipal;
     mapping(address => uint256) public streakOf;
     mapping(address => uint256) public lastPlayedRound;
 
@@ -143,7 +145,7 @@ contract InkGridMine {
     mapping(address => uint256) public minOutputPerUsdc;
     mapping(address => uint256) public quoteValidUntil;
     uint256 public voidedRounds;
-    mapping(address => uint256) public lastPlayedSequence;
+    mapping(address => uint256) internal lastPlayedSequence;
     bool public settling;
     bool public refunding;
     uint256 public settlementCursor;
@@ -384,10 +386,14 @@ contract InkGridMine {
         emit Retired();
     }
 
+    /// @dev Standalone production candidates may require funding and bindings before resuming.
+    function _beforeResume() internal view virtual {}
+
     /// @notice Gate new entries only. No active round or prize deadline is ever changed.
     /// Cancel a displayed idle window so old signed entries cannot land on resumption.
     function setPaused(bool value) external onlyOwner {
         if (retired || paused == value) revert BadValue();
+        if (!value) _beforeResume();
         if (!roundOpen) {
             if (value) (idleBase,,) = currentWindow();
             else idleSince = block.timestamp;
@@ -597,7 +603,11 @@ contract InkGridMine {
         unrefinedShares[msg.sender] = 0;
         totalUnrefinedShares -= shares;
 
-        uint256 fee = (actual * InkGridConfig.REFINE_FEE_BPS) / BPS;
+        // Shares continue to earn until claimed. A fee distribution never increases the fee basis.
+        uint256 principal = unrefinedPrincipal[msg.sender];
+        delete unrefinedPrincipal[msg.sender];
+        if (principal > actual) principal = actual; // Cap the basis to the backed amount after rounding.
+        uint256 fee = (principal * InkGridConfig.REFINE_FEE_BPS) / BPS;
         uint256 payout = actual - fee;
         if (totalUnrefinedShares == 0) {
             // No other position can receive the fee. Close the ledger including all backed dust.
@@ -703,6 +713,7 @@ contract InkGridMine {
     // Views
     // -------------------------------------------------------------------------
 
+    /// @notice Gross pending GEM, including already refined distributions, for legacy clients.
     function unrefinedOf(address miner) public view returns (uint256) {
         uint256 shares = unrefinedShares[miner];
         if (shares == 0) return 0;
@@ -748,7 +759,7 @@ contract InkGridMine {
         return emissionRateAt(gemReleased);
     }
 
-    function emissionRateAt(uint256 released) public pure returns (uint256) {
+    function emissionRateAt(uint256 released) public pure virtual returns (uint256) {
         if (released < InkGridConfig.EMISSION_T1_END) return InkGridConfig.EMISSION_T1_RATE;
         if (released < InkGridConfig.EMISSION_T2_END) return InkGridConfig.EMISSION_T2_RATE;
         if (released < InkGridConfig.EMISSION_T3_END) return InkGridConfig.EMISSION_T3_RATE;
@@ -954,6 +965,7 @@ contract InkGridMine {
             return 0;
         }
         unrefinedShares[miner] += shares;
+        unrefinedPrincipal[miner] += amount;
         totalUnrefinedShares += shares;
         totalUnrefined += amount;
         return amount;

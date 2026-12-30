@@ -2,7 +2,17 @@
 
 [InkMine](https://inkmine.ink) is a 5×5 fee-return mining game on Ink Sepolia. Its game token is **Gem (GEM)**.
 
-The token symbol changed from the earlier working symbol `INKGRID` to `GEM`. Names live in `src/InkGridConfig.sol`. Internal Solidity contract identifiers still use the original `InkGrid*` filenames.
+**Test network only.** No production GEM address or opening date has been announced here. The contracts have not had an independent audit.
+
+[Mainnet checklist](MAINNET-READINESS.md) · [运维手册](OPERATIONS.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [MIT](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md)
+
+## Mainnet candidate
+
+[InkMainnetMine](src/candidate/InkMainnetMine.sol) starts paused on Ink chain 57073. The proposed 100,000 GEM supply allocates 10,000 to the pool and 90,000 to mining. A fully awarded first round releases 1 GEM for winning miners and 0.2 GEM for Motherlode. Every 15,000 GEM released halves both amounts, for six budgets in total. See the [schedule and launch order](MAINNET-READINESS.md#mainnet-emissions).
+
+The [USDT0 fork test](test/UsdtRoute.t.sol) simulates issuance, funding, settlement and buybacks with historical pools in a local EVM. It cannot issue a public token. The existing keeper and public app use test networks.
+
+## Play on Ink Sepolia
 
 The public test site uses mock assets. V5 sets a simulated 1 USDC per GEM and enlarges the mock HKT and QUOTRON inventory. This is a fixture, not a market quote. For help setting up optional Privy sign-in, see [the Chinese integration guide](PRIVY.md). See [TEST-LAUNCH.md](TEST-LAUNCH.md) for deployments and [the original mine](https://inkmine.ink/?season=v1#mine) for V1 claims.
 
@@ -99,13 +109,14 @@ The network logo and avatar in the frontend come from the [official Ink brand ki
 ## Game token, motherlode, refining
 
 - V5 and the original rehearsal use **1,000,000 GEM**. The [production proposal](MAINNET-READINESS.md) uses 100,000 GEM with 10,000 for the opening pool, 90,000 for mining and a 4% hook tax on top of the platform fee. It is still under review. Fixed issuance mints once.
-- Hookit requires the pool to keep at least 10% of supply, so at most 900,000 GEM can be reserved for the game. This package uses **900,000 GEM** as the mining reserve. That is an assumption of this local build. GEM is not launched here.
+- Local and Sepolia V5 games use 900,000 test GEM as their reserve. Their schedule below is independent of the smaller mainnet proposal.
 - Rewards come from that reserved supply held by the mine. Owner and keeper cannot withdraw that pool.
 - Emission is clocked by cumulative GEM released from the reserve, not by calendar time. The first tranche releases **1.2 GEM per round**: **1 GEM** to winning-tile miners and an extra **0.2 GEM** into Motherlode.
-- Later tranches follow SatRush stepwise decay: each of the next seven tranches uses 75% of the previous rate, with the same round-length growth factor `0.95/0.75`. After eight tranches the total rate floors at **0.12 GEM per round** until the 900,000 reserve is exhausted. The 1 : 0.2 miner/Motherlode split stays in place at every rate. There is no SatRush $150 price guard.
+- In V5, each of the next seven tranches uses 75% of the previous rate, with the same round-length growth factor `0.95/0.75`. After eight tranches the total rate floors at **0.12 GEM per round** until the 900,000 reserve is exhausted. The 1 : 0.2 miner/Motherlode split stays in place at every rate. There is no SatRush $150 price guard.
 - If the winning tile has no miners, this build keeps the previous undistributed-reward rule: that round's miner GEM stays in the reserve, Motherlode still receives its GEM add, and the winning-tile HKT USDC slice carries to the next round with winners.
 - Motherlode hits with probability **1/625**. On a hit, **80%** of the GEM pot and **80%** of the HKT pot are paid to winning-tile miners, split by their share of that tile. The remaining **20%** seeds the next pot.
-- Mined GEM is unrefined. A claim redistributes 10% to remaining unrefined holders. When nobody else holds unrefined GEM, the 10% goes directly to `protocolFeeRecipient` in V5. The last holder is exempt on V1–V4. Only the amount actually redistributed enters `totalRefineFeesGem()`.
+- In new builds **Unrefined GEM** is mining and Motherlode principal. **Refined GEM** is the amount earned from other claims. One claim pays both. Only the principal is charged 10%. For example, 10 GEM of principal plus 2 GEM of fee rewards pays 11 GEM. The final principal fee goes to the protocol recipient.
+- Deployed Sepolia V5 still charges 10% of the combined balance, paying 10.8 GEM in the same example. Its code and registry cannot be upgraded by editing the site. V1–V4 exempt the last holder. Only redistributed fees enter `totalRefineFeesGem()`.
 
 ## External assets (documented, mocked locally)
 
@@ -140,7 +151,7 @@ The immutable verifier uses [Randamu bls-solidity](https://github.com/randa-mu/b
 
 ## Run tests
 
-Needs [Foundry](https://getfoundry.sh) and Node 20+.
+Needs [Foundry](https://getfoundry.sh) and Node 22+.
 
 ```bash
 forge test
@@ -207,7 +218,7 @@ Contracts remain unaudited. See [test deployment instructions](TEST-LAUNCH.md).
 - USDC refunds, HKT, and protocol fees use pull claims.
 - Winning-tile GEM, motherlode, and HKT rewards are shared pro-rata. USDC refunds stay individual.
 - If the winning tile is empty, that round's miner GEM stays in the pool and the HKT USDC slice carries to the next round with winners.
-- The last V5 claimer pays 10% to the protocol fee recipient. Only redistributed fees count toward Refine APR.
+- V5 directs the final claimant’s fee to the protocol recipient. The UI displays the deployed fee rule separately from the proposed mainnet rule.
 - Buybacks send purchased GEM to `0xdead`. The independent Burn allocation goes directly to BurnPool in USDC when settlement completes its fee calculation, even if a later buy is deferred.
 - A new entry epoch begins only after payment or a void.
 - Voided rounds refund USDC and do not change streaks.

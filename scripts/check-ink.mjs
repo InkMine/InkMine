@@ -1,7 +1,7 @@
 // Read-only. No dotenv, wallet, signer, transaction builder or broadcast method.
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
-import { AbiCoder, Interface, ZeroAddress, formatEther, getAddress, keccak256, sha256 } from "ethers";
+import { AbiCoder, Interface, ZeroAddress, formatEther, getAddress, keccak256, parseEther, sha256 } from "ethers";
 import { HKT_POOL, STATE_VIEW, hktPrice } from "../frontend/ledger.mjs";
 
 const json = path => JSON.parse(readFileSync(new URL("../" + path,import.meta.url),"utf8"));
@@ -10,6 +10,26 @@ const draft = json("config/gem-draft.json");
 const blocked = "0x3fdd1b1592c50d998a19d881195efe795c631ecb";
 const requireCheck = (ok, message) => { if (!ok) throw Error(message); };
 const abi = AbiCoder.defaultAbiCoder();
+export function emissionPlan(d) {
+  const e=d.emission;
+  requireCheck(e?.firstRateGem==="1.2" && e.tranches===6 && e.trancheGem==="15000"
+    && e.reductionBps===5000, "Emission policy mismatch");
+  const budget=parseEther(e.trancheGem);
+  requireCheck(budget*BigInt(e.tranches)===parseEther(d.miningReserve),"Emission reserve mismatch");
+  const rows=[];
+  let fullRounds=0;
+  for(let i=0; i<e.tranches; i++) {
+    const rate=parseEther(e.firstRateGem)>>BigInt(i);
+    const mother=rate/6n;
+    requireCheck(rate%6n===0n && budget%rate===0n,"Incomplete full-rate tranche");
+    const rounds=Number(budget/rate);
+    fullRounds+=rounds;
+    rows.push({throughGem:formatEther(budget*BigInt(i+1)),total:formatEther(rate),
+      miners:formatEther(rate-mother),motherlode:formatEther(mother),rounds});
+  }
+  return {rows,fullRounds,entryDaysOnly:fullRounds/1440};
+}
+
 export function inspectDraft(d, poolMinimum = 1000) {
   const missing = [];
   requireCheck(d.symbol==="GEM" && d.name==="Gem", "Unexpected token");
@@ -27,9 +47,8 @@ export function inspectDraft(d, poolMinimum = 1000) {
     split.autoBurn===2500 && split.deepenLps===2500 && split.hookToCreator===5000,
     "Fee policy mismatch");
   if (d.supplyConfirmed!==true) missing.push("Approve supply and allocation");
-  // The pinned fork and the deployed test mine use a different supply and
-  // release schedule. An encoded hook does not verify launch price or payouts.
-  missing.push("Rehearse an emission schedule for the 90,000 GEM reserve",
+  // A successful rehearsal does not verify a live price or payout recipient.
+  missing.push("Review the six-tranche emission schedule and signed allocation plan",
     "Verify a launch configuration that targets 4 USDC per GEM",
     "Recheck the platform base fee and confirm the hook creator payout reaches the dev address");
   if (!d.quoteToken) missing.push("Choose an allowed opening pair and review liquidity");
@@ -39,9 +58,11 @@ export function inspectDraft(d, poolMinimum = 1000) {
     const a = getAddress(d[field]).toLowerCase();
     requireCheck(a!==blocked && a!==ZeroAddress,"Test or zero address forbidden for "+field);
   }
-  if (d.keeper) requireCheck(![d.owner,d.launcher,d.feeRecipient].some(a=>a?.toLowerCase()===d.keeper.toLowerCase()),"Use a separate keeper");
+  const roles=[d.owner,d.launcher,d.feeRecipient,d.keeper].filter(Boolean).map(getAddress);
+  requireCheck(new Set(roles).size===roles.length,"Use separate owner, launcher, fee recipient and keeper addresses");
   return {
     missing, totalSupply:d.totalSupply, miningReserve:d.miningReserve, liquidity:d.liquidity,
+    emission:emissionPlan(d),
     targetPriceUsdc:d.targetPriceUsdc, impliedFdvUsdc:String(total*price), lpGemValueUsdc:String(lp*price),
     hookTaxBps:d.hookTaxBps, assumedBaseFeeBps:d.baseFeeBps, baseFeeSource:d.baseFeeSource,
     hookPercent:Object.fromEntries(Object.entries(split).map(([key,v])=>[key,(v*d.hookTaxBps/1e6).toFixed(4)])),
@@ -59,10 +80,13 @@ export function hookPreviewConfig(d) {
   return abi.encode(["tuple(uint16,uint256,uint256,tuple(uint32,uint16,bytes)[])"],[[1,modules,0,[]]]);
 }
 
-export function sizes(artifact) {
+export function sizes(artifact, staticArguments=11) {
   const runtime=(artifact.deployedBytecode.object.length-2)/2;
-  const init=(artifact.bytecode.object.length-2)/2 + 11*32;
-  requireCheck(runtime>0 && runtime<=24576 && init>352 && init<=49152, "Mine exceeds EVM limits or build is empty");
+  const inputs=artifact.abi?.find(entry=>entry.type==="constructor")?.inputs;
+  if(inputs) requireCheck(inputs.length===staticArguments &&
+    inputs.every(p=>["address","uint256","uint24","int24","bytes32"].includes(p.type)),"Unexpected constructor ABI");
+  const init=(artifact.bytecode.object.length-2)/2 + staticArguments*32;
+  requireCheck(runtime>0 && runtime<=24576 && init>staticArguments*32 && init<=49152, "Contract exceeds EVM limits or build is empty");
   return {runtime,init,runtimeRemaining:24576-runtime,creationHash:keccak256(artifact.bytecode.object)};
 }
 
@@ -87,7 +111,7 @@ async function check(url) {
   requireCheck(BigInt(chain)===57073n,"Expected Ink");
   const tag=block.number;
   requireCheck(Math.abs(Date.now()/1000-Number(block.timestamp))<180,"Stale RPC head or local clock");
-  const addresses={usdc:net.usdc,hkt:net.hkt,quotron:net.quotron,openFactory:net.openFactory,
+  const addresses={usdc:net.usdc,usdt0:net.usdt0,stablePool:net.stablePool,hkt:net.hkt,quotron:net.quotron,openFactory:net.openFactory,
     openHook:net.openHook,launchpads:net.launchpads,stateView:STATE_VIEW};
   const contracts=Object.values(addresses).map(a=>getAddress(a));
   const code=await rpc(url,contracts.map(a=>["eth_getCode",a,tag]));
@@ -109,6 +133,9 @@ async function check(url) {
     requireCheck(ticker===symbol && Number(places)===decimals && supply>0n,"Unexpected asset "+symbol+" ("+ticker+", "+places+")");
     tokens[symbol]={address:token,decimals,supplyRaw:String(supply)};
   }
+  const [stable0,stable1,places]=await read([[net.stablePool,"token0() view returns(address)"],
+    [net.stablePool,"token1() view returns(address)"],[net.usdt0,"decimals() view returns(uint8)"]]);
+  requireCheck(stable0===getAddress(net.usdt0) && stable1===getAddress(net.usdc) && places===6n,"USDT0 route mismatch");
   const factory = net.openFactory;
   const [minimum,fee,fdv,hookId,pads,bond,sqrt]=await read([
     ...["MIN_POOL_BPS","launchFee","launchFdvUsdX18","defaultHookId"].map(name=>[factory,name+"() view returns(uint256)"]),
@@ -116,7 +143,7 @@ async function check(url) {
     [STATE_VIEW,"getSlot0(bytes32) view returns(uint160,int24,uint24,uint24)",HKT_POOL]
   ]);
   requireCheck(pads===getAddress(net.launchpads) && minimum>0n && minimum<=10000n, "Factory configuration changed");
-  const candidates={ETH:ZeroAddress,USDC:net.usdc,HKT:net.hkt,...(draft.quoteToken?{draft:draft.quoteToken}:{})};
+  const candidates={ETH:ZeroAddress,USDC:net.usdc,USDT0:net.usdt0,HKT:net.hkt,...(draft.quoteToken?{draft:draft.quoteToken}:{})};
   const allowed=await read(Object.values(candidates).map(a=>[factory,"isQuoteAllowed(address) view returns(bool)",a]));
   const pairs=Object.fromEntries(Object.keys(candidates).map((k,i)=>[k,allowed[i]]));
   requireCheck(pairs.draft!==false,"Draft pair is unavailable");
@@ -157,8 +184,12 @@ async function check(url) {
 export async function inspect() {
   requireCheck(net.chainId===57073 && net.enabled===false,"Keep mainnet disabled");
   inspectDraft(draft);
-  const mine=json("out/InkGridMine.sol/InkGridMine.json");
-  const build=sizes(mine);
+  const build={
+    mainnetMine:sizes(json("out/InkMainnetMine.sol/InkMainnetMine.json"),7),
+    openingCheck:sizes(json("out/InkMainnetMine.sol/InkOpeningCheck.json"),0),
+    adapter:sizes(json("out/InkV4Adapter.sol/InkV4Adapter.json"),5),
+    testMine:sizes(json("out/InkGridMine.sol/InkGridMine.json"))
+  };
   const errors=[];
   for (const url of [net.rpcUrl,net.rpcUrlSecondary]) {
     try {
