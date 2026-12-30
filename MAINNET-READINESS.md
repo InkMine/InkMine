@@ -41,6 +41,19 @@ A local fork of Ink at block 65,129,447 accepted the draft via [LaunchFactoryOpe
 
 The price is the marginal pool quote after hook processing. Internal module swaps move the price. Splitting orders, changing the seed or trading against other users changes the result. These scenarios exclude gas and routing costs. USDT0 is a separate asset from game USDC. The new candidate routes USDC through Slipstream for USDT0 before buying GEM. The contracts and quotes still require independent review.
 
+### Rounds with active trading
+
+The [active market tests](test/UsdtRoute.t.sol) start each scenario from the same pool and run 60 iterations. Each models a full grid of 25 tiles at 1 USDC per tile. The 24 losing tiles fund a 0.96 USDC buyback. The adapter swaps USDC for USDT0 and buys GEM for the burn address. An independent buyer spends the stated USDT0 amount, then the winner sells part or all of the ordinary 0.9 GEM after the claim fee. Trades use the deployed hook on a local Ink fork at block 65,129,447.
+
+| External buy per round in USDT0 | GEM sold per round | GEM repurchased over 60 rounds | Seller receipts in USDT0 | Final pool price in USDT0 |
+|---:|---:|---:|---:|---:|
+| 1 | 0.225 | 13.6417 | 51.4856 | 4.020398 |
+| 1 | 0.45 | 13.6594 | 102.8353 | 4.009802 |
+| 1 | 0.90 | 13.6949 | 205.1290 | 3.988736 |
+| 3 | 0.90 | 13.6559 | 205.7337 | 4.011881 |
+
+These are illustrative trade sizes. Each iteration advances the clock by 69 seconds and uses inventory from the simulated reserve. The separate settlement test verifies the 0.96 USDC buyback and the 0.9 GEM receipt. The trading model excludes jackpots, additional fee distributions, treasury sales, gas, arbitrage, and changes in participation. All fills are checked for the full input. The final quote is marginal and cannot establish future demand, long-term returns or the size of a large exit. Run `npm run test:usdt-fork` to reproduce the four cases.
+
 ## Mainnet emissions
 
 Each of the six budgets covers 15,000 GEM. [InkMainnetMine](src/candidate/InkMainnetMine.sol) starts at **1.2 GEM** and halves the rate whenever the released amount reaches a multiple of 15,000. The table assumes a miner on every winning tile. The miners column is shared by the entire winning tile before the fee.

@@ -7,7 +7,7 @@ import {IOpen} from "./HookitFork.t.sol";
 import {InkGridConfig as Config} from "../src/InkGridConfig.sol";
 import {InkMainnetMine, InkOpeningCheck} from "../src/candidate/InkMainnetMine.sol";
 import {PrizeVault} from "../src/PrizeVault.sol";
-import {InkV4Adapter} from "../src/candidate/InkV4Adapter.sol";
+import {InkV4Adapter, IV4Manager} from "../src/candidate/InkV4Adapter.sol";
 
 interface IHookTerms {
     function configs(bytes32 pool) external view returns (uint256);
@@ -30,6 +30,7 @@ contract UsdtRouteTest is Test {
     address constant KEEPER = address(0xCAFE);
     IERC20 gem;
     InkV4Adapter adapter;
+    IV4Manager.Key private flowKey;
 
     function _launch() private {
         IOpen.Params memory p;
@@ -65,12 +66,84 @@ contract UsdtRouteTest is Test {
         assertEq(QUOTE.balanceOf(LAUNCHER), t.quoteSeed - used);
         IOpen.PoolKey memory key = FACTORY.poolKeyOfMarket(id, 0);
         assertEq(keccak256(abi.encode(key)), pool);
+        assertEq(key.currency0, address(QUOTE));
+        assertEq(key.currency1, token);
+        flowKey = IV4Manager.Key(key.currency0, key.currency1, key.fee, key.tickSpacing, key.hooks);
         assertEq(IHookTerms(key.hooks).configs(pool), modules);
         adapter = new InkV4Adapter(token, address(QUOTE), key.fee, key.tickSpacing, pool);
         assertEq(address(adapter.STABLE()), STABLE);
         assertEq(adapter.USDT0(), address(QUOTE));
         assertLe(address(adapter).code.length, 24576);
         assertLe(type(InkV4Adapter).creationCode.length + 5 * 32, 49152);
+    }
+
+    // Sensitivity only. The mined balance is modeled from the reserve. The full
+    // round test below checks settlement separately. The adapter executes real
+    // fork swaps with the 0.96 USDC budget from 24 losing tiles at 1 USDC each.
+    function testFork_ActiveQuarterSale() external {
+        _activeFlow(0.225 ether, 1e6);
+    }
+
+    function testFork_ActiveHalfSale() external {
+        _activeFlow(0.45 ether, 1e6);
+    }
+
+    function testFork_ActiveFullSale() external {
+        _activeFlow(0.9 ether, 1e6);
+    }
+
+    function testFork_ActiveFullSaleHigherDemand() external {
+        _activeFlow(0.9 ether, 3e6);
+    }
+
+    function _activeFlow(uint256 sale, uint256 demand) private {
+        vm.skip(block.chainid != Config.INK_MAINNET_CHAIN_ID);
+        _launch();
+        adapter.bind(address(this));
+        deal(address(USD), address(this), 60 * 960_000);
+        deal(address(QUOTE), address(this), 60 * demand);
+        assertTrue(USD.approve(address(adapter), 60 * 960_000));
+        uint256 proceeds;
+        uint256 repurchased;
+        for (uint256 i; i < 60; ++i) {
+            vm.warp(vm.getBlockTimestamp() + 69);
+            vm.roll(vm.getBlockNumber() + 69);
+            repurchased += adapter.swapExactTokensForTokens(address(USD), 960_000, address(gem), 0.19 ether, SINK);
+            IV4Manager(UNI).unlock(abi.encode(false, demand));
+            proceeds += abi.decode(IV4Manager(UNI).unlock(abi.encode(true, sale)), (uint256));
+        }
+        assertEq(USD.balanceOf(address(this)), 0);
+        assertEq(QUOTE.balanceOf(address(this)), proceeds);
+        assertEq(gem.balanceOf(SINK), repurchased);
+        assertEq(gem.balanceOf(address(this)), 90_000 ether - 60 * sale);
+        _assertClean();
+
+        // Uniswap v4 PoolManager stores pools at mapping slot 6. Token0 is
+        // USDT0 (6 decimals) and token1 is GEM (18 decimals) in this fixture.
+        bytes32 slot = keccak256(abi.encode(keccak256(abi.encode(flowKey)), uint256(6)));
+        uint256 root = uint160(uint256(vm.load(UNI, slot)));
+        uint256 price = (uint256(1 ether) * (1 << 192) / root) * 1e12 / root;
+        emit log_named_decimal_uint("Closing marginal USDT0 per GEM", price, 18);
+        emit log_named_decimal_uint("Repurchased GEM", repurchased, 18);
+        emit log_named_decimal_uint("Sale proceeds USDT0", proceeds, 6);
+    }
+
+    // Test-only external trade leg. Require a full exact input on each side.
+    function unlockCallback(bytes calldata data) external returns (bytes memory) {
+        require(msg.sender == UNI);
+        (bool sell, uint256 amount) = abi.decode(data, (bool, uint256));
+        uint160 limit = sell ? 1461446703485210103287273052203988822378723970341 : 4295128740;
+        IV4Manager manager = IV4Manager(UNI);
+        int256 delta = manager.swap(flowKey, IV4Manager.Params(!sell, -int256(amount), limit), "");
+        int128 spent = sell ? int128(delta) : int128(delta >> 128);
+        int128 received = sell ? int128(delta >> 128) : int128(delta);
+        require(int256(spent) == -int256(amount) && received > 0);
+        IERC20 input = sell ? gem : QUOTE;
+        manager.sync(address(input));
+        require(input.transfer(UNI, amount));
+        require(manager.settle() == amount);
+        manager.take(sell ? address(QUOTE) : address(gem), sell ? address(this) : address(0x123456), uint128(received));
+        return abi.encode(uint128(received));
     }
 
     function _assertClean() private view {
