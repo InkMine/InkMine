@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; connect-src 'none'; form-action 'none'; script-src 'none'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex,nofollow">
+  <meta name="theme-color" content="#0c0b11">
+  <title>InkMine · {{title}}</title>
+  <link rel="icon" href="./assets/favicon.png">
+  <link rel="stylesheet" href="./waiting.css">
+</head>
+<body>
+  <header><div class="wrap">
+    <div class="brand"><img width="38" height="38" src="./assets/favicon.png" alt="">InkMine</div>
+    <div class="network"><img width="59" height="21" src="./assets/ink-logo-white.svg" alt="Ink"> Mainnet <span>57073</span></div>
+  </div></header>
+  <main class="wrap">
+    <section class="hero" aria-labelledby="state">
+      <div class="copy">
+        <p class="status">{{status}}</p>
+        <h1 id="state">{{heading}}<br><em>Mining is closed.</em></h1>
+        <p class="intro">{{intro}}</p>
+      </div>
+      <div class="art" aria-hidden="true">
+        <svg viewBox="0 0 300 260" fill="none">
+          <g stroke="currentColor">
+            <path d="M150 9 255 69.5V190.5L150 251 45 190.5V69.5Z" stroke-dasharray="3 6"/>
+            <path d="M150 32 235 81V179L150 228 65 179V81Z" stroke-width="2"/>
+            <path d="M150 50 219 90V170L150 210 81 170V90Z" fill="#1b1032"/>
+            <path d="M81 90 15 52 M81 170 15 208 M219 90 285 52 M219 170 285 208 M150 50V2 M150 210V258"/>
+          </g>
+          <g fill="#dbbcff">
+            <circle cx="65" cy="81" r="3"/><circle cx="235" cy="179" r="3"/>
+            <path d="m243 36 3 10 9 3-9 3-3 10-3-10-9-3 9-3Z M49 190l2 8 8 2-8 2-2 8-2-8-8-2 8-2Z"/>
+          </g>
+        </svg>
+        <img width="125" height="125" src="./assets/gem-icon.png" alt="">
+      </div>
+    </section>
+    <section class="record" aria-labelledby="pair">
+      <div class="title">
+        <div class="icons" aria-hidden="true"><img width="36" height="36" src="./assets/gem-icon.png" alt=""><img width="36" height="36" src="./assets/hkt-icon.png" alt=""></div>
+        <h2 id="pair">GEM / HKT</h2>
+        <span>{{label}}</span>
+      </div>
+      <dl>{{details}}</dl>
+      <p class="review">{{timing}}</p>
+    </section>
+    <section class="notice" aria-label="Official notice">
+      <div>
+        <h2>Before mining opens</h2>
+        <p>InkMine is not accepting deposits. Do not send tokens to the contract addresses above. This page never asks for a wallet connection, approval or signature.</p>
+      </div>
+      <div>
+        <h2>Liquidity risk</h2>
+        <p>The pool may start with zero HKT. You may be unable to sell GEM, and small trades can move the price sharply. Check the pool directly before relying on any price.</p>
+      </div>
+    </section>
+  </main>
+  <footer class="wrap">InkMine <span>GEM · Ink mainnet</span></footer>
+</body>
+</html>

@@ -40,6 +40,19 @@ Each row models an independent local issuance, a dedicated owner EOA, a paused m
 
 A separate test spends only the prize budget and checks that the USDC/native ETH pool moves while USDC/HKT and native ETH/HKT stay unchanged. An earlier three-hop path bought 0.000066557648150870 and 0.000057666745267264 QUOTRON respectively at these blocks. These two observations cannot predict later execution.
 
+### No initial HKT contribution
+
+The proposed zero-seed comparison uses the same supply, allocation, HKT quote, 4 USDC equivalent target and fees. Set both `quoteSeed` and `devBuyQuoteIn` to zero. The simulated issuer pays the factory fee in ETH and supplies no HKT or HKT allowance. There is no decision to use this setting yet. This is evidence for the deployed Open V3 contract, not every Workshop user interface.
+
+| Local fork | Opening USDC equivalent | External simulated purchase in HKT | GEM received | HKT received on a later 0.9 GEM sale |
+|---:|---:|---:|---:|---:|
+| 65,129,447 | 4.000192 | 3,185.045398 | 5.933692 | 436.219385 |
+| 65,196,156 | 4.019580 | 3,595.291517 | 5.905088 | 494.789887 |
+
+In one fresh deployment per block the attempt to sell 0.9 GEM before any buyer reverted in the hook. In a separate run, 90,000 GEM were delivered to the paused mine. After 30 simulated minutes the external user spent HKT worth approximately 25 USDC at the opening spot, then sold 0.9 GEM one minute later. The mine released zero GEM throughout. This duration is an example, not a contract timer. Run `npm run test:zero-hkt` for the newer block. Other tests exercise the full grid and independent buy windows at 65,079,056 and 65,129,447.
+
+Confirm [the issuance receipt](CHECK-ISSUED.md) and [the waiting page](WAITING.md) separately. If the first buyer or seller cannot trade, keep new entry closed. Waiting alone cannot supply HKT. See [purchase timing and sell checks](BUY-POLICY.md) and [keeper recovery](KEEPER-JOURNAL.md).
+
 ### Who receives each fee
 
 The [Factory V3 documentation](https://www.hookit.fun/docs) ties creator credit to the launch sender. The two issuer cases in [HktRoute](test/HktRoute.t.sol) verify the token creator and the HKT credit emitted by FeeEscrow. At 65,129,447 the example buyback credited 3.113156894832112673 HKT to the issuer in both cases. The mine's separate 0.25 USDC protocol fee was claimed by Dev in both cases.

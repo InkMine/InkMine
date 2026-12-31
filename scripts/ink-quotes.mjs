@@ -44,7 +44,9 @@ function verifyHead(header,now) {
 
 // Every observation must agree across both RPCs at a common height, including the
 // hash after the last price read. The second RPC is not an independent price source.
-async function commonBlock(read,now) {
+export async function openInkReadView({read:transport=rpc,now=clock}={}) {
+  const read=(url,calls)=>readWithRetry(transport,url,calls);
+  requireThat(net.rpcUrl && net.rpcUrlSecondary && net.rpcUrl!==net.rpcUrlSecondary,"Expected two Ink RPCs");
   const both = fn => Promise.all([net.rpcUrl,net.rpcUrlSecondary].map(fn));
   const heads=await both(async url=>{
     const [chain,h]=await read(url,[["eth_chainId"],["eth_getBlockByNumber","latest",false]]);
@@ -66,26 +68,37 @@ async function commonBlock(read,now) {
     requireThat(a.length===calls.length && b.length===calls.length && a.every((v,i)=>v===b[i]),"RPC value mismatch");
     return a;
   }
-  async function calls(items) {
+  async function calls(items,request=checked) {
     const specs=items.map(([to,signature,...args])=>{
       const iface=new Interface(["function "+signature]);
       const fn=iface.fragments[0];
       return {iface,fn,call:["eth_call",{to,data:iface.encodeFunctionData(fn,args)},tag]};
     });
-    const result=await checked(specs.map(v=>v.call));
+    const result=await request(specs.map(v=>v.call));
     return specs.map(({iface,fn},i)=>iface.decodeFunctionResult(fn,result[i]));
   }
-  async function code(accounts) {
+  async function code(accounts,request=checked) {
     const entries=Object.entries(accounts);
-    const raw=await checked(entries.map(([to])=>["eth_getCode",to,tag]));
+    const raw=await request(entries.map(([to])=>["eth_getCode",to,tag]));
     for (const [i,[,hash]] of entries.entries()) requireThat(raw[i]!=="0x" && keccak256(raw[i])===hash,
       "Deployment runtime hash mismatch");
   }
   await confirm();
-  return {head,calls,code,confirm};
+  // Upkeep needs two independently decoded observations, including nonce views.
+  // Price calls still require byte-for-byte agreement across both nodes.
+  const nodes=[net.rpcUrl,net.rpcUrlSecondary].map(url=>{
+    const request=async items=>{
+      const response=await read(url,items);
+      requireThat(response.length===items.length,"Incomplete RPC observation");
+      return response;
+    };
+    return {head,calls:items=>calls(items,request),code:accounts=>code(accounts,request),
+      nonces:keeper=>request([tag,"latest","pending"].map(t=>["eth_getTransactionCount",address(keeper),t]))};
+  });
+  return {head,calls:items=>calls(items),code:accounts=>code(accounts),confirm,nodes};
 }
 
-async function observeMine(view,d) {
+export async function observeInkMine(view,d) {
   const [mine,adapter,vault,gem,keeper]=[d.mine,d.adapter,d.vault,d.gem,d.keeper].map(address);
   requireThat(new Set([mine,adapter,vault,gem,keeper,net.hkt,net.quotron,net.usdc]).size===8,"Overlapping addresses");
   await view.code({[mine]:d.hashes.mine,[adapter]:d.hashes.adapter,[vault]:d.hashes.vault,[gem]:d.hashes.gem});
@@ -107,7 +120,7 @@ async function observeMine(view,d) {
     [mine,"minOutputPerUsdc(address) view returns(uint256)",token],
     [mine,"quoteValidUntil(address) view returns(uint256)",token]
   ]));
-  return {mine,adapter,keeper,tokens,processing:state[3],allocating:state[5],
+  return {mine,adapter,keeper,tokens,upkeep:[...state],processing:state[3],allocating:state[5],
     amounts:Object.fromEntries(Object.keys(budgets).map((k,i)=>[k,amounts[i][0]])),
     live:Object.fromEntries(Object.keys(tokens).map((k,i)=>[k,{rate:bounds[i*2][0],until:bounds[i*2+1][0]}]))};
 }
@@ -120,7 +133,7 @@ export function checkGemPool(key,gem,poolId) {
   return key[0]===net.hkt;
 }
 
-async function quotes(view,state,market) {
+export async function quoteInkBudgets(view,state,market) {
   const checks=new Map();
   async function hop(router,key,forward,input,pool) {
     requireThat(idOf(key)===pool && uint(input,maxIn),"Invalid swap input or pool");
@@ -158,14 +171,14 @@ async function quotes(view,state,market) {
 // never an implicit market or a signing account.
 export async function collectInkQuotes({deployment, sample, read=rpc, now=clock}={}) {
   requireThat(!(deployment && sample),"Do not mix fixture budgets and live data");
-  const view=await commonBlock((url,calls)=>readWithRetry(read,url,calls),now);
-  const state=deployment ? await observeMine(view,deployment) : {
+  const view=await openInkReadView({read,now});
+  const state=deployment ? await observeInkMine(view,deployment) : {
     amounts:sample ?? {miner:240000n,motherlode:120000n,prize:240000n,buyback:960000n},
     tokens:{HKT:net.hkt,QUOTRON:net.quotron,GEM:null},processing:false,allocating:false
   };
   requireThat(Object.keys(state.amounts).length===4 && Object.keys(budgets).every(k=>
     state.amounts[k]===0n || uint(state.amounts[k],maxIn)),"Invalid USDC budgets");
-  const legs=await quotes(view,state,deployment?.market);
+  const legs=await quoteInkBudgets(view,state,deployment?.market);
   await view.confirm();
   return {chainId:57073,mode:deployment?"observed":"example",...view.head,...state,legs};
 }

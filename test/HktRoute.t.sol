@@ -7,7 +7,7 @@ import {IERC20} from "forge-std/interfaces/IERC20.sol";
 import {IOpen} from "./HookitFork.t.sol";
 import {InkGridConfig as C} from "../src/InkGridConfig.sol";
 import {InkMainnetMine} from "../src/candidate/InkMainnetMine.sol";
-import {InkV4Adapter} from "../src/candidate/InkV4Adapter.sol";
+import {InkV4Adapter, IV4Manager} from "../src/candidate/InkV4Adapter.sol";
 import {PrizeVault} from "../src/PrizeVault.sol";
 
 interface IHktStateView {
@@ -34,6 +34,8 @@ contract HktRouteTest is Test {
     address constant KEEPER = address(0xAA02);
     address constant TREASURY = address(0xAA03);
     address constant FEE_ESCROW = 0xC099bD7D9Cb55A41A04bfD232394895694318fc0;
+    IV4Manager constant UNI = IV4Manager(0x360E68faCcca8cA495c1B759Fd9EEe466db9FB32);
+    IV4Manager.Key private launchKey;
     IERC20 gem;
     InkV4Adapter adapter;
     PrizeVault vault;
@@ -51,10 +53,10 @@ contract HktRouteTest is Test {
 
     // The Open V3 sender earns creator credit. The mine deployer always receives
     // the allocation and independently deploys and binds the three contracts.
-    function _launchAs(address issuer) private {
+    function _issue(address issuer, uint64 seedUsdc) private returns (uint256 squared) {
         (uint160 root,,,) = VIEW.getSlot0(USDC_HKT);
         assertLt(root, 1 << 128);
-        uint256 squared = uint256(root) * root;
+        squared = uint256(root) * root;
         IOpen.Params memory p;
         p.name = "Gem";
         p.symbol = "GEM";
@@ -69,18 +71,23 @@ contract HktRouteTest is Test {
         IOpen.Terms memory t;
         t.allocations = new IOpen.Allocation[](1);
         t.allocations[0] = IOpen.Allocation(LAUNCHER, 90_000 ether, "");
-        t.quoteSeed = _hkt(squared, 150e6);
+        t.quoteSeed = _hkt(squared, seedUsdc);
         t.startFdvQuote = _hkt(squared, 400_000e6);
         emit log_named_decimal_uint("Target FDV in HKT", t.startFdvQuote, 18);
         emit log_named_decimal_uint("Seed budget in HKT", t.quoteSeed, 18);
         vm.deal(LAUNCHER, 1 ether);
         vm.deal(TREASURY, 1 ether);
-        deal(address(HKT), issuer, t.quoteSeed);
+        if (seedUsdc != 0) {
+            deal(address(HKT), issuer, t.quoteSeed);
+        } else {
+            assertEq(HKT.balanceOf(issuer), 0);
+            assertEq(HKT.allowance(issuer, address(FACTORY)), 0);
+        }
         uint256 fee = FACTORY.launchFee();
         vm.startPrank(issuer);
-        assertTrue(HKT.approve(address(FACTORY), t.quoteSeed));
+        if (seedUsdc != 0) assertTrue(HKT.approve(address(FACTORY), t.quoteSeed));
         (uint256 id, address token, bytes32 pool) = FACTORY.launchOpen{value: fee}(p, t);
-        assertTrue(HKT.approve(address(FACTORY), 0));
+        if (seedUsdc != 0) assertTrue(HKT.approve(address(FACTORY), 0));
         vm.stopPrank();
 
         gem = IERC20(token);
@@ -91,7 +98,8 @@ contract HktRouteTest is Test {
         assertEq(reserve, 90_000 ether);
         assertEq(gem.balanceOf(LAUNCHER), reserve);
         assertEq(fdv, t.startFdvQuote);
-        assertGt(used, 0);
+        if (seedUsdc != 0) assertGt(used, 0);
+        else assertEq(used, 0);
         assertEq(HKT.balanceOf(issuer) + used, t.quoteSeed);
         emit log_named_decimal_uint("HKT deposited", used, 18);
         IOpen.PoolKey memory key = FACTORY.poolKeyOfMarket(id, 0);
@@ -104,6 +112,14 @@ contract HktRouteTest is Test {
         emit log_named_decimal_uint("Opening marginal USDC per GEM", usdcPerGem, 18);
         assertApproxEqRel(usdcPerGem, 4 ether, 0.01 ether);
 
+        launchKey = IV4Manager.Key(key.currency0, key.currency1, key.fee, key.tickSpacing, key.hooks);
+    }
+
+    function _fund() private {
+        address token = address(gem);
+        IV4Manager.Key memory key = launchKey;
+        bytes32 pool = keccak256(abi.encode(key));
+        uint256 reserve = 90_000 ether;
         vm.startPrank(LAUNCHER);
         vault = new PrizeVault(C.QUOTRON_INK);
         adapter = new InkV4Adapter(token, address(HKT), key.fee, key.tickSpacing, pool);
@@ -120,18 +136,127 @@ contract HktRouteTest is Test {
         assertTrue(mine.paused());
         vm.deal(OWNER, 1 ether);
         vm.deal(KEEPER, 1 ether);
+        assertEq(mine.gemReleased(), 0);
+    }
+
+    function _launchAs(address issuer) private {
+        _issue(issuer, 150e6);
+        _fund();
         vm.prank(OWNER);
         mine.setPaused(false);
     }
 
-    function _settle() private {
-        deal(address(USD), address(this), 25e6);
-        assertTrue(USD.approve(address(mine), 25e6));
+    // These local trades use the deployed hook with the actual pool's currency ordering.
+    function unlockCallback(bytes calldata data) external returns (bytes memory) {
+        require(msg.sender == address(UNI));
+        (bool sell, uint256 amount) = abi.decode(data, (bool, uint256));
+        IERC20 input = sell ? gem : HKT;
+        IERC20 output = sell ? HKT : gem;
+        bool forward = launchKey.currency0 == address(input);
+        uint160 limit = forward ? 4295128740 : 1461446703485210103287273052203988822378723970341;
+        int256 delta = UNI.swap(launchKey, IV4Manager.Params(forward, -int256(amount), limit), "");
+        int128 spent = forward ? int128(delta >> 128) : int128(delta);
+        int128 received = forward ? int128(delta) : int128(delta >> 128);
+        require(int256(spent) == -int256(amount) && received > 0, "not a full trade");
+        UNI.sync(address(input));
+        require(input.transfer(address(UNI), amount));
+        require(UNI.settle() == amount);
+        UNI.take(address(output), address(this), uint128(received));
+        return abi.encode(uint128(received));
+    }
+
+    function testFork_ZeroHktBeforeFirstBuyer() external {
+        vm.skip(block.chainid != C.INK_MAINNET_CHAIN_ID);
+        _issue(TREASURY, 0);
+        // An isolated depth check with 0.9 GEM borrowed from the synthetic reserve.
+        // No miner has earned GEM at this point. Reconcile the full reserve after the check.
+        vm.prank(LAUNCHER);
+        assertTrue(gem.transfer(address(this), 0.9 ether));
+        // PoolManager wraps the hook's rejection of the opening sell.
+        vm.expectPartialRevert(bytes4(0x90bfb865));
+        UNI.unlock(abi.encode(true, 0.9 ether));
+        assertEq(HKT.balanceOf(address(this)), 0);
+        assertTrue(gem.transfer(LAUNCHER, 0.9 ether));
+        assertEq(gem.balanceOf(LAUNCHER), 90_000 ether);
+    }
+
+    function testFork_ZeroHktBuyAndSellWhilePaused() external {
+        vm.skip(block.chainid != C.INK_MAINNET_CHAIN_ID);
+        uint256 squared = _issue(TREASURY, 0);
+        _fund();
+        vm.warp(vm.getBlockTimestamp() + 30 minutes);
+        vm.roll(vm.getBlockNumber() + 1800);
+        assertTrue(mine.paused());
+        assertEq(mine.gemReleased(), 0);
+        assertEq(mine.rewardPool(), 90_000 ether);
+        uint256 demand = _hkt(squared, 25e6);
+        // Only the simulated market participant receives HKT on this fork.
+        deal(address(HKT), address(this), demand);
+        uint256 bought = abi.decode(UNI.unlock(abi.encode(false, demand)), (uint256));
+        assertEq(HKT.balanceOf(address(this)), 0);
+        assertEq(gem.balanceOf(address(this)), bought);
+        assertGt(bought, 0.9 ether);
+        emit log_named_decimal_uint("Initial buyer HKT input", demand, 18);
+        emit log_named_decimal_uint("GEM received by initial buyer", bought, 18);
+        vm.warp(vm.getBlockTimestamp() + 60);
+        vm.roll(vm.getBlockNumber() + 60);
+        uint256 received = abi.decode(UNI.unlock(abi.encode(true, 0.9 ether)), (uint256));
+        assertEq(HKT.balanceOf(address(this)), received);
+        assertGt(received, 0);
+        assertEq(gem.balanceOf(address(this)), bought - 0.9 ether);
+        emit log_named_decimal_uint("HKT received for 0.9 GEM", received, 18);
+        emit log_named_decimal_uint(
+            "Approx USDC equivalent at opening spot", received * 1 ether / _hkt(squared, 1e6), 18
+        );
+        assertEq(mine.gemReleased(), 0);
+        assertEq(gem.balanceOf(address(mine)), 90_000 ether);
+        vm.prank(OWNER);
+        mine.setPaused(false);
+        assertFalse(mine.paused());
+        assertEq(mine.gemReleased(), 0);
+    }
+
+    // A 5 USDC GEM threshold and 5 USDC prize threshold do not have to be
+    // crossed together. A fresh bound for GEM alone must preserve the prize.
+    function testFork_ZeroSeedOnlyBuybackDue() external {
+        vm.skip(block.chainid != C.INK_MAINNET_CHAIN_ID);
+        _issue(TREASURY, 0);
+        _fund();
+        vm.prank(OWNER);
+        mine.setPaused(false);
+        _settleGrid(150e6);
+        assertEq(mine.pendingBuybackUsdc(), 5_760_000);
+        assertEq(mine.pendingQuotronUsdc(), 1_440_000);
+        uint256 cash = USD.balanceOf(address(mine));
+        vm.prank(KEEPER);
+        mine.setSwapBounds(address(gem), 0.2 ether, vm.getBlockTimestamp() + 30);
+        mine.executeBuys();
+        assertEq(mine.pendingBuybackUsdc(), 0);
+        assertEq(mine.pendingQuotronUsdc(), 1_440_000);
+        assertEq(vault.quotronBalance(), 0);
+        assertGe(gem.balanceOf(mine.BURN_SINK()), 1.152 ether);
+        assertEq(USD.balanceOf(address(mine)), cash - 5_760_000);
+        assertEq(mine.totalUsdcLiabilities(), cash - 5_760_000);
+        vm.warp(vm.getBlockTimestamp() + 30 minutes);
+        vm.roll(vm.getBlockNumber() + 1800);
+        vm.prank(KEEPER);
+        mine.setSwapBounds(C.QUOTRON_INK, 0.0001 ether, vm.getBlockTimestamp() + 30);
+        mine.executeBuys();
+        assertEq(mine.pendingQuotronUsdc(), 0);
+        assertGe(vault.quotronBalance(), 0.000144 ether);
+        assertEq(USD.balanceOf(address(mine)), cash - 7_200_000);
+        assertEq(mine.totalUsdcLiabilities(), cash - 7_200_000);
+        assertEq(USD.allowance(address(mine), address(adapter)), 0);
+    }
+
+    function _settleGrid(uint256 amount) private {
+        deal(address(USD), address(this), amount);
+        assertTrue(USD.approve(address(mine), amount));
         uint8[] memory tiles = new uint8[](25);
         for (uint8 i; i < 25; ++i) {
             tiles[i] = i;
         }
-        mine.deployForRound(1, tiles, 25e6);
+        mine.deployForRound(1, tiles, amount);
         uint64 beacon = mine.roundBeacon(1);
         vm.warp(mine.closesAt() + 12);
         vm.roll(vm.getBlockNumber() + 72);
@@ -147,6 +272,10 @@ contract HktRouteTest is Test {
         }
         assertTrue(mine.roundSettled(1));
         assertEq(mine.gemReleased(), 1.2 ether);
+    }
+
+    function _settle() private {
+        _settleGrid(25e6);
         assertEq(mine.pendingQuotronUsdc(), 240_000);
         assertEq(mine.pendingBuybackUsdc(), 960_000);
         assertEq(mine.pendingHktUsdc(), 240_000);

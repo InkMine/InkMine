@@ -19,10 +19,15 @@ After `forge build`, run `npm run check:release` to combine the offline deployme
 | Task | Command | Scope |
 |---|---|---|
 | [Check issuance and fees](PREPARE-HKT.md) | `npm run prepare:hkt -- --current --dev-issuer` | Synthetic identities. Dev issues, Deployer receives the mining reserve. |
+| [Compare zero HKT](PREPARE-HKT.md) | `npm run prepare:hkt -- --current --dev-issuer --zero-seed` | Same allocation, no HKT seed or dev purchase. ETH still required. |
+| [Verify issuance](CHECK-ISSUED.md) | `npm run check:issued -- --tx TX --dev DEV --deployer DEPLOYER --zero-seed` | Two public RPCs. Actual receipt required. |
+| [Preview the waiting page](WAITING.md) | `npm run build:waiting -- --demo` | Offline preview before mining opens. |
 | [Verify funding](OPERATIONS.md#local-accounts) | `npm run funding:ink -- --accounts` | Queries the four public addresses at a common block on two public RPCs. |
 | [Rehearse deployment](PLAN-INK.md) | `npm run plan:ink -- --demo` | Seven offline steps using synthetic addresses. Ends paused. |
 | [Review swap quotes](KEEPER-QUOTES.md) | `npm run quotes:ink` | Dual RPC simulation. GEM awaits a verified pool. |
 | [Exercise upkeep](KEEPER-REHEARSAL.md) | `npm run rehearse:keeper` | Offline scenarios for settlement, refunds and deferred swaps. |
+| [Check the paused deployment](BUY-POLICY.md) | `npm run check:opening -- --input keeper.json OWNER DEV` | Compare reserves, roles and independent GEM sell simulations. |
+| [Read upkeep queues](KEEPER-REHEARSAL.md) | `npm run upkeep:ink -- --input keeper.json` | Inspect queues on both RPCs. CLI has no trusted nonce baseline. |
 | [Preview production data](INK-PREVIEW.md) | `npm run preview:ink -- --serve` | Local read-only preview with no wallet connection. |
 
 Build with Foundry first. These checks never authorize a launch. The public app remains on Sepolia.
