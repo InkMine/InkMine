@@ -1,0 +1,11 @@
+{
+  "mode": "rehearsal",
+  "pair": "GEM/HKT",
+  "quoteSeedRaw": "0",
+  "minQuoteSeedRaw": "0",
+  "devBuyQuoteIn": "0",
+  "combinedFeeBps": 500,
+  "miningStartsPaused": true,
+  "requireVerifiedSellDepth": true,
+  "metadataCandidate": "https://inkmine.ink/assets/gem-metadata.json"
+}

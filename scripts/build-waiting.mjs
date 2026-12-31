@@ -1,3 +1,4 @@
+import {stageMetadata} from "./gem-review.mjs";
 // Standalone informational site. No RPC, wallet, signing, deployment or publishing.
 import {readFileSync,copyFileSync,mkdirSync,mkdtempSync,writeFileSync,lstatSync} from "node:fs";
 import {fileURLToPath,pathToFileURL} from "node:url";
@@ -110,6 +111,7 @@ export function buildWaiting(args) {
   check(lstatSync(out).isDirectory(),"Expected a local output directory");
   const folder=mkdtempSync(join(out,demo?"waiting-demo-":"waiting-review-"));
   mkdirSync(join(folder,"assets"));
+  stageMetadata(join(folder,"assets"));
   for(const name of files)copyFileSync(join(root,"frontend/assets",name),join(folder,"assets",name));
   copyFileSync(join(root,"frontend/waiting/waiting.css"),join(folder,"waiting.css"));
   writeFileSync(join(folder,"index.html"),html);

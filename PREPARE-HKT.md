@@ -2,6 +2,20 @@
 
 [核对工具](scripts/prepare-hkt.mjs)复现 [HktRouteTest](test/HktRoute.t.sol) 的两种发行人安排。它使用合成参与人和无效的演练元数据，输出 `launchOpen` 参数、哈希和待核实事项。所有结果都为 **BLOCKED**。脚本没有钱包入口，不读环境文件，不生成可发送交易，不签名，不广播。
 
+## 当前演练选择
+
+[发行演练配置](config/gem-rehearsal.json) 选择 GEM/HKT，发行人按 Dev 演练。总量 100,000 GEM，LP 10,000，给 Deployer 的 90,000 用于后续矿场储备。开盘目标为每 GEM 4 USDC。首发不注入 HKT、不做 Dev 首买、无需 HKT 授权。Dev 仍需支付发行费与 Gas。平台基础费 1% 另加 Hook 4%，合计 5%。其中销毁、加深 LP 和 Dev 分别占交易金额的 1%、1% 和 2%，平台基础费的分账另外计算。其他金额仍保留作历史比较。
+
+1. `npm run prepare:gem` 按所选方案刷新演练。仅供核查，不把示例地址或演练 URI 当作正式输入。`npm run check:release -- --accounts` 复核账户余额、报价和构建。生产参数需根据签名前的最新区块重算。
+2. 本地站点构建和等待页均包含 `assets/gem-metadata.json`。候选 URI 为 `https://inkmine.ink/assets/gem-metadata.json`。获准发布后运行 `npm run check:gem-content` 检查 JSON 与图标。只接受 HTTPS 直接返回的 200 响应、匹配 MIME 和逐字节一致的内容。公开文件可能改变，需事先确定长期托管方案。校验退出码 0 只表示内容匹配。
+3. 发行前最终核对 Dev、储备接收地址、费率、总量、锁定条件和元数据，保存获批的 HKT 原始单位 FDV。发行后用以下只读命令将链上记录与事先确认的参数比对，不能用回执中的值代替事先批准的值。
+
+```text
+npm run check:issued -- --tx LAUNCH_TX --dev DEV --deployer DEPLOYER --zero-seed --min-quote-seed-raw 0 --metadata-uri APPROVED_URI --start-fdv-quote-raw APPROVED_FDV_RAW
+```
+
+4. 零 HKT 的初始池可能完全无法卖出。发币后继续暂停矿场。通过 `npm run check:opening -- --input keeper.json OWNER DEV` 检查矿场储备、暂停状态与 0.9、4.5、9 GEM 三笔卖出报价。验证真实卖出深度、滑点、扣费后可得金额及持续性，另行决定开矿。单次报价成功、出现首笔买盘、经过固定时间均不会自动开放。
+
 ## 本机复现
 
 在仓库根目录安装项目依赖后运行。前两条命令无需 RPC。第三条命令使用本地 Forge 生成 [IOpen](test/HookitFork.t.sol) 的 ABI，供第四条命令独立复算哈希。若缺少 `out/HookitFork.t.sol/IOpen.json`，Forge ABI 对照测试会跳过。

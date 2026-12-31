@@ -24,6 +24,14 @@ const views=new Interface([
 const check=(ok,reason)=>{if(!ok) throw Error(reason);};
 const hash=h=>isHexString(h,32) && h!==ZeroHash;
 const publicAddress=s=>typeof s==="string" && isHexString(s,20) && getAddress(s)!==ZeroAddress;
+const rawUnits=s=>typeof s==="string" && /^(0|[1-9]\d{0,77})$/.test(s) && BigInt(s)<(1n<<256n);
+const metadata=s=>{
+  if(typeof s!=="string" || s.length>512 || !/^(https|ipfs):\/\/[^/\s?#@\\][^\s?#@\\]*$/i.test(s)) return false;
+  try {
+    const host=new URL(s).hostname.toLowerCase().replace(/\.$/,"");
+    return Boolean(host) && !/(^|\.)invalid$/.test(host);
+  } catch { return false; }
+};
 const topicAddress=t=>{
   check(isHexString(t,32) && t.startsWith("0x"+"0".repeat(24)),"Malformed address topic");
   return getAddress("0x"+t.slice(-40));
@@ -38,7 +46,7 @@ function transfers(logs,token,expected) {
   }
 }
 
-async function verify(url,read,{dev,deployer,launchTx,quoteSeedRaw},fixture) {
+async function verify(url,read,{dev,deployer,launchTx,quoteSeedRaw,minQuoteSeedRaw,metadataURI,startFdvQuoteRaw},fixture) {
   const query=calls=>readWithRetry(read,url,calls);
   const [chain,tx,r]=await query([["eth_chainId"],["eth_getTransactionByHash",launchTx],
     ["eth_getTransactionReceipt",launchTx]]);
@@ -62,14 +70,16 @@ async function verify(url,read,{dev,deployer,launchTx,quoteSeedRaw},fixture) {
     [poolId,net.openHook,12,1,fixture.hashes.configHash]),"Unexpected hook or config");
   const abi=new Interface(["function "+fixture.hashes.signature]);
   const [p,t]=abi.decodeFunctionData("launchOpen",tx.input);
-  const uri=p[2],fdv=t[0],seed=BigInt(quoteSeedRaw);
+  const uri=p[2],fdv=t[0],seed=BigInt(quoteSeedRaw),minimum=BigInt(minQuoteSeedRaw);
+  check(metadata(uri) && (metadataURI===undefined || uri===metadataURI),"Review metadata URI");
+  check(fdv>0n && (startFdvQuoteRaw===undefined || fdv===BigInt(startFdvQuoteRaw)),"Opening FDV mismatch");
+  check(t[2]===minimum,"Minimum quote seed mismatch");
   const base=fixture.launchOpen;
   const params=Object.values({...base.params,metadataURI:uri,markets:[[hkt,10000]]});
-  const terms=Object.values({...base.terms,startFdvQuote:fdv,quoteSeed:seed,allocations:[[deployer,reserve,"0x"]]});
-  check(fdv>0n && BigInt(tx.value)===BigInt(fixture.snapshot.launchFeeWei) &&
+  const terms=Object.values({...base.terms,startFdvQuote:fdv,quoteSeed:seed,minQuoteSeed:minimum,
+    allocations:[[deployer,reserve,"0x"]]});
+  check(BigInt(tx.value)===BigInt(fixture.snapshot.launchFeeWei) &&
     tx.input===abi.encodeFunctionData("launchOpen",[params,terms]),"Launch terms, allocation, fee or seed mismatch");
-  check(/^(https|ipfs):\/\/[^\s?#@]+$/i.test(uri) && uri.length<=512 &&
-    !new URL(uri).hostname.endsWith(".invalid"),"Review metadata URI");
   transfers(logs,gem,[[ZeroAddress,factory,lp+reserve],[factory,manager,lp],[factory,deployer,reserve]]);
 
   const calls=[[gem,"creator"],[gem,"name"],[gem,"symbol"],[gem,"decimals"],[gem,"totalSupply"],
@@ -82,7 +92,7 @@ async function verify(url,read,{dev,deployer,launchTx,quoteSeedRaw},fixture) {
     raw.map((v,i)=>views.decodeFunctionResult(calls[i][1],v));
   check(creator===dev && name==="Gem" && symbol==="GEM" && decimals===18n && supply===lp+reserve &&
     balance===reserve,"Token identity, supply or issuance-block balance mismatch");
-  check(poolAmount===lp && allocated===reserve && target===fdv && used<=seed && (seed===0n || used>0n),
+  check(poolAmount===lp && allocated===reserve && target===fdv && used>=minimum && used<=seed && (seed===0n || used>0n),
     "Unexpected openInfo");
   const payments=seed===0n?[]:[[dev,factory,seed],[factory,manager,used]];
   if(seed>used) payments.push([factory,dev,seed-used]);
@@ -103,19 +113,30 @@ async function verify(url,read,{dev,deployer,launchTx,quoteSeedRaw},fixture) {
   return {blockNumber,blockHash:block.hash,launchId:String(launchId),gem,dev,deployer,initialSqrtPriceX96:String(initialPrice),
     pool:{currency0:a,currency1:b,fee:Number(fee),tickSpacing:Number(spacing),hooks:hook,id:poolId},
     launchTx,callHash:keccak256(tx.input),gemCodeHash:keccak256(code),metadataURI:uri,
-    startFdvQuoteRaw:String(fdv),quoteSeedRaw,usedHktRaw:String(used),deployerBalanceRaw:String(balance),
+    startFdvQuoteRaw:String(fdv),quoteSeedRaw,minQuoteSeedRaw,usedHktRaw:String(used),refundHktRaw:String(seed-used),
+    deployerBalanceRaw:String(balance),
     lpRaw:String(poolAmount),reserveRaw:String(allocated)};
 }
 
-export async function checkIssued({dev,deployer,launchTx,quoteSeedRaw},read=rpc) {
+export async function checkIssued(expected,read=rpc) {
+  const allowed=["dev","deployer","launchTx","quoteSeedRaw","minQuoteSeedRaw","metadataURI","startFdvQuoteRaw"];
+  check(expected && Object.keys(expected).every(k=>allowed.includes(k)),"Unexpected launch expectation");
+  const {dev,deployer,launchTx,quoteSeedRaw,minQuoteSeedRaw="0",metadataURI,startFdvQuoteRaw}=expected;
   check(publicAddress(dev) && publicAddress(deployer) && getAddress(dev)!==getAddress(deployer),"Distinct public roles required");
-  check(hash(launchTx) && typeof quoteSeedRaw==="string" && /^(0|[1-9]\d{0,77})$/.test(quoteSeedRaw) &&
-    BigInt(quoteSeedRaw)<1n<<256n,"Expected launch hash and explicit raw quote seed");
+  check(hash(launchTx) && rawUnits(quoteSeedRaw),"Expected launch hash and explicit raw quote seed");
+  check(rawUnits(minQuoteSeedRaw) && BigInt(minQuoteSeedRaw)<=BigInt(quoteSeedRaw),"Invalid minimum quote seed");
+  check(startFdvQuoteRaw===undefined || (rawUnits(startFdvQuoteRaw) && startFdvQuoteRaw!=="0"),"Invalid opening FDV");
+  check(metadataURI===undefined || metadata(metadataURI),"Invalid metadata URI");
   const urls=[net.rpcUrl,net.rpcUrlSecondary];
   check(urls.every(url=>new URL(url).protocol==="https:") && new Set(urls.map(url=>new URL(url).hostname)).size===2,
     "Two distinct public RPC hosts required");
-  const input={dev:getAddress(dev),deployer:getAddress(deployer),launchTx:launchTx.toLowerCase(),quoteSeedRaw};
+  const input={dev:getAddress(dev),deployer:getAddress(deployer),launchTx:launchTx.toLowerCase(),
+    quoteSeedRaw,minQuoteSeedRaw,metadataURI,startFdvQuoteRaw};
   const fixture=prepareHkt({devIssuer:true,zeroSeed:quoteSeedRaw==="0"});
+  // Use the rehearsal ABI and fee policy only. Its example addresses must never be accepted.
+  const examples=[fixture.roles.deployer,fixture.roles.gameFeeRecipient];
+  check([input.dev,input.deployer].every(a=>!examples.includes(a) && !/^0x([a-f0-9])\1{39}$/i.test(a)),
+    "Synthetic role address forbidden");
   const [a,b]=await Promise.all(urls.map(url=>verify(url,read,input,fixture)));
   check(JSON.stringify(a)===JSON.stringify(b),"RPC evidence disagrees");
   const {gem,pool,blockNumber}=a;
@@ -132,14 +153,18 @@ if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
     const options=new Map(), flags=process.argv.slice(2);
     while(flags.length) {
       const k=flags.shift();
-      check(["--tx","--dev","--deployer","--zero-seed","--quote-seed-raw","--candidate"].includes(k) &&
+      check(["--tx","--dev","--deployer","--zero-seed","--quote-seed-raw","--candidate",
+        "--min-quote-seed-raw","--metadata-uri","--start-fdv-quote-raw"].includes(k) &&
         !options.has(k),"Unknown or duplicate flag");
-      options.set(k,["--zero-seed","--candidate"].includes(k) ? true : flags.shift());
+      const toggle=["--zero-seed","--candidate"].includes(k);
+      check(toggle || (flags[0] && !flags[0].startsWith("--")),"Missing flag value");
+      options.set(k,toggle ? true : flags.shift());
     }
     const zero=options.has("--zero-seed");
     check(zero!==options.has("--quote-seed-raw") && options.get("--quote-seed-raw")!=="0","Select one seed option");
     const report=await checkIssued({launchTx:options.get("--tx"),dev:options.get("--dev"),deployer:options.get("--deployer"),
-      quoteSeedRaw:zero?"0":options.get("--quote-seed-raw")});
+      quoteSeedRaw:zero?"0":options.get("--quote-seed-raw"),minQuoteSeedRaw:options.get("--min-quote-seed-raw"),
+      metadataURI:options.get("--metadata-uri"),startFdvQuoteRaw:options.get("--start-fdv-quote-raw")});
     console.log(JSON.stringify(options.has("--candidate")?report.candidate:report,null,2));
   } catch(e) {
     console.error(JSON.stringify({status:"BLOCKED",error:e.constructor===Error&&!e.code?e.message.slice(0,160):"Invalid data or unavailable evidence"}));
