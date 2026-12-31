@@ -39,6 +39,39 @@ contract InkOpeningCheck {
     error TooEarly();
 
     InkGridMine public immutable parent = InkGridMine(payable(msg.sender));
+    address public pendingOwner;
+    uint256 public ownerDeadline;
+    event OwnerNominated(address indexed nominee, uint256 deadline);
+    event NominationCancelled(address indexed nominee);
+
+    function nominateOwner(address nominee) external {
+        if (msg.sender != parent.owner()) revert NotOwner();
+        _checkNominee(nominee);
+        pendingOwner = nominee;
+        ownerDeadline = block.timestamp + 7 days;
+        emit OwnerNominated(nominee, ownerDeadline);
+    }
+
+    function _checkNominee(address nominee) private view {
+        if (nominee == address(0) || nominee == parent.owner() || nominee == parent.keeper()
+            || nominee == parent.protocolFeeRecipient() || nominee == address(parent)
+            || nominee == address(this)) revert BadPolicy();
+    }
+
+    function cancelOwnerTransfer() external {
+        if (msg.sender != parent.owner()) revert NotOwner();
+        emit NominationCancelled(pendingOwner);
+        delete pendingOwner;
+        delete ownerDeadline;
+    }
+
+    function consumeNomination(address nominee) external {
+        if (msg.sender != address(parent) || pendingOwner != nominee || block.timestamp > ownerDeadline) revert NotOwner();
+        _checkNominee(nominee);
+        delete pendingOwner;
+        delete ownerDeadline;
+    }
+
     struct Policy {
         uint64 threshold;
         uint16 rounds;
@@ -81,7 +114,9 @@ contract InkOpeningCheck {
     }
 
     // The caller uses the actual input budget. A failed check leaves all USDC pending.
-    function requireDue(bool isGem, uint256 amount) external view {
+    function requireDue(address token, uint256 amount) external view {
+        if (token == C.HKT_INK) return;
+        bool isGem = token != C.QUOTRON_INK;
         Policy memory rule = isGem ? gem : quotron;
         if (amount >= rule.threshold) return;
         uint256 first = isGem ? parent.firstBuybackRound() : parent.firstQuotronRound();
@@ -128,8 +163,22 @@ contract InkMainnetMine is InkGridMine {
         emit MaintenanceChanged(true);
     }
 
+    event OwnershipTransferred(address indexed oldOwner, address indexed newOwner);
+
+    function acceptOwnership() external {
+        opening.consumeNomination(msg.sender);
+        emit OwnershipTransferred(owner, msg.sender);
+        owner = msg.sender;
+        _cancelAdapter();
+        _clearQuotes();
+    }
+
+    function _beforeRetire() internal view override {
+        if (!paused) revert BadValue();
+    }
+
     function _beforeBuy(address token, uint256 amount) internal view override {
-        if (token != C.HKT_INK) opening.requireDue(token != C.QUOTRON_INK, amount);
+        opening.requireDue(token, amount);
     }
 
     /// @notice Approve the vault for exactly amount. Only the sender's tokens can be donated.

@@ -38,8 +38,9 @@ export async function checkOpening({deployment,owner,dev,read,now}){
   check(d.market && net.enabled===false && net.chainId===57073,"Reviewed market required");
   const view=await openInkReadView({read,now});
   const state=await readSchedule(view,d);
+  check(!state.ownerDeadline && !state.adapterReadyAt,"Review pending administrative changes before opening");
   check(state.owner===getAddress(owner) && state.fees===getAddress(dev),"Unconfirmed roles");
-  check(state.paused && !state.retired && state.upkeep.slice(1).every(v=>!v) &&
+  check(state.paused && !state.purchasesPaused && !state.retired && state.upkeep.slice(1).every(v=>!v) &&
     Object.values(state.amounts).every(n=>n===0n) && !state.autoDue[0],"Expected an idle paused mine");
   const [[pool],[released],[balance],[creator],[id]]=await view.calls([
     [d.mine,"rewardPool() view returns(uint256)"],[d.mine,"gemReleased() view returns(uint256)"],

@@ -4,7 +4,7 @@
 
 **Mainnet status is `BLOCKED`.** The public site runs Ink Sepolia V5. No production GEM address or opening date has been announced here. The contracts have not had an independent audit.
 
-[Mainnet checklist](MAINNET-READINESS.md) · [运维手册](OPERATIONS.md) · [Keeper 接入](INK-OPERATOR.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [MIT](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md)
+[Mainnet checklist](MAINNET-READINESS.md) · [运维手册](OPERATIONS.md) · [Keeper 接入](INK-OPERATOR.md) · [应急演练](ops/incident-guide/README.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [MIT](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md)
 
 ## Mainnet candidate
 
@@ -27,6 +27,7 @@ After `forge build`, run `npm run check:release` to combine the offline deployme
 | [Verify issuance](CHECK-ISSUED.md) | `npm run check:issued -- --tx TX --dev DEV --deployer DEPLOYER --zero-seed` | Two public RPCs. Actual receipt required. |
 | [Preview the waiting page](WAITING.md) | `npm run build:waiting -- --demo` | Offline preview before mining opens. |
 | [Verify funding](OPERATIONS.md#local-accounts) | `npm run funding:ink -- --accounts` | Queries the four public addresses at a common block on two public RPCs. |
+| [Check role gas budgets](INK-GAS.md) | `npm run gas:ink -- --accounts` | Compare four public balances with a zero-seed scenario at one common Ink block. |
 | [Rehearse deployment](PLAN-INK.md) | `npm run plan:ink -- --demo` | Seven offline steps using synthetic addresses. Ends paused. |
 | [Review swap quotes](KEEPER-QUOTES.md) | `npm run quotes:ink` | Dual RPC simulation. GEM awaits a verified pool. |
 | [Exercise upkeep](KEEPER-REHEARSAL.md) | `npm run rehearse:keeper` | Offline scenarios for settlement, refunds and deferred swaps. |
@@ -171,6 +172,7 @@ The immutable verifier uses [Randamu bls-solidity](https://github.com/randa-mu/b
 ## Permissions
 
 - The standalone mine owner can set keeper and protocol fee recipient. Window length is fixed on creation. The Sepolia registry can retire an idle mine but cannot change its settings. Adapter replacement is proposed with `setSwapAdapter`, then activated after a two-day delay with `activateSwapAdapter`.
+- The mainnet candidate separates `setPaused` for new participation and `setPurchasesPaused` for swaps. Read [the incident guide](ops/incident-guide/README.md). The latter switch, a Keeper change, adapter activation and succession invalidate old bounds. A nomination on the opening controller requires acceptance on the mine within seven days. There is no override for a lost sole owner key.
 - Only the candidate mine owner can change purchase thresholds through `mine.opening().setPurchasePolicy`. Changes take effect immediately and preserve accrued rounds. Donation limits are fixed in [PrizeVault](src/PrizeVault.sol).
 - Protocol fee recipient can claim only the accrued protocol fees: 1% of winning-tile deploys plus 1% of losing-tile deploys.
 - Owner and keeper **cannot** withdraw miners' USDC, mined rewards, the reserved reward pool, staked GEM, or USDC from Stake or Burn. Only the mine can fund its BurnPool, and only through the losing-tile settlement path.

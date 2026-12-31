@@ -28,14 +28,14 @@ function abi(name,functions,source=name) {
 const interfaces=new Map([
   [manifest.mine,abi("InkMainnetMine",[
     "roundMinerCount(uint256) view returns(uint256)","settlementCursor() view returns(uint256)",
-    ...getters("address","opening gameToken swapAdapter prizeVault keeper usdc hkt quotron autoMiner owner protocolFeeRecipient"),
-    ...getters("uint256","pendingHktUsdc pendingMotherlodeHktUsdc pendingQuotronUsdc pendingBuybackUsdc roundBlocks revealTimeout roundId endBlock jackpotFillEpoch drawClosesAt rewardPool gemReleased"),
-    ...getters("bool","paused retired roundOpen jackpotDrawOpen settling refunding hktAllocationPending"),
+    ...getters("address","opening proposedAdapter gameToken swapAdapter prizeVault keeper usdc hkt quotron autoMiner owner protocolFeeRecipient"),
+    ...getters("uint256","pendingHktUsdc pendingMotherlodeHktUsdc pendingQuotronUsdc pendingBuybackUsdc roundBlocks revealTimeout roundId endBlock jackpotFillEpoch drawClosesAt adapterReadyAt rewardPool gemReleased"),
+    ...getters("bool","paused purchasesPaused retired roundOpen jackpotDrawOpen settling refunding hktAllocationPending"),
     "currentWindow() view returns(uint256,uint256,uint256)","roundBeacon(uint256) view returns(uint64)",
     "drawBeacon(uint256) view returns(uint64)","upkeep() view returns(uint256,uint64,uint64,bool,bool,bool)",
     "minOutputPerUsdc(address) view returns(uint256)","quoteValidUntil(address) view returns(uint256)"
   ])],
-  [address(9),abi("InkOpeningCheck",["parent() view returns(address)",
+  [address(9),abi("InkOpeningCheck",["parent() view returns(address)","pendingOwner() view returns(address)","ownerDeadline() view returns(uint256)",
     "purchaseStatus() view returns(uint256,uint256,uint256,uint256,uint256,uint256)"],"InkMainnetMine")],
   [manifest.autoMiner,abi("AutoMiner",[...getters("address","mine usdc"),"due() view returns(uint256,uint256)"])],
   [manifest.adapter,abi("InkV4Adapter",getters("address","mine gem quote"))],
@@ -79,9 +79,10 @@ function fixture({override={},secondary={},reorg=false,nonces=[7,7,7],nonceChang
       gem:manifest.gem,quote:net.hkt,decimals:18n,minOutputPerUsdc:0n,quoteValidUntil:0n,
       pendingHktUsdc:0n,pendingMotherlodeHktUsdc:0n,pendingQuotronUsdc:0n,pendingBuybackUsdc:0n,
       upkeep:[BigInt(at),0n,0n,false,false,false],roundBeacon:round,drawBeacon:round,owner:address(7),
-      protocolFeeRecipient:address(8),roundBlocks:60n,revealTimeout:256n,paused:false,retired:false,
+      protocolFeeRecipient:address(8),roundBlocks:60n,revealTimeout:256n,paused:false,purchasesPaused:false,retired:false,
       roundOpen:false,jackpotDrawOpen:false,settling:false,refunding:false,hktAllocationPending:false,
       currentWindow:[51n,BigInt(at+30),1n],roundId:51n,endBlock:4700n,jackpotFillEpoch:2n,opening:address(9),
+      pendingOwner:ZeroAddress,ownerDeadline:0n,proposedAdapter:ZeroAddress,adapterReadyAt:0n,
       parent:manifest.mine,purchaseStatus:[50000000n,30n,0n,5000000n,10n,0n],
       drawClosesAt:BigInt(at-8),due:[0n,0n],poolManager:p.to===calQuoter?
         "0x6E4723A612831AfB9f5B2a5aE22723c37aAB9560":"0x360E68faCcca8cA495c1B759Fd9EEe466db9FB32",
@@ -256,7 +257,8 @@ test("pre-opening checks use the funded paused mine and quote the GEM sell direc
   assert.equal(orders.length,6);
   assert.ok(orders.every(x=>x.input[1]===true));
   assert.deepEqual(orders.filter(x=>x.url===net.rpcUrl).map(x=>x.input[2]),["0.9","4.5","9"].map(parseEther));
-  for(const change of [{creator:address(9)},{rewardPool:parseEther("89999")},{balanceOf:0n},{gemReleased:1n},{roundId:2n},{paused:false}]){
+  for(const change of [{creator:address(9)},{rewardPool:parseEther("89999")},{balanceOf:0n},{gemReleased:1n},{roundId:2n},{paused:false},{purchasesPaused:true},
+      {pendingOwner:address(6),ownerDeadline:BigInt(at+7)},{proposedAdapter:address(4),adapterReadyAt:BigInt(at+5)}]){
     await assert.rejects(run(change));
   }
   assert.equal((await run({},{quoteExactInputSingle:[800000n,123n]})).report.unavailable.length,3);
@@ -312,4 +314,26 @@ test("failed notification retries, divergent balance halts, and the operator can
   const policy=await observeKeeperCycle({...opts,read:fixture({override:{...buys,purchaseStatus:
     [51000000n,30n,0n,5000000n,10n,0n]}}).read});
   assert.ok(policy.alerts.active.includes("policyMismatch"));
+});
+
+test("emergency controls skip pricing but permit distribution and timeouts, with recovery notifications",async()=>{
+  let calls=0;
+  const override={...buys,purchasesPaused:true,pendingOwner:address(8),ownerDeadline:BigInt(at+60),
+    proposedAdapter:address(9),adapterReadyAt:BigInt(at+10)};
+  const f=fixture({override});
+  const r=await f.run({getReferences:async()=>{calls++;}});
+  assert.equal(r.decision.action,"deferBuys");
+  assert.equal(r.purchaseChecked,false);
+  assert.equal(calls,0);
+  assert.ok(!f.log.some(e=>e.name==="quoteExactInputSingle"));
+  const t=await fixture({override:{...override,hktAllocationPending:true,
+    upkeep:[BigInt(at),0n,0n,false,true,true]}}).run();
+  assert.equal(t.decision.action,"executeBuys");
+  const opts={deployment:manifest,journal,now:()=>at};
+  const disabled=await observeKeeperCycle({...opts,read:f.read});
+  for(const code of ["ownerTransfer","adapterChange","purchasesPaused"]) assert.ok(disabled.alerts.active.includes(code));
+  const restored=await observeKeeperCycle({...opts,read:fixture().read,previousState:disabled.checkpoint});
+  assert.equal(restored.alerts.events.filter(e=>e.kind==="recovered").length,3);
+  await assert.rejects(fixture({secondary:{purchasesPaused:true}}).run(),/disagreement/);
+  await assert.rejects(fixture({override:{adapterReadyAt:1n}}).run(),/proposal/);
 });

@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src 'none'; font-src 'none'; script-src 'self'; style-src 'self'; form-action 'none'; base-uri 'none'; object-src 'none'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex,nofollow">
+  <title>InkMine · 异常处置手册</title>
+  <link rel="stylesheet" href="guide.css">
+  <script src="guide.js" defer></script>
+  <script src="screen.js" defer></script>
+</head>
+<body>
+  <header><div class="wrap">
+    <strong><span aria-hidden="true">⬡</span> InkMine</strong><div>主网候选版 <b>离线演练</b></div>
+  </div></header>
+  <main class="wrap">
+    <h1>异常处置手册</h1>
+    <p class="intro">仅供项目负责人在本机查阅。以下状态均为示例。本页不读取链上状态，不连接钱包，不会执行任何操作。</p>
+    <details>
+      <summary>开始前先核对网络、合约与权限</summary>
+      <ol id="common"></ol>
+    </details>
+    <div class="workspace">
+      <nav aria-label="处置场景" id="menu"></nav>
+      <article aria-labelledby="title">
+        <div class="heading"><span id="label"></span><span id="role"></span></div>
+        <h2 id="title"></h2>
+        <p id="status"></p>
+        <section class="scenario" aria-labelledby="simTitle">
+          <h3 id="simTitle">切换演练条件</h3>
+          <div id="variants" role="group" aria-label="演练条件"></div>
+          <div class="answer" aria-live="polite" aria-atomic="true"><strong id="result"></strong><p id="explanation"></p></div>
+        </section>
+        <section><h3>先排查什么</h3><ol id="inspect"></ol></section>
+        <section><h3>应采取的操作</h3><ol id="action"></ol></section>
+        <section><h3>玩家可做什么</h3><p id="players"></p></section>
+        <section><h3>如何确认处理结果</h3><p id="finish"></p></section>
+      </article>
+    </div>
+    <noscript>请在本机启用 JavaScript，或直接阅读同目录 README.md。</noscript>
+  </main>
+  <footer class="wrap">Ink 57073 · 仅供本地演练 · 请勿发布到生产站</footer>
+</body>
+</html>

@@ -6,11 +6,11 @@ import path from 'node:path';
 import http from 'node:http';
 import { fileURLToPath } from 'node:url';
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
-function run(file,env={}) {
+function run(file,env={},timeoutMs=15000) {
  return new Promise((resolve,reject)=>{
   const child=spawn(process.execPath,[file],{cwd:root,env:{...process.env,...env},windowsHide:true});
   let output=''; child.stdout.on('data',d=>output+=d);child.stderr.on('data',d=>output+=d);
-  const timeout=setTimeout(()=>{child.kill();reject(new Error('Child timeout: '+output));},15000);
+  const timeout=setTimeout(()=>{child.kill();reject(new Error('Child timeout: '+output));},timeoutMs);
   child.on('error',reject);child.on('close',code=>{clearTimeout(timeout);resolve({code,output});});
  });
 }
@@ -71,7 +71,8 @@ test('Sepolia helper refuses an unrecognized mode without sending transactions',
 });
 
 test('public site excludes local signing fixtures and uses a static-host compatible Quicknet module',async()=>{
- const result=await run('scripts/build-static.mjs',{INKMINE_ENV:'ink-sepolia',INKMINE_DIST:'dist-sepolia'});
+ // This case bundles Privy and gathers third-party notices on a cold filesystem.
+ const result=await run('scripts/build-static.mjs',{INKMINE_ENV:'ink-sepolia',INKMINE_DIST:'dist-sepolia'},60000);
  assert.equal(result.code,0);
  const dir=path.join(root,'dist-sepolia');
  const files=await fs.readdir(dir,{recursive:true});

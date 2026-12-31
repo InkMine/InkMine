@@ -87,6 +87,10 @@ export function rehearseKeeper(observations, {
     if (id && deadline > at && (!round || n.timestamp < beaconTime(round)))
       return report("autoRun","AutoMiner batch due",{id:Number(id),limit:3,waiting});
   }
+  if (n.purchasesPaused && (buys || allocating)) {
+    return allocating ? report("executeBuys","Distribute purchased HKT only while swaps are paused",{waiting}) :
+      defer("Purchases paused by Owner",{waiting});
+  }
   if (buys || allocating) {
     if (!same(Object.keys(n.amounts ?? {}).sort(),["buyback","miner","motherlode","prize"]) ||
         !Object.values(n.amounts).every(uint) || buys !== Object.values(n.amounts).some(Boolean))

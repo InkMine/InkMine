@@ -2,6 +2,8 @@
 pragma solidity ^0.8.28;
 
 import {Test} from "forge-std/Test.sol";
+import {InkGridMine} from "../src/InkGridMine.sol";
+import {AutoMiner} from "../src/AutoMiner.sol";
 import {EmissionHarness} from "./MainnetEmission.t.sol";
 import {InkOpeningCheck} from "../src/candidate/InkMainnetMine.sol";
 import {InkGridConfig as C} from "../src/InkGridConfig.sol";
@@ -218,6 +220,205 @@ contract PrizeAndPolicyTest is Test {
         assertEq(mine.powerOf(address(this)), 0);
     }
 
+    function _threeBounds() private {
+        _quotes();
+        vm.prank(mine.keeper());
+        mine.setSwapBounds(address(hkt), 1 ether, vm.getBlockTimestamp() + 60);
+    }
+
+    function _invalidated() private view {
+        assertEq(mine.quoteValidUntil(address(gem)), 0);
+        assertEq(mine.quoteValidUntil(address(q)), 0);
+        assertEq(mine.quoteValidUntil(address(hkt)), 0);
+    }
+
+    function testOwnerTransferExpiryCancelAndRoleSeparation() public {
+        address admin = mine.owner();
+        address next = address(0x789);
+        vm.expectRevert(InkOpeningCheck.NotOwner.selector);
+        rules.nominateOwner(next);
+        vm.startPrank(admin);
+        vm.expectRevert(InkOpeningCheck.BadPolicy.selector);
+        rules.nominateOwner(address(0));
+        address oldKeeper = mine.keeper();
+        vm.expectRevert(InkOpeningCheck.BadPolicy.selector);
+        rules.nominateOwner(oldKeeper);
+        vm.expectRevert(InkGridMine.BadValue.selector);
+        mine.setKeeper(admin);
+        vm.expectRevert(InkGridMine.BadValue.selector);
+        mine.setProtocolFeeRecipient(oldKeeper);
+        rules.nominateOwner(next);
+        mine.setKeeper(next);
+        vm.stopPrank();
+        vm.expectRevert(InkOpeningCheck.NotOwner.selector);
+        rules.consumeNomination(next);
+        vm.prank(next);
+        vm.expectRevert(InkOpeningCheck.BadPolicy.selector);
+        mine.acceptOwnership();
+        vm.startPrank(admin);
+        mine.setKeeper(oldKeeper);
+        rules.cancelOwnerTransfer();
+        vm.stopPrank();
+        vm.prank(next);
+        vm.expectRevert(InkOpeningCheck.NotOwner.selector);
+        mine.acceptOwnership();
+        vm.prank(admin);
+        rules.nominateOwner(next);
+        vm.warp(rules.ownerDeadline() + 1);
+        vm.prank(next);
+        vm.expectRevert(InkOpeningCheck.NotOwner.selector);
+        mine.acceptOwnership();
+        assertEq(mine.owner(), admin);
+    }
+
+    function testTwoStepHandoverInvalidatesOldIntentButPreservesClaims() public {
+        _miss(10e6);
+        uint256 refund = mine.usdcClaimable(miner);
+        address admin = mine.owner();
+        address next = address(0x789);
+        vm.startPrank(admin);
+        rules.nominateOwner(next);
+        mine.setSwapAdapter(address(vault));
+        vm.stopPrank();
+        assertEq(mine.owner(), admin);
+        vm.warp(rules.ownerDeadline());
+        _threeBounds();
+        vm.prank(next);
+        mine.acceptOwnership();
+        _invalidated();
+        assertEq(mine.owner(), next);
+        assertEq(rules.pendingOwner(), address(0));
+        assertEq(rules.ownerDeadline(), 0);
+        assertEq(mine.proposedAdapter(), address(0));
+        assertEq(mine.adapterReadyAt(), 0);
+        vm.prank(admin);
+        vm.expectRevert(InkGridMine.NotOwner.selector);
+        mine.setPaused(true);
+        vm.prank(admin);
+        vm.expectRevert(InkOpeningCheck.NotOwner.selector);
+        rules.setPurchasePolicy(true, 10_000, 1);
+        vm.startPrank(next);
+        mine.setPaused(true);
+        rules.setPurchasePolicy(true, 1e6, 30);
+        vm.stopPrank();
+        assertGt(refund, 0);
+        assertEq(mine.usdcClaimable(miner), refund);
+        vm.prank(miner);
+        mine.claimUsdc();
+        assertEq(mine.usdcClaimable(miner), 0);
+    }
+
+    function testTradingPauseDoesNotFreezeSettlementAndRestartNeedsFreshBounds() public {
+        _threeBounds();
+        vm.expectRevert(InkGridMine.NotOwner.selector);
+        mine.setPurchasesPaused(true);
+        vm.prank(mine.owner());
+        mine.setPurchasesPaused(true);
+        _invalidated();
+        assertTrue(mine.purchasesPaused());
+        assertFalse(mine.paused());
+        vm.prank(mine.keeper());
+        vm.expectRevert(InkGridMine.InvalidSwap.selector);
+        mine.setSwapBounds(address(q), 1, vm.getBlockTimestamp() + 30);
+        _miss(1_250e6);
+        uint256 beforeBalance = usd.balanceOf(address(mine));
+        mine.executeBuys();
+        _ages(1, 1);
+        assertEq(usd.balanceOf(address(mine)), beforeBalance);
+        assertEq(mine.totalUsdcLiabilities(), beforeBalance);
+        vm.prank(mine.owner());
+        mine.setPurchasesPaused(false);
+        mine.executeBuys();
+        _ages(1, 1);
+        _quotes();
+        mine.executeBuys();
+        _ages(0, 0);
+        assertEq(mine.totalUsdcLiabilities(), usd.balanceOf(address(mine)));
+    }
+
+    function testReplaceKeeperAndCancelMatureAdapter() public {
+        _threeBounds();
+        address prior = mine.keeper();
+        address admin = mine.owner();
+        TestRoutes other = new TestRoutes(address(gem));
+        vm.startPrank(admin);
+        mine.setKeeper(address(0x419));
+        mine.setSwapAdapter(address(other));
+        vm.stopPrank();
+        _invalidated();
+        vm.prank(prior);
+        vm.expectRevert(InkGridMine.NotKeeper.selector);
+        mine.setSwapBounds(address(gem), 1, vm.getBlockTimestamp() + 30);
+        vm.warp(mine.adapterReadyAt());
+        vm.expectRevert(InkGridMine.NotOwner.selector);
+        mine.cancelSwapAdapter();
+        vm.startPrank(admin);
+        mine.cancelSwapAdapter();
+        vm.expectRevert(InkGridMine.AdapterNotReady.selector);
+        mine.activateSwapAdapter();
+        vm.stopPrank();
+        assertEq(mine.adapterReadyAt(), 0);
+        assertEq(address(mine.swapAdapter()), address(adapter));
+    }
+
+    function testDoublePauseWithKeeperOfflineAndPublicRefund() public {
+        AutoMiner bot = mine.autoMiner();
+        uint256 before = usd.balanceOf(miner);
+        (uint256 window,,) = mine.currentWindow();
+        vm.startPrank(miner);
+        usd.approve(address(bot), 5e6);
+        bot.start(window, new uint8[](1), 1e6, 5);
+        vm.stopPrank();
+        vm.startPrank(mine.owner());
+        mine.setPaused(true);
+        mine.setPurchasesPaused(true);
+        vm.expectRevert(InkGridMine.RoundStillOpen.selector);
+        mine.retire();
+        vm.stopPrank();
+        vm.prank(miner);
+        bot.stop();
+        assertEq(usd.balanceOf(miner), before - 1e6);
+        uint256 deadline = 1692803367 + (uint256(mine.roundBeacon(window)) - 1) * 3 + 256;
+        vm.warp(deadline);
+        vm.expectRevert(InkGridMine.VoidTooEarly.selector);
+        mine.voidRound();
+        vm.warp(deadline + 1);
+        vm.prank(address(0x987));
+        mine.voidRound();
+        vm.prank(miner);
+        mine.claimUsdc();
+        assertEq(usd.balanceOf(miner), before);
+        assertEq(mine.totalUsdcLiabilities(), 0);
+        assertEq(mine.gemReleased(), 0);
+        assertEq(bot.reserved(), 0);
+    }
+
+    function testPausedDrawDoesNotStartAndTimeoutReturnsPower() public {
+        _miss(10e6);
+        uint256 available = mine.availablePower(miner);
+        vm.prank(miner);
+        mine.enterDraw(1, 1);
+        vm.prank(mine.owner());
+        mine.setPaused(true);
+        deal(address(q), address(vault), 1 ether);
+        mine.executeBuys();
+        assertFalse(mine.jackpotDrawOpen());
+        vm.prank(mine.owner());
+        mine.setPaused(false);
+        mine.executeBuys();
+        assertTrue(mine.jackpotDrawOpen());
+        vm.prank(mine.owner());
+        mine.setPaused(true);
+        uint256 deadline = 1692803367 + (uint256(mine.drawBeacon(1)) - 1) * 3 + 256;
+        vm.warp(deadline);
+        vm.expectRevert(InkGridMine.VoidTooEarly.selector);
+        mine.voidJackpotDraw();
+        vm.warp(deadline + 1);
+        mine.voidJackpotDraw();
+        assertEq(mine.availablePower(miner), available);
+        assertEq(vault.quotronBalance(), 1 ether);
+    }
+
     function testLimitsAndUtcRollover() public {
         for (uint8 kind; kind < 3; ++kind) {
             (uint256 min, uint256 max,,) = vault.limits(kind);
@@ -268,8 +469,12 @@ contract PrizeAndPolicyTest is Test {
         vm.expectRevert(PrizeVault.DonationUnavailable.selector);
         mine.donate(0, 1 ether);
         mine.settleForTest(1, false);
-        vm.prank(mine.owner());
+        vm.startPrank(mine.owner());
+        vm.expectRevert();
         mine.retire();
+        mine.setPaused(true);
+        mine.retire();
+        vm.stopPrank();
         assertEq(vault.donationRoom(0, miner), 0);
     }
 }
