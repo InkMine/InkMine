@@ -1,5 +1,5 @@
 {
   "mode": "rehearsal",
-  "GEM": { "thresholdUsdc": 5, "waitSeconds": 600 },
-  "QUOTRON": { "thresholdUsdc": 5, "waitSeconds": 1800 }
+  "GEM": { "thresholdUsdc": 50, "settledRounds": 30 },
+  "QUOTRON": { "thresholdUsdc": 5, "settledRounds": 10 }
 }

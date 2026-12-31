@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; connect-src 'none'; form-action 'none'; base-uri 'none'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex,nofollow">
+  <link rel="icon" href="../assets/favicon.png">
+  <link rel="stylesheet" href="donate.css">
+  <script defer src="donate.js"></script>
+  <script defer src="preview.js"></script>
+  <title>Donate · InkMine offline preview</title>
+</head>
+<body>
+  <header><div><strong><img src="../assets/favicon.png" width="34" height="34" alt="">InkMine</strong><span>Offline demo · Ink 57073</span></div></header>
+  <main>
+    <p class="eyebrow">Prize pools</p>
+    <h1>Donate</h1>
+    <p>Preview a gift to the prize pool. Donations are final and grant no tickets, Power or extra chances.</p>
+    <section aria-label="Donation preview">
+      <div id="panel">
+        <div id="assets" role="group" aria-label="Token">
+          <button type="button" data-kind="0" aria-pressed="true"><img src="../assets/gem-icon.png" alt="">GEM</button>
+          <button type="button" data-kind="1" aria-pressed="false"><img src="../assets/hkt-icon.png" alt="">HKT</button>
+          <button type="button" data-kind="2" aria-pressed="false"><img src="../assets/quotron-icon.png" alt="">QUOTRON</button>
+        </div>
+        <label for="amount">Donation amount</label>
+        <div class="amount"><input id="amount" inputmode="decimal" autocomplete="off" value="1" maxlength="24" aria-describedby="notice"><span id="unit"></span><button id="max" type="button">Max</button></div>
+        <p id="notice" aria-live="polite"></p>
+        <dl>
+          <div><dt>Per donation</dt><dd id="range"></dd></div>
+          <div><dt>Wallet daily limit</dt><dd id="wallet"></dd></div>
+          <div><dt>Global daily limit</dt><dd id="global"></dd></div>
+          <div><dt>Available now · demo</dt><dd id="room"></dd></div>
+        </dl>
+        <p class="small">Limits reset at 00:00 UTC. Each token has its own daily limits.</p>
+      </div>
+      <aside>
+        <div class="heading"><img id="token" src="../assets/gem-icon.png" alt=""><div><span>Destination</span><h2 id="pool"></h2></div></div>
+        <ol>
+          <li><strong>Approve exact amount</strong><p>Spender · <code>PrizeVault</code></p><b id="approve"></b></li>
+          <li><strong>Donate through the mine</strong><p>Target · <code>InkMainnetMine</code></p><code id="call"></code></li>
+        </ol>
+        <p id="summary" role="status"></p>
+        <p class="small">Sample data only. No wallet connection, approvals or transfers are available.</p>
+      </aside>
+    </section>
+    <label class="demo">Test scenario
+      <select id="scenario">
+        <option value="open">Open</option>
+        <option value="limited">Reduced daily room</option>
+        <option value="empty">Daily limit reached</option>
+        <option value="paused">Maintenance</option>
+        <option value="retired">Retired mine</option>
+        <option value="closing">Round closed</option>
+        <option value="settling">Settling</option>
+        <option value="refunding">Refunding</option>
+        <option value="jackpotDrawOpen">QUOTRON draw open</option>
+        <option value="full">1 QUOTRON in vault</option>
+      </select>
+    </label>
+  </main>
+</body>
+</html>

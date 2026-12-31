@@ -14,24 +14,24 @@ const report = (action, reason, detail={}) => ({readOnly:true, executable:false,
 const halt = reason => report("hold", reason);
 const defer = (reason, detail) => report("deferBuys", reason, detail);
 
-function reviewBuys(node, snapshot, references, now, purchaseWindow) {
+function reviewBuys(node, snapshot, references, now) {
   const {timestamp, amounts, live, upkeep:[,,,processing,buys,allocating]} = node;
   if (!buys) return report("executeBuys", "Continue existing HKT allocation only");
   // executeBuys can touch other routes even during an existing HKT allocation.
   if (snapshot?.mode !== "observed" || snapshot.processing !== processing || snapshot.allocating !== allocating ||
-      ["chainId","block","hash","timestamp","mine","keeper","adapter","amounts","live","tokens"].some(
+      ["chainId","block","hash","timestamp","mine","keeper","adapter","amounts","live","tokens","opening","purchaseStatus"].some(
         key => !same(node[key],snapshot[key]))) return defer("Missing or mismatched observed quote");
   if (["HKT","QUOTRON","GEM"].some(k => !uint(live?.[k]?.rate) || !uint(live[k].until)) ||
       !Object.values(amounts).some(n => n > 0n)) return defer("Unknown swap bounds or budgets");
+  const schedule = purchaseSchedule(node);
   const review = reviewInkQuotes(snapshot,references,now);
-  review.schedule = purchaseSchedule(node,purchaseWindow);
+  review.schedule = schedule;
   for (const [symbol,rule] of Object.entries(review.schedule)) {
     if (rule.eligible || rule.reason==="idle") continue;
-    // An ineligible route may still be live on chain. Withhold the entire
-    // combined call until expiry. No approval or on-chain deadline is changed.
+    // Verified hard gates prevent an under-threshold route from spending.
+    // A route that has become eligible still needs its current bound reviewed.
     review.decisions[symbol] = {status:"defer",reason:rule.reason};
-    if (live[symbol].until >= BigInt(timestamp) && !review.unreviewedLive.includes(symbol))
-      review.unreviewedLive.push(symbol);
+    review.unreviewedLive=review.unreviewedLive.filter(k=>k!==symbol);
   }
   if (review.unreviewedLive.length) return defer("Unreviewed active bounds", {review});
   const reviewed = Object.entries(review.decisions).filter(([,d])=>d.status === "review");
@@ -49,7 +49,7 @@ function reviewBuys(node, snapshot, references, now, purchaseWindow) {
 // Both observations must contain the same normalized public data pinned to one block.
 // proofReady only models the caller's independent proof check. No proof is fetched here.
 export function rehearseKeeper(observations, {
-  now=Math.floor(Date.now()/1000), proofReady=[], snapshot, references, purchaseWindow
+  now=Math.floor(Date.now()/1000), proofReady=[], snapshot, references
 }={}) {
   if (!Array.isArray(observations) || observations.length !== 2 || !observations[0] ||
       observations[0] === observations[1] || !same(...observations)) return halt("Two agreeing RPC observations required");
@@ -91,7 +91,7 @@ export function rehearseKeeper(observations, {
     if (!same(Object.keys(n.amounts ?? {}).sort(),["buyback","miner","motherlode","prize"]) ||
         !Object.values(n.amounts).every(uint) || buys !== Object.values(n.amounts).some(Boolean))
       return defer("Inconsistent pending budgets",{waiting});
-    try { return {...reviewBuys(n,snapshot,references,now,purchaseWindow),waiting}; }
+    try { return {...reviewBuys(n,snapshot,references,now),waiting}; }
     catch { return defer("Invalid quote input",{waiting}); }
   }
   if (waiting.length) return report("awaitProof","Waiting for exact Quicknet beacon",{waiting});

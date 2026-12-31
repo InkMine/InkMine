@@ -9,6 +9,7 @@ const address = byte => "0x"+byte.repeat(20);
 function state({at=due,mineBeacon=0n,draw=0n,processing=false,allocating=false,miner=0n,prize=0n,...rest}={}) {
   return {chainId:57073,block:10,timestamp:at,hash:"0x"+"ab".repeat(32),
     mine:address("11"),keeper:address("22"),adapter:address("33"),
+    opening:address("55"),purchaseStatus:[50000000n,30n,0n,5000000n,10n,prize?1n:0n],
     tokens:{GEM:address("44"),HKT:"0xcf010BA185Fd6ee6027b141e2C32614D673f8258",
       QUOTRON:"0xfe858a0Dd13DB45Cc11E89902B44e139865e2012"},
     live:{HKT:{rate:0n,until:0n},QUOTRON:{rate:0n,until:0n},GEM:{rate:0n,until:0n}},
@@ -78,6 +79,7 @@ test("a missing mining proof does not block a draw, allocation or independent bu
 function prices(n) {
   const {chainId,timestamp,hash,block,keeper,mine,adapter,tokens,amounts,live} = structuredClone(n);
   const snapshot = {chainId,timestamp,hash,block,keeper,mine,adapter,tokens,amounts,live,
+    opening:n.opening,purchaseStatus:[...n.purchaseStatus],
     mode:"observed",processing:false,allocating:n.upkeep[5],legs:{miner:{input:amounts.miner,out:1000000n}}};
   const references = {miner:{chainId,token:tokens.HKT,input:amounts.miner,out:1000000n,
     observedAt:due,validUntil:due+30,authenticated:true,independent:true}};
@@ -101,10 +103,12 @@ test("budgets, addresses, block and live bounds must match the observed price sn
   assert.equal(run(n,prices(n)).action,"reviewBounds");
 });
 
-test("an unprotected active route blocks a combined action, including during HKT distribution",()=>{
+test("hard gates isolate a waiting route, but unreviewed live bounds on eligible routes still block",()=>{
   for (const allocating of [true,false]) {
     const n = state({allocating,miner:1000000n,prize:100n});
     n.live.QUOTRON = {rate:42n,until:BigInt(due)};
+    assert.equal(run(n,prices(n)).action,allocating?"executeBuys":"reviewBounds");
+    n.purchaseStatus[5]=10n;
     const blocked = run(n,prices(n));
     assert.equal(blocked.action,"deferBuys");
     assert.deepEqual(blocked.review.unreviewedLive,["QUOTRON"]);

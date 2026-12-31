@@ -93,6 +93,11 @@ export async function openInkReadView({read:transport=rpc,now=clock}={}) {
       return response;
     };
     return {head,calls:items=>calls(items,request),code:accounts=>code(accounts,request),
+      balance:async keeper=>{
+        const [value]=await request([["eth_getBalance",address(keeper),tag]]);
+        requireThat(/^0x(0|[1-9a-f][0-9a-f]{0,63})$/i.test(value),"Invalid gas balance");
+        return BigInt(value);
+      },
       nonces:keeper=>request([tag,"latest","pending"].map(t=>["eth_getTransactionCount",address(keeper),t]))};
   });
   return {head,calls:items=>calls(items),code:accounts=>code(accounts),confirm,nodes};

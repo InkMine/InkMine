@@ -142,6 +142,11 @@ contract HktRouteTest is Test {
     function _launchAs(address issuer) private {
         _issue(issuer, 150e6);
         _fund();
+        // Exercise individual swaps on the small one-round fixture.
+        vm.startPrank(OWNER);
+        mine.opening().setPurchasePolicy(true, 50e6, 1);
+        mine.opening().setPurchasePolicy(false, 5e6, 1);
+        vm.stopPrank();
         vm.prank(OWNER);
         mine.setPaused(false);
     }
@@ -218,6 +223,69 @@ contract HktRouteTest is Test {
 
     // A 5 USDC GEM threshold and 5 USDC prize threshold do not have to be
     // crossed together. A fresh bound for GEM alone must preserve the prize.
+    function testFork_DefaultAmountsAndAllPrizeAssets() external {
+        vm.skip(block.chainid != C.INK_MAINNET_CHAIN_ID);
+        _issue(TREASURY, 150e6);
+        _fund();
+        vm.prank(OWNER);
+        mine.setPaused(false);
+        // 25 tiles at 52.10 USDC each. Losing volume is 1,250.40 USDC.
+        _settleGrid(1_302_500_000);
+        assertEq(mine.pendingBuybackUsdc(), 50_016_000);
+        assertEq(mine.pendingQuotronUsdc(), 12_504_000);
+        vm.startPrank(KEEPER);
+        mine.setSwapBounds(address(gem), 0.2 ether, vm.getBlockTimestamp() + 30);
+        mine.setSwapBounds(C.QUOTRON_INK, 0.0001 ether, vm.getBlockTimestamp() + 30);
+        mine.setSwapBounds(C.HKT_INK, 100 ether, vm.getBlockTimestamp() + 30);
+        vm.stopPrank();
+        mine.executeBuys();
+        assertEq(mine.pendingBuybackUsdc(), 0);
+        assertEq(mine.pendingQuotronUsdc(), 0);
+        assertEq(mine.totalUsdcLiabilities(), USD.balanceOf(address(mine)));
+        assertEq(USD.allowance(address(mine), address(adapter)), 0);
+        uint256 prize = vault.quotronBalance();
+        uint256 hktPot = mine.motherlodeHktPot();
+        assertGe(prize, 0.0012504 ether);
+        assertGe(gem.balanceOf(mine.BURN_SINK()), 10.0032 ether);
+        emit log_named_decimal_uint("GEM received by burn sink", gem.balanceOf(mine.BURN_SINK()), 18);
+        emit log_named_decimal_uint("QUOTRON received by prize vault", prize, 18);
+        mine.claimHkt();
+        assertTrue(HKT.approve(address(vault), 1 ether));
+        mine.donate(1, 1 ether);
+        assertEq(mine.motherlodeHktPot(), hktPot + 1 ether);
+        // A local donor fixture, no manipulation of the production vault balance.
+        deal(C.QUOTRON_INK, address(this), 0.001 ether);
+        assertTrue(QUOTRON.approve(address(vault), 0.001 ether));
+        mine.donate(2, 0.001 ether);
+        assertEq(vault.quotronBalance(), prize + 0.001 ether);
+    }
+
+    function testFork_DefaultWaitAndDonate() external {
+        vm.skip(block.chainid != C.INK_MAINNET_CHAIN_ID);
+        _issue(TREASURY, 150e6);
+        _fund();
+        vm.prank(OWNER);
+        mine.setPaused(false);
+        _settle();
+        vm.startPrank(KEEPER);
+        mine.setSwapBounds(address(gem), 0.2 ether, vm.getBlockTimestamp() + 30);
+        mine.setSwapBounds(C.QUOTRON_INK, 0.0001 ether, vm.getBlockTimestamp() + 30);
+        vm.stopPrank();
+        mine.executeBuys();
+        assertEq(mine.pendingBuybackUsdc(), 960_000);
+        assertEq(mine.pendingQuotronUsdc(), 240_000);
+        mine.claimTokens();
+        uint256 pot = mine.motherlodePot();
+        uint256 reserve = mine.rewardPool();
+        assertTrue(gem.approve(address(vault), 0.1 ether));
+        mine.donate(0, 0.1 ether);
+        mine.syncRewards();
+        assertEq(mine.motherlodePot(), pot + 0.1 ether);
+        assertEq(mine.rewardPool(), reserve);
+        assertEq(gem.allowance(address(this), address(vault)), 0);
+        assertEq(mine.gemReleased(), 1.2 ether);
+    }
+
     function testFork_ZeroSeedOnlyBuybackDue() external {
         vm.skip(block.chainid != C.INK_MAINNET_CHAIN_ID);
         _issue(TREASURY, 0);
@@ -226,6 +294,9 @@ contract HktRouteTest is Test {
         mine.setPaused(false);
         _settleGrid(150e6);
         assertEq(mine.pendingBuybackUsdc(), 5_760_000);
+        vm.startPrank(OWNER);
+        mine.opening().setPurchasePolicy(true, 5e6, 30);
+        vm.stopPrank();
         assertEq(mine.pendingQuotronUsdc(), 1_440_000);
         uint256 cash = USD.balanceOf(address(mine));
         vm.prank(KEEPER);
@@ -239,6 +310,11 @@ contract HktRouteTest is Test {
         assertEq(mine.totalUsdcLiabilities(), cash - 5_760_000);
         vm.warp(vm.getBlockTimestamp() + 30 minutes);
         vm.roll(vm.getBlockNumber() + 1800);
+        (,,,,, uint256 waited) = mine.opening().purchaseStatus();
+        assertEq(waited, 1);
+        vm.startPrank(OWNER);
+        mine.opening().setPurchasePolicy(false, 5e6, 1);
+        vm.stopPrank();
         vm.prank(KEEPER);
         mine.setSwapBounds(C.QUOTRON_INK, 0.0001 ether, vm.getBlockTimestamp() + 30);
         mine.executeBuys();

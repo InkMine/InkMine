@@ -1,6 +1,6 @@
 # InkMine release rehearsal
 
-**Hold production.** The public app is on [Ink Sepolia](https://inkmine.ink/). No production GEM address, signing key or live swap integration is configured. The fork simulates issuance with a placeholder metadata URI and fresh test identities. Never publish the fork's token, pool or mine addresses.
+**Mainnet status is `BLOCKED`.** The public app is on [Ink Sepolia V5](https://inkmine.ink/). No production GEM address, signing service or live swap integration is configured. The fork simulates issuance with a placeholder metadata URI and fresh test identities. Never publish the fork's token, pool or mine addresses.
 
 ## Proposed Hookit launch
 
@@ -37,6 +37,8 @@ Use the [GEM/HKT test](test/HktRoute.t.sol) for this release. A single market ta
 | 65,129,447 | 15,265.278578 | 4.000192 | 0.000059465810381072 | 0.223194619520584226 |
 
 Each row models an independent local issuance, a dedicated owner EOA, a paused mine with 90,000 GEM funded, a 25 USDC round across all tiles, and settlement. The 24 USDC on losing tiles generates four swap budgets. The miner and Motherlode HKT routes use 0.24 and 0.12 USDC respectively. Buyback uses 0.96 USDC via HKT into GEM for the sink. Prize funding uses 0.24 USDC via the USDC/native ETH pool into QUOTRON on Calamari for PrizeVault. This last step needs no ETH deposit from the player. Network transactions still require gas. Either the GEM or QUOTRON leg can defer while the other succeeds. The tests check exact receipts, remaining liabilities, independent retry and zero repeat spending.
+
+For small single-round swap tests on the HKT and USDT0 forks, the test owner explicitly lowers both round limits to one. With production defaults, the first 0.96 USDC GEM and 0.24 USDC QUOTRON budgets remain pending even with valid quotes. The separate zero-seed fixture lowers the GEM threshold to 5 USDC, then changes QUOTRON to one round only after checking that 30 minutes of waiting did not advance its count.
 
 A separate test spends only the prize budget and checks that the USDC/native ETH pool moves while USDC/HKT and native ETH/HKT stay unchanged. An earlier three-hop path bought 0.000066557648150870 and 0.000057666745267264 QUOTRON respectively at these blocks. These two observations cannot predict later execution.
 
@@ -114,17 +116,35 @@ New builds keep direct mining and Motherlode credits in `unrefinedPrincipal(acco
 
 Live Sepolia V5 uses its original code and charges the full pending balance. Its wallet breakdown uses historical events when available. An incomplete history shows the combined amount. V1–V4 have separate last-holder rules. Changing the site or resetting the V5 test registry cannot install new bytecode.
 
+## Candidate purchase controls
+
+The mainnet candidate checks each funded route on chain, including public calls to `executeBuys()`. GEM becomes eligible at 50 USDC or 30 completed settlements. QUOTRON becomes eligible at 5 USDC or 10 completed settlements. The first funded settlement counts as one. Failed purchases preserve the budget and count. Each success resets only that asset. Empty windows, active rounds and refunds do not advance the counters. Both HKT budgets remain independent of these limits.
+
+Only the mine owner may call `setPurchasePolicy(isGem, thresholdUsdc, maxRounds)` on the contract returned by `opening()`. Use true for GEM and false for QUOTRON. The amount must be 10,000–10,000,000,000 micro-USDC and the round limit 1–1,440. Adjustments preserve existing counts and take effect immediately. A lower threshold can make an old, still-valid floor executable. Check both RPCs, `parent()`, `purchaseStatus()` and the [local configuration](config/buy-policy.json) before resuming buy reviews. Live V5 has no such policy.
+
+## Candidate donations
+
+The [vault](src/PrizeVault.sol) enforces fixed limits in whole-token equivalents with 18 decimal places. Each asset has separate daily totals reset at midnight UTC. Use `donationRoom(kind, donor)` at the time of review.
+
+| Kind and destination | Per donation | Per wallet per UTC day | Global per UTC day |
+|---|---:|---:|---:|
+| 0 · GEM to Motherlode | 0.01–10 | 20 | 100 |
+| 1 · HKT to Motherlode | 1–10,000 | 20,000 | 100,000 |
+| 2 · QUOTRON to PrizeVault | 0.0001–0.1 | 0.2 | 1 |
+
+Approve only the intended amount to PrizeVault, then call `donate(kind, amount)` on the mine. The vault verifies exact receipt from the caller. Contributions grant no Power or extra tickets. Donations close during pauses, retirement, a closed active window, settlement or refunds. QUOTRON donations also close while a draw is open or when the vault already holds at least one QUOTRON. The [offline preview](DONATE-PREVIEW.md) has no signing entry point. This feature is absent from live Sepolia V5.
+
 ## Contracts and launch order
 
 1. Finish the product, economic and operational review before issuance. Confirm the actual seed minimum, role addresses, custody, single owner control, offline recovery and route. Complete the testnet rehearsal with the new claim rule.
 2. On explicit approval, issue the fixed supply and create the market. Trading may begin immediately. Announce its status separately from mining. Reconcile genesis issuance, rounding burn, the locked position and the 90,000 GEM allocation. Use controlled custody until the mine address is verified.
-3. Deploy the [vault](src/PrizeVault.sol), [adapter](src/candidate/InkV4Adapter.sol) tied to the actual pool and paused candidate. It creates [AutoMiner](src/AutoMiner.sol), [BurnPool](src/BurnPool.sol), [QuicknetVerifier](src/drand/QuicknetVerifier.sol) and a read-only InkOpeningCheck. Round settlement, Stake, Refine, Power and the draw remain in the mine. RewardStreams is an internal library. Optional [diagnostics](src/InkMineDiagnostics.sol) observe state. No test registry, reset or faucet belongs in production.
+3. Deploy the [vault](src/PrizeVault.sol), [adapter](src/candidate/InkV4Adapter.sol) tied to the actual pool and paused candidate. It creates [AutoMiner](src/AutoMiner.sol), [BurnPool](src/BurnPool.sol), [QuicknetVerifier](src/drand/QuicknetVerifier.sol) and InkOpeningCheck for opening checks and owner-adjustable purchase limits. Round settlement, Stake, Refine, Power and the draw remain in the mine. RewardStreams is an internal library. Optional [diagnostics](src/InkMineDiagnostics.sol) observe state. No test registry, reset or faucet belongs in production.
 4. Verify the code and one-time bindings. Transfer the exact reserve and call `syncRewards()`. Every resume checks cumulative funding, both bindings, adapter GEM and separation of governance, keeper and fees. The checks cannot establish control of an address, token provenance, price protection or liquidity adequacy.
 5. Verify source, actual quotes, expiry, takeover, frontend and incident procedures before governance calls `setPaused(false)`. Continue servicing pending work and claims during maintenance. See [operator procedures](OPERATIONS.md).
 
 At blocks 65,079,056 and 65,129,447 the [USDT0 fork](test/UsdtRoute.t.sol) exercised simulated issuance, a governance stand-in, the full reserve, a 25 USDC play, Quicknet settlement, 0.9 GEM net to the sole miner, 0.1 GEM to the treasury and a 22.11 USDC refund. At the latter block 0.96 USDC bought about 0.2277 GEM for the sink after a failed minimum and successful retry. Tests also exercise the full HKT, QUOTRON and GEM batch, burning, staking and withdrawal. Never copy fixture bounds into a keeper.
 
-The pinned compiler produces 24,493 runtime bytes for the candidate, leaving 83 under the 24,576-byte limit. Creation with seven static arguments uses 43,393 bytes. Recheck the exact release build.
+The pinned compiler produces 23,991 runtime bytes for the candidate, leaving 585 under the 24,576-byte limit. Creation with seven static arguments uses 44,989 bytes, leaving 4,163 under the 49,152-byte limit. Recheck the exact release build.
 
 ## Reproduce the checks
 
@@ -166,6 +186,8 @@ The original hook tax was 300 bps. The split used 1,667 / 5,000 / 3,333 bps of t
 The Open factory read 0.0005 ETH for launch and a 5,000 USD default FDV during this rehearsal. The 0.005 ETH registration bond belongs to a separate launchpad registration path. The direct fork launch did not register a launchpad. Re-read these values and estimate gas with the final parameters. Neither FDV nor a setup bond is a gas estimate.
 
 ## Conditions before production
+
+The [restricted signer](INK-SIGNER.md) supports six calls for settlement, expiry, draw and AutoMiner operations. It requires simulation on both RPCs, an approved request, a reconciled [receipt journal](KEEPER-JOURNAL.md) and an external signing adapter. It excludes deployment, administration, token approvals, quote updates and purchases. It cannot broadcast. The [signed reference client](INK-REFERENCE.md) only verifies price data. [Local alerts](INK-ALERTS.md) require a persistent state store, approved delivery endpoint and an independent heartbeat before operational use.
 
 1. Confirm the supply, the 90/10 allocation, pair, position lock, opening valuation, quote liquidity, metadata and creator payout. Review the six-stage release, custody and redemption stress. Players still enter with USDC.
 2. Rotate all exposed credentials. Use new production identities for issuance and fees, a dedicated keeper and a separate single-signature owner. The candidate accepts an EOA and requires four distinct addresses at construction. Owner replacement is unavailable. Confirm the address, control and backup before funding. See the [local account workflow](OPERATIONS.md#local-accounts). The original V5 sets owner to the constructor caller. Verify the selected code and governance before funding. Never use the test season factory, reset control, mock faucet or test signer in production.
