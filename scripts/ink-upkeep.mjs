@@ -35,7 +35,7 @@ export function publicDeployment(d) {
 
 async function readPurchases(view,state) {
   // The verified mine runtime pins this child via an immutable.
-  const [[opening]]=await view.calls([[state.mine,"opening() view returns(address)"]]);
+  const {opening}=state;
   requireThat(opening!==ZeroAddress && opening!==state.mine,"Unexpected opening contract");
   const [[parent],values]=await view.calls([[opening,"parent() view returns(address)"],
     [opening,"purchaseStatus() view returns(uint256,uint256,uint256,uint256,uint256,uint256)"]]);
@@ -46,21 +46,27 @@ async function readPurchases(view,state) {
 export async function readSchedule(view,d,{includePurchases=true}={}) {
   const {mine,autoMiner}=d;
   const getter=(name,type="uint256",target=mine)=>[target,name+"() view returns("+type+")"];
-  const flags=["paused","retired","roundOpen","jackpotDrawOpen","settling","refunding","hktAllocationPending"];
+  const flags=["paused","purchasesPaused","retired","roundOpen","jackpotDrawOpen","settling","refunding","hktAllocationPending"];
   const [state,bindings,queues,window]=await Promise.all([
     observeInkMine(view,d),
     view.calls([getter("autoMiner","address"),getter("mine","address",autoMiner),getter("usdc","address",autoMiner),
-      getter("owner","address"),getter("protocolFeeRecipient","address"),getter("roundBlocks"),getter("revealTimeout")]),
+      getter("owner","address"),getter("protocolFeeRecipient","address"),getter("roundBlocks"),getter("revealTimeout"),
+      getter("opening","address"),getter("proposedAdapter","address"),getter("adapterReadyAt")]),
     view.calls(flags.map(name=>getter(name,"bool"))),
     view.calls([getter("due","uint256,uint256",autoMiner),getter("currentWindow","uint256,uint256,uint256"),
       getter("roundId"),getter("endBlock"),getter("jackpotFillEpoch"),getter("drawClosesAt")]),
     view.code({[autoMiner]:d.hashes.autoMiner})
   ]);
-  const [[auto],[source],[usdc],[owner],[fees],[duration],[revealTimeout]]=bindings;
+  const [[auto],[source],[usdc],[owner],[fees],[duration],[revealTimeout],[opening],[proposedAdapter],[adapterReadyAt]]=bindings;
+  requireThat(opening!==ZeroAddress && opening!==mine,"Unexpected controller");
+  const [[pendingOwner],[ownerDeadline]]=await view.calls([
+    getter("pendingOwner","address",opening),getter("ownerDeadline","uint256",opening)]);
+  requireThat((proposedAdapter===ZeroAddress)===(adapterReadyAt===0n) &&
+    (pendingOwner===ZeroAddress)===(ownerDeadline===0n),"Inconsistent maintenance proposal");
   requireThat(auto===autoMiner && source===mine && usdc===getAddress(net.usdc),"AutoMiner bindings disagree");
   requireThat(duration===60n && revealTimeout===256n && new Set([owner,fees,state.keeper,ZeroAddress]).size===4,
     "Unexpected mainnet roles or timing");
-  const [[paused],[retired],[open],[drawing],[settling],[refunding],[allocating]]=queues;
+  const [[paused],[purchasesPaused],[retired],[open],[drawing],[settling],[refunding],[allocating]]=queues;
   const [[id,deadline],[windowId,closesAt],[roundId],[endBlock],[epoch],[drawClosesAt]]=window;
   const [at,round,draw,processing,buys,distributing]=state.upkeep;
   requireThat(open===Boolean(round) && drawing===Boolean(draw) && distributing===allocating &&
@@ -80,7 +86,8 @@ export async function readSchedule(view,d,{includePurchases=true}={}) {
     requireThat(check.every(([,key,value,close],i)=>key>0n && values[i][0]===value &&
       close>=1692803367n && (close-1692803367n)/3n+4n===value),"Incorrect active beacon");
   }
-  const result={chainId:57073,...view.head,...state,autoMiner,owner,fees,paused,retired,revealTimeout,
+  const result={chainId:57073,...view.head,...state,autoMiner,owner,fees,paused,purchasesPaused,retired,revealTimeout,
+    opening,proposedAdapter,adapterReadyAt,pendingOwner,ownerDeadline,
     autoDue:[id,deadline],settling,refunding,windowId,closesAt,roundId,endBlock,epoch,drawClosesAt};
   if (includePurchases) {
     Object.assign(result,await readPurchases(view,result));
@@ -126,7 +133,7 @@ export async function collectInkUpkeep({deployment,journal,proofReady,references
   let snapshot;
   // Quote only the buy queue. Neither a pending receipt nor an outstanding
   // settlement should wait for a market read.
-  const purchaseChecked=preliminary.action==="deferBuys" && states[0].upkeep[4];
+  const purchaseChecked=!states[0].purchasesPaused && preliminary.action==="deferBuys" && states[0].upkeep[4];
   if (purchaseChecked) {
     let schedule;
     try {

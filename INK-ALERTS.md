@@ -10,6 +10,8 @@ node scripts/ink-alerts.mjs --stdin < sample.json
 
 前两条用合成样本演练，测试网络请求全部由桩函数替代。第三条适用于支持输入重定向的终端，PowerShell 可用 `Get-Content -Raw sample.json | node scripts/ink-alerts.mjs --stdin`。输入是单个 JSON 对象，含 `sample` 与上轮输出的 `state`，首次可省略状态。命令行不支持投递。退出码 0 表示本次检查正常，2 有活跃告警，1 输入错误。
 
+对主网候选，采集器同时读取 `purchasesPaused`、`paused`、`ownerDeadline` 和 `adapterReadyAt`。交易暂停时抑制预期的购买延迟提示。入场暂停、交易暂停和适配器提案单独告警，Owner 提名按严重事件处理。过期未清除的提名仍会提示复核，直到撤销或成功交接。告警模块无解除暂停的权限。详见[应急演练](ops/incident-guide/README.md)。
+
 ## 集成
 
 ```js

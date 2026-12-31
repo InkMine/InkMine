@@ -40,7 +40,7 @@ contract InkGridMine {
     IERC20Mine public quotron;
     IERC20Mine public usdc;
     PrizeVault public prizeVault;
-    AutoMiner public immutable autoMiner;
+    AutoMiner public autoMiner;
     BurnPool public burnPool;
 
     address public owner;
@@ -58,11 +58,12 @@ contract InkGridMine {
     uint256[] public playedRounds;
     bool public retired;
     bool public paused;
+    bool public purchasesPaused;
     uint256 public roundId;
     bool public roundOpen;
     uint256 public startBlock;
     uint256 public endBlock;
-    QuicknetVerifier public immutable verifier = new QuicknetVerifier();
+    QuicknetVerifier public verifier = new QuicknetVerifier();
     uint256 internal constant GENESIS = 1692803367;
     uint256 internal constant ENTRY_SECONDS = 60;
     uint256 public closesAt;
@@ -195,6 +196,8 @@ contract InkGridMine {
     event SwapAdapterUpdated(address indexed adapter);
     event Retired();
     event MaintenanceChanged(bool paused);
+    event PurchasesPaused(bool paused);
+    event AdapterCancelled(address indexed adapter);
     event QuicknetProof(bytes32 indexed domain, uint256 indexed id, uint64 beacon, bytes signature);
     event PowerEntered(uint256 indexed epoch, address indexed player, uint256 power);
     event RoundOpened(uint256 indexed roundId, uint256 startBlock, uint256 endBlock);
@@ -254,8 +257,12 @@ contract InkGridMine {
     error ZeroAddress();
     error DrawNotOpen();
 
-    modifier onlyOwner() {
+    function _requireOwner() private view {
         if (msg.sender != owner) revert NotOwner();
+    }
+
+    modifier onlyOwner() {
+        _requireOwner();
         _;
     }
 
@@ -264,10 +271,18 @@ contract InkGridMine {
         _;
     }
 
-    modifier nonReentrant() {
+    function _lock() private {
         if (locked != 1) revert Reentrant();
         locked = 2;
+    }
+
+    modifier nonReentrant() {
+        _lock();
         _;
+        _unlock();
+    }
+
+    function _unlock() private {
         locked = 1;
     }
 
@@ -322,12 +337,15 @@ contract InkGridMine {
 
     function setKeeper(address keeper_) external onlyOwner {
         if (keeper_ == address(0)) revert ZeroAddress();
+        if (keeper_ == owner || keeper_ == protocolFeeRecipient) revert BadValue();
+        _clearQuotes();
         keeper = keeper_;
         emit KeeperUpdated(keeper_);
     }
 
     function setProtocolFeeRecipient(address recipient_) external onlyOwner {
         if (recipient_ == address(0)) revert ZeroAddress();
+        if (recipient_ == owner || recipient_ == keeper) revert BadValue();
         protocolFeeRecipient = recipient_;
         emit ProtocolFeeRecipientUpdated(recipient_);
     }
@@ -339,16 +357,39 @@ contract InkGridMine {
         emit AdapterProposed(adapter_, adapterReadyAt);
     }
 
+    /// @notice Stop purchases without stopping mining, claims, or distribution of purchased HKT.
+    function setPurchasesPaused(bool value) external onlyOwner {
+        if (purchasesPaused == value) revert BadValue();
+        purchasesPaused = value;
+        _clearQuotes();
+        emit PurchasesPaused(value);
+    }
+
+    function cancelSwapAdapter() external onlyOwner {
+        _cancelAdapter();
+    }
+
+    function _cancelAdapter() internal {
+        if (proposedAdapter == address(0)) return;
+        emit AdapterCancelled(proposedAdapter);
+        proposedAdapter = address(0);
+        adapterReadyAt = 0;
+    }
+
     function activateSwapAdapter() external onlyOwner nonReentrant {
         if (proposedAdapter == address(0) || block.timestamp < adapterReadyAt) revert AdapterNotReady();
         _approveUsdc(address(swapAdapter), 0);
         swapAdapter = ISwapAdapter(proposedAdapter);
         proposedAdapter = address(0);
         adapterReadyAt = 0;
+        _clearQuotes();
+        emit SwapAdapterUpdated(address(swapAdapter));
+    }
+
+    function _clearQuotes() internal {
         delete quoteValidUntil[address(hkt)];
         delete quoteValidUntil[address(quotron)];
         delete quoteValidUntil[address(gameToken)];
-        emit SwapAdapterUpdated(address(swapAdapter));
     }
 
     function _approveUsdc(address spender, uint256 amount) internal {
@@ -358,6 +399,7 @@ contract InkGridMine {
     /// @notice Keeper supplies a net-output floor from an independently checked quote.
     /// Quotes expire; unset or stale bounds leave budgets pending. They are not an oracle.
     function setSwapBounds(address token, uint256 minimumPerUsdc, uint256 validUntil) external onlyKeeper {
+        if (purchasesPaused) revert InvalidSwap();
         if (token != address(hkt) && token != address(quotron) && token != address(gameToken)) revert BadValue();
         if (minimumPerUsdc == 0 || validUntil <= block.timestamp || validUntil > block.timestamp + 30 minutes) {
             revert BadValue();
@@ -371,7 +413,7 @@ contract InkGridMine {
 
     /// @dev Self-call makes token movements and allowance changes atomic on a caught swap failure.
     function checkedSwap(uint256 amount, address token, address recipient) external returns (uint256 received) {
-        if (msg.sender != address(this)) revert InvalidSwap();
+        if (msg.sender != address(this) || purchasesPaused) revert InvalidSwap();
         uint256 minimum = amount * minOutputPerUsdc[token] / 1e6;
         if (minimum == 0 || block.timestamp > quoteValidUntil[token]) revert InvalidSwap();
         _beforeBuy(token, amount);
@@ -387,9 +429,12 @@ contract InkGridMine {
         if (received < minimum || usdc.balanceOf(address(this)) != inputBefore - amount) revert InvalidSwap();
     }
 
+    function _beforeRetire() internal view virtual {}
+
     /// @notice Close entry only. No funds move and every existing claim remains available.
     function retire() external onlyOwner {
         if (roundOpen || jackpotDrawOpen) revert RoundStillOpen();
+        _beforeRetire();
         retired = true;
         emit Retired();
     }
@@ -1067,7 +1112,7 @@ contract InkGridMine {
     function _maybeOpenJackpotDraw() internal {
         uint256 epoch = jackpotFillEpoch;
         uint256 weight = epochTotalWeight[epoch];
-        if (jackpotDrawOpen || weight == 0 || prizeVault.quotronBalance() < InkGridConfig.QUOTRON_UNIT) return;
+        if (paused || retired || jackpotDrawOpen || weight == 0 || prizeVault.quotronBalance() < InkGridConfig.QUOTRON_UNIT) return;
         jackpotDrawOpen = true;
         drawClosesAt = block.timestamp + ENTRY_SECONDS;
         drawBeacon[epoch] = _beacon(drawClosesAt);

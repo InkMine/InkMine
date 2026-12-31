@@ -4,6 +4,7 @@ import {pathToFileURL} from "node:url";
 import {beaconTime} from "../frontend/quicknet.mjs";
 
 const severity={
+  ownerTransfer:"critical",adapterChange:"warning",purchasesPaused:"warning",entryPaused:"warning",
   policyMismatch:"critical",quoteSource:"warning",purchaseState:"critical",simulationFailed:"critical",
   rpc:"critical",stale:"critical",hold:"critical",balanceUnknown:"warning",balanceLow:"critical",
   receiptFailed:"critical",receiptUnknown:"critical",receiptDelayed:"critical",
@@ -86,6 +87,10 @@ export function evaluateInkAlerts(sample={},previousState=null,{
   if(valid)flag("stale",!fresh);
   if(fresh) {
     const {decision,progress}=sample;
+    if (uint(n.ownerDeadline)) flag("ownerTransfer",BigInt(n.ownerDeadline)>0n);
+    if (uint(n.adapterReadyAt)) flag("adapterChange",BigInt(n.adapterReadyAt)>0n);
+    if (typeof n.purchasesPaused==="boolean") flag("purchasesPaused",n.purchasesPaused);
+    if (typeof n.paused==="boolean") flag("entryPaused",n.paused);
     if (sample.simulated!==undefined) flag("simulationFailed",sample.simulated===false);
     if (Array.isArray(sample.alerts) && sample.purchaseChecked===true) {
       const has=prefix=>sample.alerts.some(code=>typeof code==="string" && code.startsWith(prefix));
@@ -123,7 +128,7 @@ export function evaluateInkAlerts(sample={},previousState=null,{
     const schedule=decision?.review?.schedule;
     const accumulating=schedule && ["GEM","QUOTRON"].every(k=>["idle","accumulating"].includes(schedule[k]?.reason)) &&
       count(n.amounts?.miner)===0 && count(n.amounts?.motherlode)===0;
-    const deferred=buys && !accumulating && (action==="deferBuys" || action==="reviewBounds" ||
+    const deferred=!n.purchasesPaused && buys && !accumulating && (action==="deferBuys" || action==="reviewBounds" ||
       Object.values(decision?.review?.decisions??{}).some(d=>d?.status==="defer"));
     flag("quoteDelayed",delayed("quote",deferred,quoteSeconds));
     const busy=["autoRun","executeBuys","resolve","resolveJackpot","voidRound","voidJackpotDraw"].includes(action);
