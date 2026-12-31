@@ -6,7 +6,7 @@
     <meta name="color-scheme" content="dark" />
     <title>Mine · InkMine</title>
     <link rel="preload" href="./vendor/ethers.umd.min.js" as="script" />
-    <link rel="modulepreload" href="./app.js?v=9" />
+    <link rel="modulepreload" href="./ink-4cb610f22cfa0761.js" />
     <link rel="icon" href="./assets/favicon.png" />
     <link rel="preload" href="./assets/spacegrotesk.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="preload" href="./assets/ibmplexmono.woff2" as="font" type="font/woff2" crossorigin />
@@ -15,7 +15,7 @@
     <link rel="stylesheet" href="./stake.css?v=7" />
     <link rel="stylesheet" href="./explore.css?v=7" />
     <link rel="stylesheet" href="./v5.css?v=9" />
-  </head>
+  <style>#purchaseNote{margin:0 0 16px;padding:12px 16px;border:1px solid #6f522f;border-radius:14px;background:#2b2118;color:#f3dab9;font-size:14px;line-height:1.55}#purchaseNote b{display:inline-block;margin-right:8px;color:#ffc574}#purchaseNote a{color:#ffe4bf;text-decoration:underline;white-space:nowrap}</style></head>
   <body>
     <svg class="sprites" aria-hidden="true" width="0" height="0">
       <defs>
@@ -98,7 +98,7 @@
     </header>
     <main>
       <div id="maintNote" hidden role="status"></div>
-      <div id="archiveNote" hidden>Archived test season · You can claim, unstake and stop old plans. <a href="./">Back to live mine ↗</a></div>
+      <aside id="purchaseNote" role="status"><b id="purchaseStatus">Checking purchase status</b> <span id="purchaseDetail">HKT rewards, GEM buybacks and QUOTRON purchases may be paused.</span> Mining and USDC claims are separate. <a href="#about/fees">Details ↗</a></aside>
       <div id="chainBanner" role="status" hidden></div>
       <section data-page="mine">
         <div class="mine-layout">
@@ -107,7 +107,7 @@
               <img src="./assets/gem-icon.png" alt="" />
               <div>Motherlode <span class="payoutHint">80% reward</span>
                 <div class="potSwap">
-                  <strong class="cash"><b id="rewardValue">—</b> <small>test USDC</small></strong>
+                  <strong class="cash"><b id="rewardValue">—</b> <small>USDC est.</small></strong>
                   <strong class="tokens"><span><b id="motherlodeHkt">—</b> HKT</span><span><b id="motherlode">—</b> GEM</span></strong>
                 </div>
               </div>
@@ -126,12 +126,8 @@
             ><div>
               Round emission<strong><b id="emission">—</b> GEM</strong>
             </div>
-            <span class="histogram" aria-hidden="true"
-              ><i style="height: 40px"></i><i style="height: 31px"></i><i style="height: 25px"></i
-              ><i style="height: 20px"></i><i style="height: 16px"></i><i style="height: 13px"></i
-              ><i style="height: 10px"></i><i style="height: 8px"></i><i style="height: 6px"></i></span
-          ></a>
-          <div class="arena">
+            <span class="histogram" aria-hidden="true"><i style="height:40px"></i><i style="height:23px"></i><i style="height:14px"></i><i style="height:9px"></i><i style="height:6px"></i><i style="height:4px"></i></span></a>
+<div class="arena">
             <div class="score">
               <div class="roundIntro">
                 <svg class="minerMark" viewBox="0 0 100 100" aria-hidden="true"><use href="#pitMiner"/><use class="tool" href="#axe"/></svg>
@@ -247,7 +243,7 @@
               </div>
               <button id="deploy" class="primary">Connect wallet</button>
               <button class="relay" id="resolveRound" hidden>Submit Quicknet proof</button>
-              <button class="relay" id="faucet" hidden>Get 100 test USDC</button>
+              
             </section>
             <section class="box panel rewards">
               <h2>Rewards</h2>
@@ -271,7 +267,7 @@
               </div>
               <div id="refineApr" class="apr-chart" hidden></div>
               <button id="claim" aria-describedby="gemClaimNote" disabled>Claim rewards</button>
-              <small class="gemTerms"><span id="gemClaimNote">V5 charges 10% on the combined GEM balance.</span>
+              <small class="gemTerms"><span id="gemClaimNote">Only Unrefined GEM pays a 10% fee.</span>
                 <a href="#about/refining">Fee rules ↗</a></small>
             </section>
           </aside>
@@ -358,7 +354,7 @@
             <div class="lodeArt" aria-hidden="true">
               <svg viewBox="0 0 300 125"><use href="#crystals" transform="translate(148 114) scale(1.88)"/><use href="#crystals" transform="translate(202 113) scale(-.88 .88)"/><use href="#crystals" transform="translate(96 113) scale(.85)"/><g class="glints"><use href="#spark" x="77" y="30"/><use href="#spark" x="220" y="18"/><use href="#spark" x="245" y="60"/></g></svg>
             </div>
-            <div class="prize-value"><b id="prizeValue">—</b> <small>test USDC</small></div>
+            <div class="prize-value"><b id="prizeValue">—</b> <small>USDC est.</small></div>
             <small id="motherHelp">80% of the pool · shared by winning miners</small>
             <div class="potTokens"><span><img src="./assets/hkt-icon.png" alt=""/><b id="potHkt">—</b> HKT</span><span><img src="./assets/gem-icon.png" alt=""/><b id="potGem">—</b> GEM</span></div>
             <div class="row"><span>Odds per round</span><b id="odds">—</b></div>
@@ -416,8 +412,8 @@
             <p>Mine GEM on a board of 25 tiles. One tile wins each round. Your share of the USDC on that tile determines your share of its GEM and HKT.</p>
             <article id="help-start">
               <h2>01 &nbsp; Your first round</h2>
-              <p>Connect a wallet on Ink Sepolia. Keep test ETH for gas and use <b>Get 100 test USDC</b> on <a href="#mine">Mine</a>. All tokens here are test assets.</p>
-              <ol><li>Select one or more tiles. The input amount applies to <b>each</b> tile. Selecting three at 2 USDC costs 6 USDC.</li>
+              <p><b>Ink mainnet · Real assets</b> Connect a wallet with ETH for gas and USDC for entries. The minimum is 0.01 USDC per tile. Even a winning tile returns less USDC than you deployed. Tokens can lose value and may be difficult to sell.</p><p>Check the <a href="https://explorer.inkonchain.com/address/0xeE4A11d5006e9Dd7F20dB89CA470c141275caA38" target="_blank" rel="noopener">mine contract ↗</a> and <a href="https://explorer.inkonchain.com/token/0x950001ef0f9CaCD550BE41016f6cD65b26b7C8C8" target="_blank" rel="noopener">GEM token ↗</a> before approving.</p><p><a href="https://x.com/MineOnInk" target="_blank" rel="noopener">@MineOnInk ↗</a> &nbsp; <a href="https://github.com/InkMine/InkMine" target="_blank" rel="noopener">GitHub ↗</a></p>
+<ol><li>Select one or more tiles. The input amount applies to <b>each</b> tile. Selecting three at 2 USDC costs 6 USDC.</li>
               <li>Check the total. Approve the required USDC if prompted, then confirm Deploy. Only a confirmed Deploy enters the round.</li>
               <li>A new window opens every 60 seconds on an idle board. Joining halfway through leaves only the remaining time. Empty windows cost no gas, issue no GEM and do not count toward streaks or Explore history. After a played round, the next window starts when settlement finishes.</li>
               <li>Open <a href="#explore">Explore</a> for the result, then claim your balances on Mine. Network fees are separate.</li></ol>
@@ -425,8 +421,8 @@
               <h3>AutoMiner</h3>
               <p>Choose tiles and the USDC per tile, then set 2–100 rounds. For example, three tiles at 0.5 USDC for ten rounds require 15 USDC up front. The first entry must land in the displayed round. Later entries use the same tiles and amount. Manual entries are separate.</p>
               <p>The keeper can run the plan while you are offline. Each successful entry counts once. Missed windows cost nothing and do not count. A voided entry counts as played and its USDC becomes claimable under Rewards. Rewards and Power go to your wallet under the usual rules.</p>
-              <p>Use Top up to add rounds at the same price and tile selection, up to 100 remaining. Top-ups do not enter an extra round immediately. Stop &amp; refund returns unused USDC when your transaction confirms. A completed entry stays in its round. After a test reset, select the old season in Test history to recover any unused budget.</p>
-              <p>The keeper pays gas on its own batches. Keep test ETH for your own wallet transactions. There is no ETH deposit. During maintenance new entries, stakes, burns and top-ups pause. Played rounds settle normally. You can still claim, unstake and stop an AutoMiner.</p>
+              <p>Use Top up to add rounds at the same price and tile selection, up to 100 remaining. Top-ups do not enter an extra round immediately. Stop &amp; refund returns unused USDC when your transaction confirms. A completed entry stays in its round.</p>
+              <p>The keeper pays gas on its own batches. Keep ETH for your own wallet transactions. There is no ETH deposit. During maintenance new entries, stakes, burns and top-ups pause. Played rounds settle normally. You can still claim, unstake and stop an AutoMiner.</p>
             </article>
             <article id="help-fees">
               <h2>02 &nbsp; Where the USDC goes</h2>
@@ -438,38 +434,34 @@
               <div class="row">Protocol fee<b>1%</b></div>
               <div class="row">Motherlode HKT<b>0.5%</b></div>
               <div class="row">USDC for GEM stakers<b>0.5%</b></div>
-              <p>These splits apply from V4 onward. The earlier V1–V3 mines used 8% for buybacks and had no Burn pool. Fee rounding is calculated per miner and tile.</p>
+              <p>The GEM buyback goes through HKT. QUOTRON purchases go through ETH. Initial purchase thresholds are 50 USDC or 30 settled rounds for GEM and 5 USDC or 10 settled rounds for QUOTRON. The owner can adjust these settings. Quotes and liquidity can delay execution. </p><div class="example"><b>When purchases are paused</b><p>The mine retains USDC budgets for HKT rewards, Motherlode HKT, GEM buybacks and QUOTRON. Purchases require valid onchain quotes and price protection. There is no guaranteed execution time or exchange rate. Pending budgets are not claimable tokens. Mining, USDC claims and the Stake and Burn pools operate separately.</p></div><p>Fee rounding is calculated per miner and tile.</p>
               <div class="example"><b>Covering all 25 tiles</b><p>At 1 USDC each, you spend 25 and receive 0.99 + 24 × 0.88 = 22.11 USDC back. The difference is 2.89 USDC before rewards and gas. Covering every tile does not guarantee a profit.</p></div>
             </article>
             <article id="help-emission">
-              <h2>03 &nbsp; GEM supply &amp; emission</h2>
-              <p>Of 1,000,000 test GEM, 900,000 fund mining. The other 100,000 supply the test swap on Sepolia. The V5 test swap uses a simulated 1 USDC per GEM. This sets no market price. Each round allocates five sixths of its release to the winning tile and the rest to Motherlode.</p>
-              <p>Each step depends on cumulative GEM released. An empty winning tile leaves the miners’ GEM in reserve and carries their HKT budget forward. The last release is capped by the remaining reserve.</p>
-              <details><summary>All nine emission stages</summary>
-              <div class="row"><span>GEM already released</span><span>GEM per round</span></div>
-              <div class="row"><span>0</span><b>1.2</b></div>
-              <div class="row"><span>126,000</span><b>0.9</b></div>
-              <div class="row"><span>245,700</span><b>0.675</b></div>
-              <div class="row"><span>359,415</span><b>0.50625</b></div>
-              <div class="row"><span>467,444.25</span><b>0.3796875</b></div>
-              <div class="row"><span>570,072.0375</span><b>0.284765625</b></div>
-              <div class="row"><span>667,568.435625</span><b>0.21357421875</b></div>
-              <div class="row"><span>760,190.01384375</span><b>0.1601806640625</b></div>
-              <div class="row"><span>848,180.5131515625</span><b>0.12</b></div>
-              </details>
-            </article>
-            <article id="help-refining">
+  <h2>03 &nbsp; GEM supply</h2>
+  <p>InkMine launched with a 100,000 GEM allocation. The mine holds a 90,000 GEM reward budget. The remaining 10,000 GEM was allocated to initial GEM/HKT liquidity on Hookit. The initial LP position is permanently locked.</p>
+  <p>Each settled round starts with a release of up to 1.2 GEM in the first stage. The winning tile shares five sixths and Motherlode takes the rest. An empty winning tile leaves the miners’ GEM in reserve and carries their HKT budget forward.</p>
+  <details><summary>Six emission stages</summary>
+    <p>The rate halves every 15,000 GEM released. Releases are capped at each boundary and end when the mining budget is exhausted.</p>
+    <div class="row"><span>GEM already released</span><span>Maximum per round</span></div>
+    <div class="row"><span>0</span><b>1.2 GEM</b></div>
+    <div class="row"><span>15,000</span><b>0.6 GEM</b></div>
+    <div class="row"><span>30,000</span><b>0.3 GEM</b></div>
+    <div class="row"><span>45,000</span><b>0.15 GEM</b></div>
+    <div class="row"><span>60,000</span><b>0.075 GEM</b></div>
+    <div class="row"><span>75,000</span><b>0.0375 GEM</b></div>
+  </details>
+  <p>Hookit’s standard 5% trading fee comprises 1% platform, 1% burn, 1% liquidity and 2% creator. This applies to swaps. Mining and claim fees are separate.</p>
+  <p>The footer estimates GEM in USDC using GEM/HKT and HKT/USDC pool prices. Actual proceeds depend on liquidity, trading fees and price impact.</p>
+</article>
+<article id="help-refining">
               <h2>04 &nbsp; Claims &amp; refining</h2>
               <p><b>Unrefined GEM</b> comes from mining and Motherlode payouts. <b>Refined GEM</b> is your share of fees paid by other miners when they claim. Both balances keep earning a share of fees until you claim.</p>
               <p>Use <b>Claim rewards</b> once to collect all available rewards. Your wallet may ask for separate confirmations for USDC, GEM and HKT. Only GEM has a refining fee. You can stake or burn GEM after it reaches your wallet.</p>
               <div class="example">
                 <b>Example · 10 unrefined + 2 refined GEM</b>
-                <p><b>Live V5</b> charges 10% on the combined 12 GEM. The fee is 1.2 GEM and you receive 10.8 GEM.</p>
-                <p><b>Updated rule for future deployments</b> charges 10% on the 10 unrefined GEM. You keep all 2 refined GEM. The fee is 1 GEM and you receive 11 GEM.</p>
-              </div>
-              <p>Fees go to the remaining holders in proportion to their shares. In V5 and under the updated rule, the last holder’s fee goes to the protocol fee recipient. <b>V1–V4</b> charge 10% on the combined balance while other holders remain. The last holder pays no fee.</p>
-              <p>On V5, Rewards uses the mine’s event history to split your balance. If that history cannot be verified, <b>Pending GEM</b> shows the combined amount. The contract determines the final payout when the transaction executes.</p>
-              <p><b>Refine APR</b> measures fees distributed to holders against the mine’s total pending GEM. It excludes newly mined GEM and fees sent to the protocol fee recipient. Claiming ends your share on that balance.</p>
+                <p>The 10% fee applies only to Unrefined GEM. You pay 1 GEM and receive 9 unrefined plus all 2 refined, for 11 GEM in your wallet.</p></div><p>Other pending GEM holders share the fee in proportion to their shares. If none remain, the fee goes to the protocol fee recipient.</p>
+<p><b>Refine APR</b> measures fees distributed to holders against the mine’s total pending GEM. It excludes newly mined GEM and fees sent to the protocol fee recipient. Claiming ends your share on that balance.</p>
             </article>
             <article id="help-mother">
               <h2>05 &nbsp; Motherlode</h2>
@@ -479,10 +471,10 @@
             <article id="help-tickets">
               <h2>06 &nbsp; Power &amp; QUOTRON</h2>
               <p>Mining earns Power whether you win or lose. You choose how much to spend on <a href="#prize/quotron">Prize</a>. Unspent Power stays in your account and cannot be traded.</p>
-              <div class="example"><b>V5 Power = USDC deployed × (streak + 25 ÷ distinct tiles) ÷ 100</b>
+              <div class="example"><b>Power = USDC deployed × (streak + 25 ÷ distinct tiles) ÷ 100</b>
               <p>At streak 1, deploying 2 USDC on a single tile earns 0.52 Power. Splitting the same 2 across five tiles earns 0.12. One USDC across all 25 tiles starts at 0.02 Power. Power is rounded down to six decimals.</p></div>
               <p>Your streak begins at 1 and grows by one each time you play, up to 100. Skip up to two settled rounds and keep it. Skip three and your next round starts at 1. Voided rounds do not count.</p>
-              <p>A paid Motherlode doubles everyone’s Power for the next 240 settled rounds. A new payout refreshes the duration. Empty windows, refunds and maintenance do not use it up. Older seasons use the original unscaled Power formula.</p>
+              <p>A paid Motherlode doubles everyone’s Power for the next 240 settled rounds. A new payout refreshes the duration. Empty windows, refunds and maintenance do not use it up.</p>
               <ol><li>Enter any available amount. Add more before the deadline. Confirmed Power cannot be withdrawn.</li>
               <li>Once the vault has at least 1 QUOTRON and someone has entered, a 60-second countdown begins. Only entries confirmed before it ends count.</li>
               <li>With 20 of 100 Power you have a 20% share. Further entries can change it. One winner gets 1 QUOTRON directly. All submitted Power is spent, and any excess QUOTRON remains.</li></ol>
@@ -494,9 +486,9 @@
               <p><b>Stake · 0.5%</b> of USDC on losing tiles goes to stakers. Your share is your stake divided by all staked GEM. Unstake anytime without an exit fee. Accrued USDC remains claimable.</p>
               <p><b>Burn · 4%</b> goes to players who permanently burn GEM in the Burn pool. Your share is your cumulative burn divided by all player burns in this mine. Protocol buybacks earn no share. Burns cannot be withdrawn or transferred. Other players’ burns can reduce your share.</p>
               <div class="example"><b>1,000 USDC on losing tiles</b><p>40 USDC buys GEM for the burn address, 40 funds Burn and 5 funds Stake. A 10% Burn share earns 4 USDC. A 20% Stake share earns 1 USDC. This assumes unchanged shares throughout release and ignores rounding.</p></div>
-              <p>Each deposit of rewards streams over 24 hours. An empty pool holds funds until participation resumes. Positions stay in their original season. Use Test history to claim from older mines.</p>
-              <p><b>Reading APR</b> · Rates refresh every 30 minutes. The last 24 hours of rewards, or all available time on newer mines, are annualized over 365 days without compounding. Short samples can fluctuate sharply. Stake and Burn use released USDC divided by the current test USDC value of all staked or burned GEM. Refine uses redistributed GEM. Charts show four-hour intervals when available. Fees paid to the dev address are excluded.</p>
-              <p>Test quotes are simulated. Rates change with activity and pool size. Burn APR measures rewards relative to GEM already destroyed. It does not include a return of principal or guarantee recovery.</p>
+              <p>Each deposit of rewards streams over 24 hours. An empty pool holds funds until participation resumes.</p>
+              <p><b>Reading APR</b> · Rates refresh every 30 minutes. The last 24 hours of rewards, or all available time on newer mines, are annualized over 365 days without compounding. Short samples can fluctuate sharply. Stake and Burn use released USDC divided by the current estimated USDC value of all staked or burned GEM. Refine uses redistributed GEM. Charts show four-hour intervals when available. Fees paid to the dev address are excluded.</p>
+              <p>Charts use the current spot estimate for GEM, even for past intervals. Only activity from this mine counts. Spot estimates exclude fees and price impact. Rates change with activity and pool size. Burn APR measures rewards relative to GEM already destroyed. It does not include a return of principal or guarantee recovery.</p>
             </article>
             <article id="help-settlement">
               <h2>08 &nbsp; Verify a round</h2>
@@ -523,17 +515,12 @@
       <button id="healthBtn" aria-haspopup="dialog" title="Open read-only network diagnostics">
         <img src="./assets/ink-avatar-purple.svg" alt=""/><span id="modeBadge">Offline</span>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 13h5l3-9 4 16 3-10 2 3h3"/></svg>
-      </button><span id="footerNote">Test assets only</span>
+      </button><span id="footerNote">Real assets</span>
       <div class="quotes" aria-label="Token prices">
         <a id="hktQuote" href="https://www.hookit.fun/docs" target="_blank" rel="noopener"><img src="./assets/hkt-icon.png" alt=""/>HKT <b id="hktPrice">—</b><small id="hktSource">Ink</small></a>
-        <span id="gemQuote"><img src="./assets/gem-icon.png" alt=""/>GEM <b id="gemPrice">—</b><small>Test USDC</small></span>
+        <a id="gemQuote" href="https://dexscreener.com/ink/0xd083fabc5374a84d4cbb7f9711c160e4e7f3a6d7e6416111944ef97d8d30bc10" target="_blank" rel="noopener"><img src="./assets/gem-icon.png" alt=""/>GEM <b id="gemPrice">—</b><small>USDC · Ink</small></a>
       </div>
-      <span id="archives" hidden>
-        <label for="seasons">Test history</label>
-        <select id="seasons" aria-label="Test season"></select>
-        <button id="maintenance" hidden>Pause</button>
-        <button id="resetSeason" hidden>Reset test</button>
-      </span><a href="#about" class="guideLink">How to play</a>
+      <button id="maintenance" hidden>Pause</button><a href="#about" class="guideLink">How to play</a>
     </footer>
     <dialog id="walletDialog" aria-labelledby="walletTitle">
       <h2 id="walletTitle">Wallet</h2><p></p>
@@ -564,7 +551,7 @@
     <dialog id="burnDialog" aria-labelledby="burnTitle">
       <h2 id="burnTitle">Burn GEM permanently?</h2>
       <p id="burnSummary"></p>
-      <p>This action is permanent. Your Burn share stays with this address in this season. Future USDC rewards depend on activity and other burns. Your ordinary stake is unchanged.</p>
+      <p>This action is permanent. Your Burn share stays with this address. Future USDC rewards depend on activity and other burns. Your ordinary stake is unchanged.</p>
       <label class="ack"><input type="checkbox" id="burnAck"/>I understand that I cannot recover this GEM.</label>
       <form method="dialog" class="actions"><button value="cancel" autofocus>Cancel</button><button value="burn" class="primary burnAction" id="burnConfirm" disabled>Burn GEM</button></form>
     </dialog>
@@ -581,15 +568,8 @@
       <p>The full budget goes into the AutoMiner contract. The first entry is immediate. The keeper enters later rounds without further signatures. Stop to recover any unspent balance.</p>
       <form method="dialog" class="actions"><button value="cancel">Cancel</button><button value="start" class="primary">Confirm plan</button></form>
     </dialog>
-    <dialog id="resetDialog" aria-labelledby="resetTitle">
-      <h2 id="resetTitle">Start a fresh test season?</h2>
-      <p>Everyone will switch to a new mine, faucet and test tokens. Balances, Power, prizes and approvals start over. Old positions stay in Test history for claims, unstaking and unused AutoMiner refunds.</p>
-      <p>Finish any active round, draw or swap first. This spends Ink Sepolia test ETH.</p>
-      <form method="dialog" class="actions"><button value="cancel">Cancel</button>
-        <button value="reset" class="primary">Start new season</button></form>
-    </dialog>
     <p id="toast" role="status" hidden></p>
     <script src="./vendor/ethers.umd.min.js"></script>
-    <script type="module" src="./app.js?v=9"></script>
+    <script type="module" src="./ink-4cb610f22cfa0761.js"></script>
   </body>
 </html>

@@ -1,0 +1,16 @@
+{
+  "name": "Gem",
+  "symbol": "GEM",
+  "description": "Gamified mining protocol on Ink. Stake & Burn $GEM to earn USDC from player deployments.",
+  "image": "https://inkmine.ink/assets/gem-icon.png",
+  "twitter": "https://x.com/MineOnInk",
+  "website": "https://inkmine.ink/",
+  "github": "https://github.com/InkMine/InkMine",
+  "external_url": "https://inkmine.ink/",
+  "attributes": [
+    {
+      "trait_type": "Project",
+      "value": "InkMine"
+    }
+  ]
+}
