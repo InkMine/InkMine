@@ -41,6 +41,14 @@ echo '<64-digit-sha256>  SHA256SUMS' | sha256sum --check - && sha256sum --check 
 3. Enter the Keeper key only at the remote systemd hidden password prompt for `0xD7F59904C285779A272C10d4557ED3ed74F8599b`. The input is handed directly to systemd-creds. Keep it out of chat, command history, environment files and uploads. The service checks the derived address before doing work.
 4. Confirm a recent paused idle heartbeat, correct nonce, sufficient gas and the intended `purchasesEnabled` value. Check recurring healthy reads and the separate observer and alert channel. Enabling the service leaves the mine paused. Opening mining is a separate Owner action.
 
+### Recovering an interrupted first installation
+
+Use the original installer parameters with `-CheckOnly` to check the local package without contacting the host. If `REVIEWED` succeeded but the first paused check failed **before** credential entry, use `-Resume`. This path is pinned to the original launch package. It checks the previous files, an unused checkpoint, the reviewed nonce, and both RPCs. It will not replace a running or enabled service or a saved credential. Do not delete or rewrite the journal.
+
+The optional `SYNC` prompt starts the installed time service on Debian. If the default servers fail, the helper tries [Cloudflare time](https://developers.cloudflare.com/time-services/ntp/usage/) through a temporary systemd-timesyncd configuration under `/run`. Use `RETRY` to recheck without changing the clock. The helper checks for an active synchronized service and two successive RPC readings within the permitted clock range. RPC errors and nonce changes do not trigger clock changes. A timeout before SSH authentication leaves the remote setup unchanged.
+
+If a connection drops, check whether the service started. For an active or enabled installation the recovery helper checks health in read-only mode. This specific launch expects purchases enabled, a paused mine at round zero and two recent idle heartbeats with advancing blocks and timestamps. The nonce must still match the approved baseline. The check is unsuitable after opening or for a settlement-only deployment. If a saved credential exists but the service is disabled and stopped, inspect service status separately. Never rerun the original upload over that installation.
+
 ## Runtime policy
 
 The service uses two fixed Ink endpoints, a single non-overlapping process, five pinned runtime hashes, fixed role addresses, zero ETH value, bounded EIP-1559 fees and a single persistent nonce journal. It accepts matching Quicknet signatures from at least two mirrors. Simulating the exact contract call on both RPCs exercises the deployed verifier. It handles proof-based round and jackpot resolution, settlement and refund batches, timeout recovery and AutoMiner batches of three. Those queues have priority over pool purchases.

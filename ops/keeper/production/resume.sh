@@ -13,10 +13,6 @@ etc=/etc/$svc
 state=/var/lib/$svc
 cd "$opt"
 guard() { echo "Setup stopped. $*" >&2; exit 1; }
-if systemctl is-active --quiet "$svc" || systemctl is-enabled --quiet "$svc" 2>/dev/null; then
-  guard "A service already exists. Do not reinstall."
-fi
-[[ ! -e "$etc/keeper.cred" && ! -e "$etc/keeper.next" ]] || guard "A credential already exists."
 [[ -f "$state/journal/keeper-state.json" && ! -e "$state/journal/keeper-next.json" ]] || guard "Inspect the checkpoint."
 package=
 for dir in /root/inkmine-settlement-*; do
@@ -30,6 +26,56 @@ done
 cmp "$package/runner.cjs" "$opt/runner.cjs"
 cmp "$package/manifest.json" "$etc/manifest.json"
 cmp "$package/$svc.service" "/etc/systemd/system/$svc.service"
+synced() {
+  systemctl is-active --quiet systemd-timesyncd.service || systemctl is-active --quiet chrony.service || return 1
+  [[ $(timedatectl show -p NTPSynchronized --value 2>/dev/null) == yes ]] && return 0
+  local stamp=/run/systemd/timesync/synchronized age
+  [[ -f $stamp ]] || return 1
+  age=$(($(date +%s)-$(stat -c %Y "$stamp")))
+  ((age>=0 && age<3600))
+}
+watch_heartbeat() {
+  synced || guard "Check the time service before opening."
+  local prev_at=0 prev_block=0 at block pair i
+  echo "Checking two successive paused heartbeats. Keep this window open."
+  for i in {1..10}; do
+    if ! systemctl is-active --quiet "$svc" || ! systemctl is-enabled --quiet "$svc"; then
+      systemctl show "$svc" -p ActiveState -p SubState -p Result -p ExecMainStatus
+      guard "Service inactive or disabled. Keep the stored credential and journal."
+    fi
+    if pair=$(runuser -u "$svc" -- /usr/bin/node -e '
+      const fs=require("node:fs");
+      try{
+        const [h,b]=process.argv.slice(1).map(f=>JSON.parse(fs.readFileSync(f,"utf8")));
+        const age=Math.floor(Date.now()/1000)-h.at;
+        if(h.status!=="idle"||h.action!=="idle"||h.paused!==true||h.purchasesEnabled!==true||
+          !Number.isSafeInteger(h.at)||age<0||age>35||!Number.isSafeInteger(h.block)||h.block<=b.block||
+          h.nonce!==b.nextNonce||h.round!=="0")process.exit(1);
+        console.log(h.at,h.block);
+        console.error(JSON.stringify({status:h.status,paused:h.paused,block:h.block,nonce:h.nonce,
+          purchasesEnabled:h.purchasesEnabled,lowBalance:h.lowBalance}));
+      }catch{process.exit(1)}
+    ' "$state/health.json" "$etc/approved-baseline.json"); then
+      read -r at block <<< "$pair"
+      if ((prev_at && at>prev_at && block>prev_block)); then
+        synced || guard "Check the time service before opening."
+        echo "Two advancing heartbeats confirmed. Mining remains paused."
+        return 0
+      fi
+      prev_at=$at
+      prev_block=$block
+      sleep 12
+    fi
+    sleep 3
+  done
+  guard "No advancing paused heartbeats. Review the service. Do not reinstall."
+}
+if systemctl is-active --quiet "$svc" || systemctl is-enabled --quiet "$svc" 2>/dev/null; then
+  echo "Existing service. Read-only heartbeat check."
+  watch_heartbeat
+  exit 0
+fi
+[[ ! -e "$etc/keeper.cred" && ! -e "$etc/keeper.next" ]] || guard "A credential already exists. Preserve it and check service status."
 runner() { runuser -u "$svc" -- /usr/bin/flock -n -F "$state/service.lock" /usr/bin/node "$opt/runner.cjs" "$@"; }
 runuser -u "$svc" -- /usr/bin/node -e '
 const fs=require("node:fs");
@@ -55,14 +101,19 @@ diagnose() {
     if(Number(chain)!==57073||!head?.hash||base?.hash!==s.hash||!counts.every(n=>Number(n)===s.nextNonce))throw Error("Check network, nonce or checkpoint");
     const lag=Date.now()/1000-Number(head.timestamp);
     console.log(name,"checkpoint OK, nonce",s.nextNonce,"local time minus block time (s)",lag.toFixed(2));
-    if(lag< -1 || lag>12)process.exitCode=2;
+    if(!Number.isFinite(lag))throw Error("Invalid block timestamp");
+    if((lag<0||lag>10)&&!process.exitCode)process.exitCode=2;
   })).catch(e=>{console.error(e.message);process.exitCode=1});
   ' "$state/journal/keeper-state.json"
 }
-timedatectl show -p NTP -p NTPSynchronized || true
-if ! diagnose || [[ $(timedatectl show -p NTPSynchronized --value 2>/dev/null) != yes ]]; then
-  echo "Clock sync needed or RPC data unavailable. SYNC enables network time, installing systemd-timesyncd only if missing."
-  read -r -p 'Type SYNC to synchronize the host clock, or RETRY for read-only checks > ' answer
+clock_status() {
+  timedatectl show -p NTP -p NTPSynchronized || true
+  systemctl show systemd-timesyncd.service -p LoadState -p ActiveState -p SubState -p Result || true
+}
+clock_status
+if ! synced; then
+  echo "SYNC starts the installed time service and tries Cloudflare time if the default servers fail."
+  read -r -p 'Type SYNC or use RETRY for read-only checks > ' answer
   if [[ $answer == SYNC ]]; then
     if systemctl is-active --quiet chrony && command -v chronyc >/dev/null; then
       chronyc online
@@ -70,28 +121,43 @@ if ! diagnose || [[ $(timedatectl show -p NTPSynchronized --value 2>/dev/null) !
       sleep 5
       chronyc makestep
     else
-      if ! timedatectl set-ntp true; then
-        export DEBIAN_FRONTEND=noninteractive
-        apt-get -o Acquire::Retries=1 update
-        apt-get --no-remove --no-install-recommends -y install systemd-timesyncd
-        timedatectl set-ntp true
+      systemctl daemon-reload
+      systemctl enable --now systemd-timesyncd.service || clock_status
+      for i in {1..15}; do
+        if synced; then break; fi
+        sleep 1
+      done
+      if ! synced && systemctl is-active --quiet systemd-timesyncd; then
+        conf=/run/systemd/timesyncd.conf.d
+        install -d -m 0755 "$conf"
+        if [[ ! -e "$conf/95-inkmine.conf" ]]; then
+          (set -C; printf '%s\n' '[Time]' 'NTP=time.cloudflare.com' > "$conf/95-inkmine.conf")
+          chmod 0644 "$conf/95-inkmine.conf"
+        fi
+        systemctl restart systemd-timesyncd.service || clock_status
+        for i in {1..50}; do
+          if synced; then break; fi
+          sleep 1
+        done
       fi
-      if systemctl is-active --quiet systemd-timesyncd; then systemctl restart systemd-timesyncd; fi
     fi
-    for i in {1..45}; do
-      if [[ $(timedatectl show -p NTPSynchronized --value) == yes ]]; then break; fi
-      sleep 1
-    done
-    timedatectl show -p NTP -p NTPSynchronized
+    clock_status
+    if ! synced; then
+      journalctl -u systemd-timesyncd.service --no-pager -n 6 || true
+    fi
   elif [[ $answer != RETRY ]]; then exit 1; fi
 fi
+synced || guard "Time sync unavailable. Check NTP connectivity. Preserve the checkpoint."
 for try in 1 2 3 4; do
   sleep 3
   echo "Checking both nodes and existing checkpoint (attempt $try)"
   if diagnose && runner --check; then
     sleep 3
+    if ! synced || ! diagnose; then continue; fi
     cd "$package"
-    exec bash install.sh
+    bash install.sh
+    watch_heartbeat
+    exit 0
   fi
 done
 guard 'No matching paused heartbeat. Retain the original journal. Check networking and time sync.'

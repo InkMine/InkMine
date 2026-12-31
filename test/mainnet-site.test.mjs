@@ -4,12 +4,27 @@ import {readFileSync} from "node:fs";
 import * as E from "ethers";
 import {mainnetBrowser,mainnetHtml,verifiedSite} from "../scripts/build-mainnet.mjs";
 import {connectEmbedded} from "../web-auth/session.mjs";
+import {withReloadClient} from "../scripts/reload-site.mjs";
+import {RELEASE} from "../frontend/reload/release.mjs";
 
 const address=n=>E.getAddress("0x"+String(n).repeat(40));
 const code="0x6001",account=address(9);
 const d={environment:"ink-mainnet",ready:true,allowLocalMiner:false,useBurnSink:false,mock:false,
   chainId:57073,mine:address(1),usdc:address(2),gameToken:address(3),admin:address(4),
   burnPool:address(5),autoMiner:address(6),mineHash:E.keccak256(code)};
+
+test("an unpinned miner never reaches the site and connection changes detach the future miner",async()=>{
+  const js=await mainnetBrowser(d,[]);
+  if(RELEASE===null)assert.doesNotMatch(js,/Auto-reload|attachReload|reloadController|ReloadMinerFactory/);
+  const source=readFileSync(new URL("../frontend/app.js",import.meta.url),"utf8").replaceAll("\r\n","\n");
+  const wired=withReloadClient(source);
+  assert.match(wired,/detachReload\(\);\s+chain=next;\s+reloadProvider=choice.provider/);
+  assert.match(wired,/function resetSession\(\) \{\s+detachReload\(\)/);
+  assert.match(wired,/connectionVersion\+\+;\s+state = null;\s+if\(reloadProvider\)attachReload/);
+  assert.throws(()=>withReloadClient(source.replace("chain=next;","chain=null;")),/Review Auto-reload/);
+  const {transform}=await import("esbuild");
+  await transform(wired,{format:"esm",target:"es2022"});
+});
 
 test("mainnet build refuses test or unreviewed inputs before contacting RPCs",async()=>{
   const hash=d.mineHash, manifest={chainId:57073,keeper:address(7),mine:d.mine,vault:address(8),
