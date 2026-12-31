@@ -11,6 +11,8 @@ import {openInkReadView,checkGemPool} from "./ink-quotes.mjs";
 import {publicDeployment} from "./ink-upkeep.mjs";
 import {stageMetadata} from "./gem-review.mjs";
 import {buildEmailWallet} from "../web-auth/build.mjs";
+import {RELEASE as reloadRelease} from "../frontend/reload/release.mjs";
+import {checkReloadSite,checkReloadReceipt,withReloadClient} from "./reload-site.mjs";
 
 const {build} = createRequire(new URL("../web-auth/build.mjs",import.meta.url))("esbuild");
 const root=fileURLToPath(new URL("../",import.meta.url));
@@ -60,6 +62,7 @@ export async function verifiedSite(input, options) {
     Object.entries(production).every(([k,v])=>d[k]===v) &&
     Object.entries(reviewedHashes).every(([k,v])=>d.hashes[k]===v) &&
     d.market?.launchId===8n && d.market.poolId===poolId,"Unexpected InkMine deployment");
+  await checkReloadReceipt();
   const view=await openInkReadView(options);
   const wiring=[
     [d.mine,"owner",admin],[d.mine,"protocolFeeRecipient",dev],[d.mine,"keeper",d.keeper],
@@ -92,6 +95,7 @@ export async function verifiedSite(input, options) {
     creator===dev && minimum===10000n && pool+released===parseEther("90000") &&
     balance>=pool && verifier===expectedVerifier && burnPool===expectedBurnPool,"Unverified roles, funding or configuration");
   check(owner===d.mine && gem===d.gem && usd===getAddress(net.usdc) && !sink,"Unexpected burn pool");
+  await checkReloadSite(view,d,net);
   await view.confirm();
   return {environment:"ink-mainnet",chainName:"Ink",chainId:57073,ready:true,version:5,
     rpcUrl:net.rpcUrl,secondary:net.rpcUrlSecondary,explorer:net.explorer,blockTimeSeconds:1,
@@ -143,6 +147,8 @@ export function mainnetHtml(script) {
     .replace('id="emailNotices" hidden','id="emailNotices"')
     .replaceAll("./app.js?v=9","./"+script);
   check(!/Sepolia|\btest\b|faucet|resetSeason|resetDialog|\.\/app\.js|V5 charges|900,000/i.test(html),"Legacy site controls or copy still present");
+  if(reloadRelease)html=html.replace("</head>","<style>"+read("reload/reload.css")+"</style></head>")
+    .replace("<h3>AutoMiner</h3>","<h3>AutoMiner</h3><p>Auto-reload uses a separate miner. Its Power, streak and rewards are separate. You choose the tiles, amount per tile and round limit. Only a manual deposit can debit your wallet. Each later entry spends the miner’s balance and settled refunds. The miner skips entries it cannot fully fund. Stop to withdraw unused USDC and collect later refunds after settlement.</p>");
   return html;
 }
 
@@ -161,6 +167,7 @@ export async function mainnetBrowser(d,abi) {
     .replaceAll('MAINNET.poolId',JSON.stringify(poolId))
     .replaceAll('deployment.chainName || "Ink Sepolia"','deployment.chainName')
     .replace(',"resetDialog"','').replace(', faucet: !used','');
+  if(reloadRelease)app=withReloadClient(app);
   const {outputFiles:[output]}=await build({
     absWorkingDir:src,stdin:{contents:app,sourcefile:"app.js",resolveDir:src},
     define:{MAINNET:"true",INK_PUBLIC_DEPLOYMENT:JSON.stringify(d),INK_PUBLIC_ABI:JSON.stringify(abi)},

@@ -1,0 +1,4 @@
+# Solidity source hashes and the signed-off shell payloads must survive a Windows checkout.
+*.sol text eol=lf
+*.sh text eol=lf
+*.service text eol=lf

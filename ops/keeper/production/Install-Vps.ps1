@@ -40,8 +40,9 @@ foreach ($name in $files) {
 }
 $ssh = (Get-Command ssh.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
 $scp = (Get-Command scp.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
-$options = @('-o','StrictHostKeyChecking=yes','-o','HostKeyAlgorithms=ssh-ed25519','-o','ForwardAgent=no',
-  '-o','ClearAllForwardings=yes','-o','ConnectTimeout=15','-o','UpdateHostKeys=no')
+$options = @('-F','none','-o','StrictHostKeyChecking=yes','-o','HostKeyAlgorithms=ssh-ed25519','-o','ForwardAgent=no',
+  '-o','ClearAllForwardings=yes','-o','ConnectTimeout=100','-o','UpdateHostKeys=no',
+  '-o','ServerAliveInterval=10','-o','ServerAliveCountMax=6','-o','ConnectionAttempts=2')
 $target = "root@$ServerAddress"
 $remote = '/root/inkmine-settlement-' + [System.Guid]::NewGuid().ToString('N')
 Write-Host "Target $ServerAddress port $Port. Package $PackageId"
@@ -52,15 +53,20 @@ if ($Resume) {
   $algorithm = [Security.Cryptography.SHA256]::Create()
   try { $sha = [BitConverter]::ToString($algorithm.ComputeHash($bytes)).Replace('-','') }
   finally { $algorithm.Dispose() }
-  if ($sha -ne 'F273DB1FB8D3A46F149707E61DCD66F319DA0DF9FDE4E23ADA7521046D8A93DC') { throw 'Unexpected recovery helper.' }
+  if ($sha -ne 'DB36A1624E8E1E7BF0641F95D25D9080A7F0743CE66CDD1B963E5292949C1002') { throw 'Unexpected recovery helper.' }
   $payload = [Convert]::ToBase64String($bytes)
   $command = "exec bash -c 'source <(printf %s $payload | base64 -d)'"
   if ($CheckOnly) { Write-Host "Verified local recovery helper $sha, no connection attempted."; exit 0 }
   Write-Host 'Resume the paused installation. Keep the existing transaction checkpoint. No local wallet access.'
   Write-Host 'If requested, SYNC enables host time synchronization. Only enter the Keeper key in the VPS hidden prompt.'
   if ((Read-Host 'Type RESUME to continue') -cne 'RESUME') { throw 'Cancelled.' }
+  Write-Host 'Waiting for SSH handshake. This may take up to 100 seconds. Do not start another window.'
   & $ssh @options -p $Port -tt $target $command
-  if ($LASTEXITCODE -ne 0) { throw 'The server has not confirmed installation. Check the messages above.' }
+  if ($LASTEXITCODE -eq 255) {
+    Write-Host 'SSH was interrupted. Installation status is unknown. Keep the VPS files and use the console recovery instructions.'
+    exit 1
+  }
+  if ($LASTEXITCODE -ne 0) { Write-Host 'The server has not confirmed installation. Check the messages above.'; exit 1 }
   Write-Host 'Installation confirmed. Verify the paused heartbeat and purchases state above.'
   exit 0
 }
