@@ -34,13 +34,14 @@ contract InkGridMine {
     bytes32 public constant MOTHERLODE_DOMAIN = keccak256("INKGRID_MOTHERLODE");
     bytes32 internal constant JACKPOT_DOMAIN = keccak256("INKGRID_JACKPOT");
 
-    IERC20Mine public immutable gameToken;
-    IERC20Mine public immutable hkt;
-    IERC20Mine public immutable quotron;
-    IERC20Mine public immutable usdc;
-    PrizeVault public immutable prizeVault;
+    // Constructor-only token bindings. Using storage avoids repeating 32-byte literals in the runtime.
+    IERC20Mine public gameToken;
+    IERC20Mine public hkt;
+    IERC20Mine public quotron;
+    IERC20Mine public usdc;
+    PrizeVault public prizeVault;
     AutoMiner public immutable autoMiner;
-    BurnPool public immutable burnPool;
+    BurnPool public burnPool;
 
     address public owner;
     address public keeper;
@@ -84,6 +85,10 @@ contract InkGridMine {
     uint256 public protocolFeesAccrued;
     uint256 public pendingHktUsdc;
     uint256 public pendingMotherlodeHktUsdc;
+    // A stamp is meaningful only while that budget is nonzero. Record the first
+    // funded settlement, even when a large settlement completes in several calls.
+    uint256 public firstQuotronRound;
+    uint256 public firstBuybackRound;
     uint256 public pendingQuotronUsdc;
     uint256 public pendingBuybackUsdc;
     uint256 public stakingHoldUsdc;
@@ -362,11 +367,14 @@ contract InkGridMine {
         emit SwapBoundsUpdated(token, minimumPerUsdc, validUntil);
     }
 
+    function _beforeBuy(address, uint256) internal view virtual {}
+
     /// @dev Self-call makes token movements and allowance changes atomic on a caught swap failure.
     function checkedSwap(uint256 amount, address token, address recipient) external returns (uint256 received) {
         if (msg.sender != address(this)) revert InvalidSwap();
         uint256 minimum = amount * minOutputPerUsdc[token] / 1e6;
         if (minimum == 0 || block.timestamp > quoteValidUntil[token]) revert InvalidSwap();
+        _beforeBuy(token, amount);
         uint256 inputBefore = usdc.balanceOf(address(this));
         uint256 outputBefore = IERC20Mine(token).balanceOf(recipient);
         _approveUsdc(address(swapAdapter), 0);
@@ -648,10 +656,7 @@ contract InkGridMine {
     /// @notice Anyone can try the deferred buys. Failures leave USDC pending and never touch refunds.
     function executeBuys() external nonReentrant {
         if (settling || refunding) revert SettlementInProgress();
-        _buyHkt();
-        _buyMotherlodeHkt();
-        _buyQuotron();
-        _buyback();
+        for (uint256 leg; leg < 4; ++leg) _buy(leg);
         _maybeOpenJackpotDraw();
     }
 
@@ -866,6 +871,8 @@ contract InkGridMine {
             settlementCursor = stop;
             if (stop < miners.length) return;
             protocolFeesAccrued += q.protocol;
+            if (pendingBuybackUsdc == 0 && q.buyback != 0) firstBuybackRound = playedRounds.length - voidedRounds;
+            if (pendingQuotronUsdc == 0 && q.quotronBudget != 0) firstQuotronRound = playedRounds.length - voidedRounds;
             pendingBuybackUsdc += q.buyback;
             if (q.burn != 0) {
                 totalUsdcLiabilities -= q.burn;
@@ -971,23 +978,54 @@ contract InkGridMine {
         return amount;
     }
 
-    function _buyHkt() internal {
-        if (hktRoundCursor < hktBatch.end) {
-            _allocateHktBatch();
-            return;
+    // Leg order is fixed. Each leg gets a separate atomic swap, even when outputs coincide.
+    function _buy(uint256 leg) private {
+        uint256 amount;
+        address token;
+        address recipient = address(this);
+        if (leg == 0) {
+            if (hktAllocationPending()) {
+                _allocateHktBatch();
+                return;
+            }
+            amount = pendingHktUsdc;
+            token = address(hkt);
+        } else if (leg == 1) {
+            amount = pendingMotherlodeHktUsdc;
+            token = address(hkt);
+        } else if (leg == 2) {
+            amount = pendingQuotronUsdc;
+            token = address(quotron);
+            recipient = address(prizeVault);
+        } else {
+            amount = pendingBuybackUsdc;
+            token = address(gameToken);
+            recipient = BURN_SINK;
         }
-        uint256 budget = pendingHktUsdc;
-        if (budget == 0) return;
-        pendingHktUsdc = 0;
-        totalUsdcLiabilities -= budget;
-        try this.checkedSwap(budget, address(hkt), address(this)) returns (uint256 bought) {
-            hktBatch = HktBatch(pendingHktRounds.length, budget, bought, bought, 0, 0, 0, false);
-            emit HktBought(budget, bought);
-            _allocateHktBatch();
+        if (amount == 0) return;
+        // Keep each budget intact until checkedSwap succeeds. executeBuys holds the lock.
+        try this.checkedSwap(amount, token, recipient) returns (uint256 bought) {
+            totalUsdcLiabilities -= amount;
+            if (leg == 0) {
+                pendingHktUsdc = 0;
+                hktBatch = HktBatch(pendingHktRounds.length, amount, bought, bought, 0, 0, 0, false);
+                emit HktBought(amount, bought);
+                _allocateHktBatch();
+            } else if (leg == 1) {
+                pendingMotherlodeHktUsdc = 0;
+                motherlodeHktPot += bought;
+                emit MotherlodeHktBought(amount, bought);
+            } else if (leg == 2) {
+                pendingQuotronUsdc = 0;
+                emit QuotronBought(amount, bought);
+            } else {
+                pendingBuybackUsdc = 0;
+                emit BuybackExecuted(amount, bought);
+            }
         } catch {
-            pendingHktUsdc = budget;
-            totalUsdcLiabilities += budget;
-            emit BuyDeferred(keccak256("HKT"), budget);
+            bytes32 route = leg == 0 ? keccak256("HKT") : leg == 1 ? keccak256("MOTHERLODE_HKT")
+                : leg == 2 ? keccak256("QUOTRON") : keccak256("BUYBACK");
+            emit BuyDeferred(route, amount);
         }
     }
 
@@ -1024,49 +1062,6 @@ contract InkGridMine {
 
     function hktAllocationPending() public view returns (bool) {
         return hktRoundCursor < hktBatch.end;
-    }
-
-    function _buyMotherlodeHkt() internal {
-        uint256 usdcAmt = pendingMotherlodeHktUsdc;
-        if (usdcAmt == 0) return;
-        pendingMotherlodeHktUsdc = 0;
-        totalUsdcLiabilities -= usdcAmt;
-        try this.checkedSwap(usdcAmt, address(hkt), address(this)) returns (uint256 bought) {
-            motherlodeHktPot += bought;
-            emit MotherlodeHktBought(usdcAmt, bought);
-        } catch {
-            pendingMotherlodeHktUsdc = usdcAmt;
-            totalUsdcLiabilities += usdcAmt;
-            emit BuyDeferred(keccak256("MOTHERLODE_HKT"), usdcAmt);
-        }
-    }
-
-    function _buyQuotron() internal {
-        uint256 usdcAmt = pendingQuotronUsdc;
-        if (usdcAmt == 0) return;
-        pendingQuotronUsdc = 0;
-        totalUsdcLiabilities -= usdcAmt;
-        try this.checkedSwap(usdcAmt, address(quotron), address(prizeVault)) returns (uint256 bought) {
-            emit QuotronBought(usdcAmt, bought);
-        } catch {
-            pendingQuotronUsdc = usdcAmt;
-            totalUsdcLiabilities += usdcAmt;
-            emit BuyDeferred(keccak256("QUOTRON"), usdcAmt);
-        }
-    }
-
-    function _buyback() internal {
-        uint256 usdcAmt = pendingBuybackUsdc;
-        if (usdcAmt == 0) return;
-        pendingBuybackUsdc = 0;
-        totalUsdcLiabilities -= usdcAmt;
-        try this.checkedSwap(usdcAmt, address(gameToken), BURN_SINK) returns (uint256 bought) {
-            emit BuybackExecuted(usdcAmt, bought);
-        } catch {
-            pendingBuybackUsdc = usdcAmt;
-            totalUsdcLiabilities += usdcAmt;
-            emit BuyDeferred(keccak256("BUYBACK"), usdcAmt);
-        }
     }
 
     function _maybeOpenJackpotDraw() internal {

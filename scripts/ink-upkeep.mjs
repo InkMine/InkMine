@@ -6,7 +6,7 @@ import {isDeepStrictEqual as same} from "node:util";
 import {ZeroAddress,ZeroHash,getAddress,isHexString} from "ethers";
 import {observeInkMine,openInkReadView,quoteInkBudgets} from "./ink-quotes.mjs";
 import {rehearseKeeper} from "./keeper-rehearsal.mjs";
-import {collectPurchaseWindow} from "./purchase-window.mjs";
+import {purchaseSchedule} from "./purchase-window.mjs";
 
 const net=JSON.parse(readFileSync(new URL("../config/networks.json",import.meta.url))).inkMainnet;
 const requireThat=(ok,message)=>{if (!ok) throw Error(message);};
@@ -33,7 +33,17 @@ export function publicDeployment(d) {
   return {...addresses,hashes:{...d.hashes},market};
 }
 
-export async function readSchedule(view,d) {
+async function readPurchases(view,state) {
+  // The verified mine runtime pins this child via an immutable.
+  const [[opening]]=await view.calls([[state.mine,"opening() view returns(address)"]]);
+  requireThat(opening!==ZeroAddress && opening!==state.mine,"Unexpected opening contract");
+  const [[parent],values]=await view.calls([[opening,"parent() view returns(address)"],
+    [opening,"purchaseStatus() view returns(uint256,uint256,uint256,uint256,uint256,uint256)"]]);
+  requireThat(parent===state.mine,"Wrong opening binding");
+  return {opening,purchaseStatus:[...values]};
+}
+
+export async function readSchedule(view,d,{includePurchases=true}={}) {
   const {mine,autoMiner}=d;
   const getter=(name,type="uint256",target=mine)=>[target,name+"() view returns("+type+")"];
   const flags=["paused","retired","roundOpen","jackpotDrawOpen","settling","refunding","hktAllocationPending"];
@@ -70,8 +80,13 @@ export async function readSchedule(view,d) {
     requireThat(check.every(([,key,value,close],i)=>key>0n && values[i][0]===value &&
       close>=1692803367n && (close-1692803367n)/3n+4n===value),"Incorrect active beacon");
   }
-  return {chainId:57073,...view.head,...state,autoMiner,owner,fees,paused,retired,revealTimeout,
+  const result={chainId:57073,...view.head,...state,autoMiner,owner,fees,paused,retired,revealTimeout,
     autoDue:[id,deadline],settling,refunding,windowId,closesAt,roundId,endBlock,epoch,drawClosesAt};
+  if (includePurchases) {
+    Object.assign(result,await readPurchases(view,result));
+    purchaseSchedule(result);
+  }
+  return result;
 }
 
 async function reconcile(view,state,journal) {
@@ -87,33 +102,83 @@ async function reconcile(view,state,journal) {
   return {...state,pinnedNonce,latestNonce,pendingNonce,receiptPending:!clear};
 }
 
-export async function collectInkUpkeep({deployment,journal,proofReady,references,purchaseWindow,read,now=clock}={}) {
+export async function collectInkUpkeep({deployment,journal,proofReady,references,getReferences,read,now=clock}={}) {
   const d=publicDeployment(deployment);
   const view=await openInkReadView({read,now});
-  const states=await Promise.all(view.nodes.map(node=>readSchedule(node,d)));
+  const states=await Promise.all(view.nodes.map(node=>readSchedule(node,d,{includePurchases:false})));
   requireThat(same(...states),"RPC state disagreement");
+  // The block is pinned. Re-read only the nonces after quote work.
+  const metrics=await Promise.all(view.nodes.map(async node=>{
+    const state=states[0];
+    const balanceWei=await node.balance(state.keeper);
+    if (!state.upkeep[3]) return {balanceWei};
+    const [[cursor],[total]]=await node.calls([[d.mine,"settlementCursor() view returns(uint256)"],
+      [d.mine,"roundMinerCount(uint256) view returns(uint256)",state.roundId]]);
+    requireThat(total>0n && cursor<=total,"Invalid settlement cursor");
+    return {balanceWei,progress:{cursor,total}};
+  }));
+  requireThat(same(...metrics),"Keeper telemetry disagreement");
   const observe=()=>Promise.all(view.nodes.map((node,i)=>reconcile(node,states[i],journal)));
   let observations=await observe();
-  const decide=snapshot=>rehearseKeeper(observations,{now:now(),proofReady,references,purchaseWindow,snapshot});
+  const alerts=[];
+  const decide=snapshot=>rehearseKeeper(observations,{now:now(),proofReady,references,snapshot});
   const preliminary=decide();
   let snapshot;
   // Quote only the buy queue. Neither a pending receipt nor an outstanding
   // settlement should wait for a market read.
-  if (preliminary.action==="deferBuys" && states[0].upkeep[4]) {
-    const observed={mode:"observed",...states[0]};
-    const [legs,window]=await Promise.all([
-      quoteInkBudgets(view,observed,d.market),
-      purchaseWindow===undefined ? collectPurchaseWindow(observed,read) : purchaseWindow
-    ]);
-    snapshot={...observed,legs};
-    purchaseWindow=window;
+  const purchaseChecked=preliminary.action==="deferBuys" && states[0].upkeep[4];
+  if (purchaseChecked) {
+    let schedule;
+    try {
+      const status=await Promise.all(view.nodes.map((node,i)=>readPurchases(node,states[i])));
+      requireThat(same(...status),"RPC purchase status disagreement");
+      for (const [i,row] of status.entries()) {
+        Object.assign(states[i],row);
+        Object.assign(observations[i],row);
+      }
+      schedule=purchaseSchedule(states[0]);
+    } catch (error) {
+      alerts.push(error.message==="Invalid local purchase policy"?"PURCHASE_POLICY_INVALID":
+        error.message==="On-chain purchase policy mismatch"?"PURCHASE_POLICY_MISMATCH":
+        error.message==="RPC purchase status disagreement"?"PURCHASE_STATUS_DISAGREEMENT":"PURCHASE_STATUS_UNAVAILABLE");
+    }
+    if (schedule) {
+      const observed={mode:"observed",...states[0]};
+      const amounts={...observed.amounts};
+      if (!schedule.GEM.eligible) amounts.buyback=0n;
+      if (!schedule.QUOTRON.eligible) amounts.prize=0n;
+      if (observed.allocating) amounts.miner=amounts.motherlode=0n;
+      const legs=await quoteInkBudgets(view,{...observed,amounts},d.market);
+      // Keep actual chain balances in the decision snapshot. The reference
+      // client only receives orders with usable local quotes for eligible legs.
+      for (const [name,amount] of Object.entries(amounts)) {
+        if (!amount) legs[name]={input:observed.amounts[name]};
+        else if (!legs[name]?.out) {
+          alerts.push("LOCAL_QUOTE_UNAVAILABLE_"+name.toUpperCase());
+          amounts[name]=0n;
+        }
+      }
+      snapshot={...observed,legs};
+      if (Object.values(amounts).some(Boolean)) {
+        if (getReferences!==undefined) {
+          try {
+            const request=structuredClone({snapshot:{...snapshot,amounts},deployment:d});
+            for (const [k,input] of Object.entries(amounts)) request.snapshot.legs[k]={input};
+            references=await getReferences(request);
+          } catch { references=undefined; alerts.push("REFERENCE_UNAVAILABLE"); }
+        }
+        for (const [name,input] of Object.entries(amounts)) {
+          if (input && !references?.[name]) alerts.push("REFERENCE_MISSING_"+name.toUpperCase());
+        }
+      }
+    }
     const final=await observe();
     requireThat(same(observations,final),"Keeper nonce or receipt changed during price reads");
     observations=final;
   }
   await view.confirm();
   const decision=decide(snapshot);
-  return {readOnly:true,executable:false,observations,snapshot,purchaseWindow,decision};
+  return {readOnly:true,executable:false,observations,snapshot,alerts,decision,purchaseChecked,...metrics[0]};
 }
 
 if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {

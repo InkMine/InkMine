@@ -217,6 +217,11 @@ contract UsdtRouteTest is Test {
         assertTrue(gem.transfer(address(mine), 90_000 ether));
         mine.syncRewards();
         assertEq(mine.rewardPool(), 90_000 ether);
+        // Keep this historical route fixture focused on execution and rollback.
+        vm.startPrank(governance);
+        mine.opening().setPurchasePolicy(true, 50e6, 1);
+        mine.opening().setPurchasePolicy(false, 5e6, 1);
+        vm.stopPrank();
         vm.prank(governance);
         mine.setPaused(false);
         assertFalse(mine.paused());

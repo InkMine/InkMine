@@ -28,11 +28,13 @@ For a trusted observer, use the module API and supply the reconciled journal sep
 
 ```js
 import {collectInkUpkeep} from "./scripts/ink-upkeep.mjs";
+import {createInkReferenceClient} from "./scripts/ink-reference.mjs";
 
+const getReferences = createInkReferenceClient(approvedSource);
 const result = await collectInkUpkeep({
-  deployment, journal, proofReady, references
+  deployment, journal, proofReady, getReferences
 });
-console.log(result.decision.action);
+console.log(result.decision.action, result.alerts);
 ```
 
 The observer reads two independent responses at the lower of the two recent
@@ -49,12 +51,23 @@ confirmation the decision remains `hold`. The pinned, latest and pending counts
 must match the journal on both RPC nodes. Quoting uses the same block and checks
 nonce again afterwards. Settlement, refunds and pending receipts skip price reads.
 
-The buy queue also reads the [purchase schedule](config/buy-policy.json). When
-`purchaseWindow` is omitted, the observer asks both nodes for historical budget
-and purchase data for small GEM and QUOTRON balances. Passing a precomputed
-`purchaseWindow` for this exact block reuses that evidence. With `null` or
-unavailable history only the amount threshold can establish eligibility.
-Eligibility alone cannot replace market quotes or independent references.
+The [purchase policy](BUY-POLICY.md) checks GEM at 50 USDC or 30 settled
+rounds and QUOTRON at 5 USDC or 10 settled rounds, whichever comes first.
+The observer reads the mine's immutable `opening()`, verifies its `parent()`
+and compares `purchaseStatus()` on both nodes at the common block. GEM and
+QUOTRON each return a threshold in micro-USDC, required settled rounds and
+current settled count. The first positive settlement counts. Only a successful
+purchase resets that asset. Retries and restarts retain progress. Idle windows
+and voided rounds do not count. No historical log scan is needed.
+
+The optional `getReferences({snapshot, deployment})` callback receives only
+eligible, locally quoted orders. Unrequested amounts and inputs are zero in
+this copy. It takes priority over pre-supplied `references`. Never reuse old
+references after an error. The full decision snapshot preserves chain balances.
+`alerts` distinguishes `PURCHASE_POLICY_INVALID`, `PURCHASE_POLICY_MISMATCH`, `PURCHASE_STATUS_DISAGREEMENT`,
+`PURCHASE_STATUS_UNAVAILABLE`, `LOCAL_QUOTE_UNAVAILABLE_*`,
+`REFERENCE_UNAVAILABLE` and `REFERENCE_MISSING_*`. Purchase failures do not
+block active settlement or refund reviews.
 
 The returned `observations` are separately decoded. The optional `snapshot`
 contains price reads only for the buy queue. The `decision` is an operator aid.
@@ -87,14 +100,15 @@ Each observation uses the following normalized fields. The fixture builder in
 - `proofReady` defaults to an empty list. Supply exact numeric Quicknet rounds
   only after checking the associated proof independently. The fixtures model that
   signal without verifying signatures. `now` defaults to the local Unix clock.
-- For purchases use the same `amounts`, `tokens`, `live` shapes from the
+- For purchases include the `opening` address and `purchaseStatus` as a
+  six-bigint array in both observations and snapshot. Use the same `amounts`, `tokens`, `live` shapes from the
   [quote reader](KEEPER-QUOTES.md) on each node. Supply its observed `snapshot`
   and authenticated independent `references` for the same block. A sample quote
   cannot satisfy this requirement. Allocation without buys requires four zero budgets.
 
 ## Purchase timing and recovery
 
-See [GEM and QUOTRON review thresholds](BUY-POLICY.md) for amount and time rules.
+See [GEM and QUOTRON review thresholds](BUY-POLICY.md) for amount and round rules.
 Use [the local receipt journal](KEEPER-JOURNAL.md) with an operator-reviewed initial
 checkpoint. If that check fails, hold the queue. The CLI has no signer or trusted journal.
 
@@ -108,7 +122,7 @@ checkpoint. If that check fails, hold the queue. The CLI has no signer or truste
 3. Consider a batch of up to three due AutoMiner plans before the deadline.
    Maintenance suppresses new automatic entries. A retired deployment stops normal work.
 4. Review outstanding buys and HKT allocation. The contract can try all budgets
-   in one call. An unreviewed live floor blocks the combined action, including
+   in one call. An unreviewed live floor on an eligible route blocks the combined action, including
    allocation. Missing or expired quotes leave those routes pending. A suggested
    new floor requires another observation before reviewing a purchase.
 

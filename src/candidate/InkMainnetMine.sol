@@ -31,13 +31,65 @@ library MainnetEmission {
     }
 }
 
-/// @dev Read-only preflight. No owner, approvals or custody. Deployed once by the candidate.
-/// It verifies wiring and funding. Identity, bytecode and price checks also belong in the release review.
+/// @dev Bound preflight and purchase policy. No approvals, custody or arbitrary calls.
 contract InkOpeningCheck {
     error NotReady();
+    error NotOwner();
+    error BadPolicy();
+    error TooEarly();
+
+    InkGridMine public immutable parent = InkGridMine(payable(msg.sender));
+    struct Policy {
+        uint64 threshold;
+        uint16 rounds;
+    }
+    Policy private gem = Policy(50e6, 30);
+    Policy private quotron = Policy(5e6, 10);
+
+    event PurchasePolicyChanged(bool indexed isGem, uint64 thresholdUsdc, uint16 maxRounds);
+
+    /// @notice Threshold is in USDC base units. A change never resets an existing wait.
+    function setPurchasePolicy(bool isGem, uint64 thresholdUsdc, uint16 maxRounds) external {
+        if (msg.sender != parent.owner()) revert NotOwner();
+        if (thresholdUsdc < 10_000 || thresholdUsdc > 10_000e6 || maxRounds == 0 || maxRounds > 1440) {
+            revert BadPolicy();
+        }
+        if (isGem) gem = Policy(thresholdUsdc, maxRounds);
+        else quotron = Policy(thresholdUsdc, maxRounds);
+        emit PurchasePolicyChanged(isGem, thresholdUsdc, maxRounds);
+    }
+
+    function _settled() private view returns (uint256) {
+        (,, uint256 played) = parent.currentWindow();
+        return played - parent.voidedRounds() - (parent.roundOpen() ? 1 : 0);
+    }
+
+    function _age(uint256 settled, uint256 first) private pure returns (uint256) {
+        return first == 0 || first > settled ? 0 : settled - first + 1;
+    }
+
+    function purchaseStatus() external view returns (
+        uint256 gemThresholdUsdc, uint256 gemMaxRounds, uint256 gemRounds,
+        uint256 quotronThresholdUsdc, uint256 quotronMaxRounds, uint256 quotronRounds
+    ) {
+        uint256 settled = _settled();
+        return (
+            gem.threshold, gem.rounds, parent.pendingBuybackUsdc() == 0 ? 0 : _age(settled, parent.firstBuybackRound()),
+            quotron.threshold, quotron.rounds,
+            parent.pendingQuotronUsdc() == 0 ? 0 : _age(settled, parent.firstQuotronRound())
+        );
+    }
+
+    // The caller uses the actual input budget. A failed check leaves all USDC pending.
+    function requireDue(bool isGem, uint256 amount) external view {
+        Policy memory rule = isGem ? gem : quotron;
+        if (amount >= rule.threshold) return;
+        uint256 first = isGem ? parent.firstBuybackRound() : parent.firstQuotronRound();
+        if (_age(_settled(), first) < rule.rounds) revert TooEarly();
+    }
 
     function verify() external view {
-        InkGridMine mine = InkGridMine(payable(msg.sender));
+        InkGridMine mine = parent;
         IOpeningAdapter adapter = IOpeningAdapter(address(mine.swapAdapter()));
         if (
             mine.rewardPool() + mine.gemReleased() < MainnetEmission.RESERVE
@@ -51,7 +103,7 @@ contract InkOpeningCheck {
 /// @notice Ink-only review candidate. Does not change the V5 deployment or its emission table.
 /// @dev Starts paused. The dedicated owner may be a single signer or a contract wallet.
 contract InkMainnetMine is InkGridMine {
-    InkOpeningCheck private immutable opening = new InkOpeningCheck();
+    InkOpeningCheck public immutable opening = new InkOpeningCheck();
 
     constructor(
         address gem,
@@ -74,6 +126,18 @@ contract InkMainnetMine is InkGridMine {
         owner = governance;
         paused = true;
         emit MaintenanceChanged(true);
+    }
+
+    function _beforeBuy(address token, uint256 amount) internal view override {
+        if (token != C.HKT_INK) opening.requireDue(token != C.QUOTRON_INK, amount);
+    }
+
+    /// @notice Approve the vault for exactly amount. Only the sender's tokens can be donated.
+    function donate(uint8 kind, uint256 amount) external nonReentrant {
+        prizeVault.collectDonation(msg.sender, kind, amount);
+        if (kind == 0) motherlodePot += amount;
+        else if (kind == 1) motherlodeHktPot += amount;
+        else _maybeOpenJackpotDraw();
     }
 
     function _beforeResume() internal view override {

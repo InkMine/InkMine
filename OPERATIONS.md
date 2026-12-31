@@ -1,6 +1,6 @@
 # InkMine 运维与主网上线检查
 
-**当前结论为主网未就绪。** [网络配置](config/networks.json)关闭了 Ink 主网写入。[现有 Keeper](scripts/keeper.mjs) 仅接受本地链 31337 和 Ink Sepolia 763373，自动报价依赖测试兑换器。它会拒绝主网 57073。购买服务器、修改 RPC 或通过发行草稿校验都不能解除这些限制。
+**当前主网状态为 `BLOCKED`。** [网络配置](config/networks.json)关闭了 Ink 主网写入。[现有 Keeper](scripts/keeper.mjs) 仅接受本地链 31337 和 Ink Sepolia 763373，自动报价依赖测试兑换器。它会拒绝主网 57073。线上 V5 未部署下文的主网购买门槛和捐赠入口。购买服务器、修改 RPC 或通过发行草稿校验都不能解除这些限制。
 
 下文把已有的测试网行为与拟议的生产流程分开。候选合约、服务器选型、告警阈值和恢复步骤都需要演练。本仓库没有已获准的主网部署或切流命令。
 
@@ -11,7 +11,7 @@
 | 角色 | 合约权限及核对方法 |
 |---|---|
 | 部署钱包 Deployer | 接收 90,000 GEM 储备，负责 LP 与储备去向核对、部署和绑定。[PrizeVault](src/PrizeVault.sol) 的 `deployer` 调用 `setMine`，候选 [InkV4Adapter](src/candidate/InkV4Adapter.sol) 的直接创建者调用 `bind`。有效绑定只能做一次，先核实链、目标地址和代码。 |
-| 单签管理钱包 `owner()` | 可调用 `setPaused`、`setKeeper`、`setProtocolFeeRecipient`、`setSwapAdapter`、`activateSwapAdapter` 和 `retire`。合约未提供任意提取玩家资产的管理入口。 |
+| 单签管理钱包 `owner()` | 可调用 `setPaused`、`setKeeper`、`setProtocolFeeRecipient`、`setSwapAdapter`、`activateSwapAdapter` 和 `retire`。主网候选另允许 Owner 在 `opening()` 返回的合约上调用 `setPurchasePolicy`。捐赠限额固定。合约未提供任意提取玩家资产的管理入口。 |
 | 费用金库 `protocolFeeRecipient()` | 只有该地址能调用 `claimProtocolFees()` 领取累计协议 USDC。当前 V5 在最后一名未精炼持有人领取时，将相应 GEM 手续费直接付到该地址。若 Hookit 创作者分成也归 Dev，需要 Dev 自行发币，单独准备 HKT 和 ETH。矿场收款设置无法改变工厂的分成。 |
 | 热钱包 `keeper()` | 专属权限是给 HKT、QUOTRON 和 GEM 设置 `setSwapBounds` 最低净产出及有效期。只保留有预算上限的 Gas 用 ETH，无需保管玩家 USDC、挖矿储备或 LP。报价权限影响兑换损失，必须单独监控。 |
 
@@ -104,7 +104,19 @@ node scripts/probe-ink.mjs --samples 289 --interval 300 > ink-probe-sg.json
 5. **完成绑定与储备核验。** 分别核对 `PrizeVault.mine()`、适配器 `mine()`、`AutoMiner.mine()` 和 `BurnPool.mine()` 都指向同一目标。禁止在绑定或治理路径不明时注资。候选方案要求首次开矿前至少入账 90,000 GEM，六档累计释放上限同为 90,000 GEM。必要时通过 `syncRewards()` 同步，再对账 `rewardPool()`、已释放量、奖励负债和独立池余额。验证储备不足时无法开矿，额外转入也不突破累计上限。
 6. **先旁路监控，再决定开放。** 只读运行生产候选服务，演练报价偏离、断网、换机、暂停、过期退款和恢复。独立审查及发行、资金操作、公开入口切换均获明确批准后，治理方才能考虑解除暂停。公开入口绑定最终地址并保留旧测试赛季的领取入口。
 
+**代码空间。** 当前候选运行时代码为 23,991 / 24,576 字节，剩余 585 字节。含七个构造参数的创建代码为 44,989 / 49,152 字节，剩余 4,163 字节。最终构建须重新测量并复核哈希。
+
 **解除暂停的链上检查。** 候选的 `InkOpeningCheck` 要求 `rewardPool() + gemReleased() >= 90,000 GEM`，同时检查奖池和适配器的矿场绑定、适配器的 GEM 地址，以及治理、金库和 Keeper 三者互不相同。首次开放时已释放量应为零，后续恢复时将已释放量计入。通过这项检查仍需单独核对实际余额、合约身份和兑换价格。
+
+### 购买门槛与调整权限
+
+- 主网候选在链上执行[购买条件](BUY-POLICY.md)。GEM 预算达到 50 USDC 或累计 30 个已结算轮次，QUOTRON 预算达到 5 USDC 或累计 10 个已结算轮次，即可进入各自的报价复核。首次产生余额的已结算轮计作第 1 轮。空窗、退款及作废轮不计入，失败和追加预算不清零。购买成功仅重置对应资产。两笔 HKT 预算不等轮数。
+- 通过两路 RPC 在同一区块查询 `opening()`，确认其 `parent()` 指回矿场，核对 `purchaseStatus()` 与[本地配置](config/buy-policy.json)。Owner 可用 `setPurchasePolicy(isGem, thresholdUsdc, maxRounds)` 调整，GEM 传 `true`，QUOTRON 传 `false`。金额按 USDC 六位原子单位填写，范围为 10,000 至 10,000,000,000，轮数为 1 至 1,440。核对 `PurchasePolicyChanged`、当前余额及累计轮数。
+- 调整即时生效并保留已有轮数。下调前先检查未过期的保护价，任何地址都可以调用 `executeBuys()`。达到门槛后旧限价可能立即允许成交。发现参数不符时暂停购买建议，保留结算和退款。历史分叉中的小额单轮成交由测试 Owner 特意将轮数门槛调低至 1。
+
+### 捐赠验收
+
+按 [PrizeVault 固定限额](MAINNET-READINESS.md#candidate-donations)逐项测试 GEM、HKT 和 QUOTRON 的单笔上下限、单钱包和全局 UTC 日上限。检查 `donationRoom(kind, donor)`，只向 PrizeVault 授权本次金额，再由捐赠人调用矿场 `donate(kind, amount)`。核对 `Donated` 事件、实际到账、Motherlode 余额或 QUOTRON 奖池。捐赠不增加 Power 或抽奖权重。暂停、退役、活动轮封盘、结算和退款期间禁止捐赠。开奖进行中或已有至少 1 QUOTRON 时禁止追加 QUOTRON。[预览页](DONATE-PREVIEW.md)使用离线数据。
 
 **候选排放验收。** 以矿场累计释放的 GEM 为准，每释放 15,000 GEM 减半。单轮最多释放当前档剩余额度。在各边界前后核对实际释放、剩余量和下一轮速率。达到 90,000 GEM 后新增释放应为零。
 
@@ -118,14 +130,14 @@ node scripts/probe-ink.mjs --samples 289 --interval 300 > ink-probe-sg.json
 
 ## 5. 值班监控与处置
 
-使用独立只读监控，在同一区块记录矿场 `upkeep()`、`paused()`、`retired()`、轮次、抽奖期和资产余额。以下阈值是建议起点，需根据实测调整。现有脚本没有自动部署告警系统。
+使用独立只读监控，在同一区块记录矿场 `upkeep()`、`paused()`、`retired()`、轮次、抽奖期和资产余额。以下阈值是建议起点，需根据实测调整。[本地告警模块](INK-ALERTS.md)可用 `node scripts/ink-alerts.mjs --demo` 演练。命令行不投递告警。上线前按部署持久化告警状态和失败队列，另行批准 HTTPS 接收端，演练首次触发、提醒和恢复，并独立监控进程存活。
 
 | 信号 | 建议动作 |
 |---|---|
 | 心跳中断 60 秒、RPC 链头持续落后、时钟漂移或多次限流 | 立即核对两路 RPC、进程状态、时间同步和最后成功区块。若有待提交证明，按链上剩余秒数优先处理。 |
 | 矿场或开奖的 Quicknet 轮次非零 | 可提交时间为 `1692803367 + 3 × (beacon − 1)`。截止时间再加链上 `revealTimeout()`，默认 256 秒。到时 30 秒仍无确认就预警，距截止不足 60 秒升级值班。每个镜像最多等待 3.5 秒，始终请求合约指定轮次。 |
 | 结算、退款、HKT 分配或自动参与没有进展 | 核对 `settling`、`refunding`、`settlementCursor`、`hktAllocationPending()` 和 `AutoMiner.due()`。结算游标到达矿工数后仍可能有赢家支付。自动参与一次最多处理 3 份计划。 |
-| 报价过期、连续 `BuyDeferred`、待购预算长时间不下降 | 分开监控 `pendingHktUsdc`、`pendingMotherlodeHktUsdc`、`pendingQuotronUsdc`、`pendingBuybackUsdc`。检查最小净产出、流动性和交易回执。保留预算，不能为消除告警而降低有效保护价。 |
+| 报价过期、连续 `BuyDeferred`、待购预算长时间不下降 | 分开监控 `pendingHktUsdc`、`pendingMotherlodeHktUsdc`、`pendingQuotronUsdc`、`pendingBuybackUsdc`。先排除门槛内正常累计，再查策略变更、两节点一致性、净到账、流动性和交易回执。保留预算，不能为消除告警而降低有效保护价。 |
 | Gas 或服务器资源不足 | 用高峰 Gas 消耗估算剩余可运行时间，低于 24 小时预警。磁盘或月流量超过 80% 时检查日志、请求量和异常重试。 |
 | 资产短缺、角色异常变更、合约地址或代码哈希变化 | 立即升级为事故，停止自动报价，通知治理方评估暂停新参与并保存同高度证据。 |
 
@@ -151,7 +163,7 @@ node scripts/probe-ink.mjs --samples 289 --interval 300 > ink-probe-sg.json
 **备份与切换。**
 
 1. 每次发布异机保存源码版本、依赖锁、ABI、公开部署清单、配置校验值、回执、监控规则和最后核对的区块。运行日志脱敏、限量轮转，避免把签名材料或访问凭据写入快照。定期在隔离环境恢复只读服务。
-2. 主备只能有一个实例使用同一执行地址。先隔离旧实例的写入能力，再确认它已退出。当前 `.keeper` 下的 PID 锁只在本机按链和部署地址生效，不能跨机互斥。待确认交易保存在进程内，重启不会还原它们。
+2. 主备只能有一个实例使用同一执行地址。先隔离旧实例的写入能力，再确认它已退出。测试 Keeper 的 `.keeper` PID 锁只在本机按链和部署地址生效，待确认交易保存在进程内。主网候选使用[单写回执台账](KEEPER-JOURNAL.md)保存最近检查点和一笔在途记录。重启逐笔对账，未知记录保持暂停。两者都不提供跨机互斥。
 3. 交接时核对最后交易哈希、回执、主 RPC 的 `latest` 和 `pending` nonce，以及最新链上任务。测试脚本等待回执 30 秒后会核对状态，疑似丢失的交易至少等待 120 秒并检查占用情况。超时本身不能证明交易失败。状态仍不明时禁止盲目重发或双机同时接管。
 4. 备用机先复核链 ID、角色、绑定、Gas 和余额，确认旧实例已隔离后再获得执行权限。读取最新 `upkeep()`，优先处理最早到期的证明，随后核对结算、退款和待购预算。记录首笔确认、积压消退和告警恢复时间。
 5. 确认事故原因已消除、余额足额、报价可信且中继稳定，再由治理方恢复新参与。重新读取 `currentWindow()`，丢弃旧窗口请求。`retire()` 是永久退役，不能用于临时维护。
@@ -159,6 +171,6 @@ node scripts/probe-ink.mjs --samples 289 --interval 300 > ink-probe-sg.json
 ## 7. 仍未满足的主网条件
 
 - 最终发行、完整六档排放及末轮舍入、真实交易对、治理归属、单次绑定和主网候选的独立审查与分叉演练。
-- 独立的生产 Keeper 和报价服务。当前测试脚本只会读取 mock 的固定汇率。生产需要按交易规模核算净产出、价格偏离、流动性、时效和失败策略，并验证真实交易费用。
-- 受限签名服务、跨机单写控制、可恢复的待确认交易记录、独立告警和值班响应。现有脚本的本地锁和内存队列不能替代这些机制。
+- 独立的生产 Keeper 和报价服务。测试脚本只读取 mock 的固定汇率。[参考价客户端](INK-REFERENCE.md)可核验来源签名，仍需审核并配置真实来源。按实际金额验证净到账、偏离、流动性、时效和交易费用。
+- [受限签名模块](INK-SIGNER.md)只覆盖结算、作废、开奖和 AutoMiner 的六种调用。需双节点模拟、经复核的台账、逐次批准和外部签名器。它不能签署购买、更新限价、开矿或管理操作，也不广播。正式签名服务、报价与购买的执行路径、提交和恢复流程、跨机单写、告警投递及值班响应仍需接入和验收。
 - 生产前端、最终地址及 ABI 核验，资金与切流审批，以及暂停、恢复和只读回退演练。只读预检报告为 `BLOCKED` 时保持主网关闭。
