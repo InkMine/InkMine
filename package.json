@@ -5,7 +5,9 @@
   "scripts": {
     "build": "forge build",
     "test": "forge test",
-    "test:js": "node --test test/runtime.test.mjs test/ledger.test.mjs test/readiness.test.mjs test/diagnostics.test.mjs test/apr.test.mjs test/sepolia.test.mjs test/explore.test.mjs test/keeper.test.mjs test/v5.test.mjs test/email.test.mjs test/licenses.test.mjs test/probe.test.mjs test/claim.test.mjs test/refine.test.mjs test/ink-accounts.test.mjs ops/probe.test.mjs ops/windows-probe.test.mjs ops/viewer.test.mjs test/plan-ink.test.mjs test/prepare-hkt.test.mjs test/ink-funding.test.mjs test/ink-quotes.test.mjs test/keeper-rehearsal.test.mjs test/preview-ink.test.mjs test/release-check.test.mjs test/check-issued.test.mjs test/waiting.test.mjs test/ink-upkeep.test.mjs test/purchase-window.test.mjs test/keeper-journal.test.mjs test/ink-reference.test.mjs test/ink-alerts.test.mjs test/ink-signer.test.mjs test/donate.test.mjs test/incident-guide.test.mjs test/ink-gas.test.mjs test/ink-purchase-review.test.mjs",
+    "test:js": "node --test test/runtime.test.mjs test/ledger.test.mjs test/readiness.test.mjs test/diagnostics.test.mjs test/apr.test.mjs test/sepolia.test.mjs test/explore.test.mjs test/keeper.test.mjs test/v5.test.mjs test/email.test.mjs test/licenses.test.mjs test/probe.test.mjs test/claim.test.mjs test/refine.test.mjs test/ink-accounts.test.mjs ops/probe.test.mjs ops/windows-probe.test.mjs ops/viewer.test.mjs test/plan-ink.test.mjs test/prepare-hkt.test.mjs test/ink-funding.test.mjs test/ink-quotes.test.mjs test/keeper-rehearsal.test.mjs test/preview-ink.test.mjs test/release-check.test.mjs test/check-issued.test.mjs test/waiting.test.mjs test/ink-upkeep.test.mjs test/purchase-window.test.mjs test/keeper-journal.test.mjs test/ink-reference.test.mjs test/ink-alerts.test.mjs test/ink-signer.test.mjs test/donate.test.mjs test/incident-guide.test.mjs test/ink-gas.test.mjs test/ink-purchase-review.test.mjs test/ink-telegram.test.mjs test/check-ink-reference.test.mjs ops/keeper/install.test.mjs ops/keeper/observer.test.mjs ops/keeper/runtime.test.mjs ops/keeper/windows.test.mjs",
+    "keeper:package": "node ops/keeper/build.mjs",
+    "check:reference": "node scripts/check-ink-reference.mjs",
     "test:usdt-fork": "forge test --match-contract UsdtRouteTest --isolate --fork-url https://rpc-gel.inkonchain.com --fork-block-number 65129447 -vv",
     "test:hkt-fork": "forge test --match-contract HktRouteTest --isolate --fork-url https://rpc-gel.inkonchain.com --fork-block-number 65129447 -vv",
     "check:issued": "node scripts/check-issued.mjs",
@@ -41,5 +43,8 @@
   },
   "dependencies": {
     "ethers": "^6.13.4"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
   }
 }

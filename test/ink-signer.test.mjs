@@ -6,6 +6,7 @@ import {tmpdir} from "node:os";
 import {AbiCoder,Interface,Transaction,Wallet,id,keccak256,toQuantity} from "ethers";
 import {initializeKeeperJournal} from "../scripts/keeper-journal.mjs";
 import {createInkSigner} from "../scripts/ink-signer.mjs";
+import {createInkExecution} from "../scripts/ink-execution.mjs";
 import {beaconTime} from "../frontend/quicknet.mjs";
 
 const address=n=>"0x"+String(n).repeat(40);
@@ -46,15 +47,25 @@ function setup(t,action="processSettlement") {
   const read=async(url,calls)=>calls.map(([method,p,tag])=>{
     const second=url.includes("qnd");
     if(method==="eth_chainId") return toQuantity(57073);
+    if(method==="eth_getTransactionByHash" || method==="eth_getTransactionReceipt") {
+      if(!cfg.included || p!==cfg.included) return null;
+      const common={from:keeper,to:deployment.mine,blockNumber:"0x65",transactionIndex:"0x0",blockHash:id("confirmed")};
+      return method==="eth_getTransactionByHash" ?
+        {...common,hash:p,chainId:toQuantity(57073),value:"0x0",nonce:"0x7"} :
+        {...common,transactionHash:p,status:cfg.failed?"0x0":"0x1"};
+    }
     if(method==="eth_getBlockByNumber") {
-      const block=p==="latest"?100:Number(p);
+      const block=p==="latest"?(cfg.height??100):Number(p);
+      if(block===101 && cfg.included) return {number:p,hash:id("confirmed"),transactions:[cfg.included]};
+      if(block>100) return {number:toQuantity(block),timestamp:toQuantity(node.timestamp+block-100),hash:id("head-"+block)};
       return {number:toQuantity(block),timestamp:toQuantity(node.timestamp),
         hash:block===90?id("anchor"):second&&cfg.reorg&&cfg.simulations?id("changed"):node.hash};
     }
-    if(method==="eth_getTransactionCount") return tag==="pending"?toQuantity(cfg.pending):"0x7";
+    if(method==="eth_getTransactionCount") return tag==="pending"?toQuantity(cfg.pending):
+      cfg.included && (tag==="latest" || Number(tag)>=101)?"0x8":"0x7";
     if(method==="eth_getCode") return second&&cfg.wrongCode?"0x6001":"0x6000";
     assert.equal(method,"eth_call");
-    assert.equal(tag,"0x64");
+    assert.ok(tag==="0x64" || (cfg.height && tag===toQuantity(cfg.height)));
     if(p.from) {
       cfg.simulations++;
       assert.equal(p.from,keeper);
@@ -63,6 +74,12 @@ function setup(t,action="processSettlement") {
       return "0x";
     }
     const name=Object.keys(contract).find(k=>p.data===id(k+"()").slice(0,10));
+    if(Number(tag)>100 && name==="upkeep") {
+      const latest=[...node.upkeep];
+      latest[0]+=BigInt(Number(tag)-100);
+      if(cfg.queueChanged) latest[3]=false;
+      return coder.encode(["uint256","uint64","uint64","bool","bool","bool"],latest);
+    }
     const value=name==="owner"&&second&&cfg.wrongOwner?address(8):contract[name];
     if(name==="upkeep") return coder.encode(["uint256","uint64","uint64","bool","bool","bool"],value);
     if(name==="due") return coder.encode(["uint256","uint256"],value);
@@ -213,5 +230,175 @@ test("late signatures stay bound and signed bytes cannot be handed off after loc
       assert.throws(()=>approved.takeSignedTransaction(),/expired/);
     }
     assert.match(f.state().pending.txHash,/^0x[0-9a-f]{64}$/);
+  }
+});
+
+test("execution defaults to simulation and accepts neither untrusted journal data nor purchase intents",async t=>{
+  const f=setup(t);
+  const executor=createInkExecution(f.policy,f.options);
+  assert.equal((await executor.execute(f.request)).reason,"JOURNAL_UNRESOLVED");
+  await f.init();
+  const result=await executor.execute(f.request);
+  assert.equal(result.status,"simulated");
+  assert.equal(result.review.action,"processSettlement");
+  const noJournal=structuredClone(f.request);
+  delete noJournal.journal;
+  assert.equal((await executor.execute(noJournal)).status,"simulated");
+  let adapterCalls=0;
+  const disabled=createInkExecution(f.policy,{...f.options,approve:()=>{adapterCalls++;}});
+  assert.equal((await disabled.execute(f.request)).status,"simulated");
+  const buy=f.request.observations.map(o=>({...o,upkeep:[BigInt(due),0n,0n,false,false,true],settling:false}));
+  for(const patch of [{journal:{...f.request.journal,nextNonce:42}},{observations:buy},
+    {action:"executeBuys"},{action:"setSwapBounds"},{data:"0x"},{to:address(8)},{approvalDigest:id("override")}])
+    assert.equal((await executor.execute({...f.request,...patch})).status,"hold");
+  assert.equal(f.cfg.called+adapterCalls,0);
+  assert.equal(f.state().pending,null);
+});
+
+test("independent approval must exactly match a fresh dual simulation and the live nonce",async t=>{
+  const f=setup(t);
+  await f.init();
+  let handoffs=0;
+  const run=approve=>createInkExecution(f.policy,{...f.options,approve,submit:()=>{handoffs++;}}).execute(f.request);
+  for (const returned of [false,true,null,id("other"),{approvalDigest:id("other")}])
+    assert.equal((await run(()=>returned)).status,"declined");
+  assert.equal((await run(()=>{throw Error("private diagnostic");})).reason,"APPROVAL_UNAVAILABLE");
+  for (const key of ["wrongOwner","wrongCode","reorg","revert","pending"]) {
+    const outcome=await run(review=>{
+      f.cfg[key]=key==="pending"?8:true;
+      return review.approvalDigest;
+    });
+    assert.equal(outcome.reason,"RECHECK_REJECTED");
+    f.cfg[key]=key==="pending"?7:false;
+  }
+  const tooLate=await run(review=>{f.cfg.time+=11;return review.approvalDigest;});
+  assert.equal(tooLate.status,"hold");
+  assert.equal(f.cfg.called+handoffs,0);
+  assert.equal(f.state().pending,null);
+});
+
+test("six maintenance methods hand off once only after reservation, exact review and post-sign checks",async t=>{
+  for(const action of ["processSettlement","voidRound","voidJackpotDraw","autoRun","resolve","resolveJackpot"]) {
+    const f=setup(t,action);
+    await f.init();
+    let approved,count=0;
+    const adapter=createInkExecution(f.policy,{...f.options,
+      approve:async review=>{
+        assert.equal(f.cfg.simulations,2);
+        assert.equal(review.action,action);
+        assert.ok(Object.isFrozen(review) && Object.isFrozen(review.args));
+        assert.equal((await adapter.execute(f.request)).reason,"BUSY");
+        assert.equal((await adapter.reconcile()).receiptPending,true);
+        approved=review;
+        return review.approvalDigest;
+      },
+      submit:async(raw,{txHash,review})=>{
+        count++;
+        const tx=Transaction.from(raw);
+        assert.equal(f.cfg.simulations,6);
+        assert.equal(tx.hash,txHash);
+        assert.equal(tx.unsignedHash,approved.unsignedHash);
+        assert.deepEqual(review,approved);
+        assert.deepEqual(f.state().pending,{to:tx.to,txHash});
+        assert.ok(!JSON.stringify(f.state()).includes(raw));
+        return txHash;
+      }});
+    const result=await adapter.execute(f.request);
+    assert.deepEqual(result,{status:"pending",txHash:f.state().pending.txHash});
+    assert.equal((await adapter.execute(f.request)).reason,"JOURNAL_UNRESOLVED");
+    assert.equal(f.cfg.called,1);
+    assert.equal(count,1);
+  }
+});
+
+test("failures before and during handoff freeze the durable reservation without leaking adapter output",async t=>{
+  for(const failure of ["adapter","nonce","reorg","throw","timeout","wrong","absent"]) {
+    const f=setup(t);
+    await f.init();
+    let count=0;
+    const options={...f.options,approve:r=>r.approvalDigest,
+      signTransaction:async(tx,review)=>{
+        if(failure==="adapter") throw Error("private diagnostic");
+        const bytes=await f.options.signTransaction(tx,review);
+        if(failure==="nonce") f.cfg.pending=8;
+        if(failure==="reorg") f.cfg.reorg=true;
+        return bytes;
+      },
+      submit:(raw,meta)=>{
+        count++;
+        if(failure==="throw") throw Error(raw);
+        if(failure==="timeout") {f.cfg.time+=20;return meta.txHash;}
+        if(failure==="wrong") return id("wrong transaction");
+      }};
+    const result=await createInkExecution(f.policy,options).execute(f.request);
+    assert.equal(result.status,"hold",failure);
+    const {pending}=f.state();
+    assert.ok(pending);
+    assert.equal(pending.txHash===null,failure==="adapter");
+    assert.deepEqual(Object.keys(pending).sort(),["to","txHash"]);
+    assert.doesNotMatch(JSON.stringify([result,f.state()]),/private diagnostic|0x[0-9a-f]{130}/);
+    const restarted=createInkExecution(f.policy,options);
+    assert.equal((await restarted.reconcile()).receiptPending,true);
+    assert.equal((await restarted.execute(f.request)).reason,"JOURNAL_UNRESOLVED");
+    assert.equal(count,["adapter","nonce","reorg"].includes(failure)?0:1);
+    assert.equal(f.cfg.called,failure==="adapter"?0:1);
+  }
+});
+
+test("restart reconciles inclusion and sufficient depth, retaining a failed receipt for independent review",async t=>{
+  for(const failed of [false,true]) {
+    const f=setup(t);
+    await f.init();
+    const execution=createInkExecution(f.policy,{...f.options,approve:r=>r.approvalDigest,
+      submit:raw=>keccak256(raw)});
+    const submitted=await execution.execute(f.request);
+    assert.equal(submitted.status,"pending");
+    const restarted=createInkExecution(f.policy,f.options);
+    assert.equal((await restarted.reconcile()).receiptPending,true);
+    Object.assign(f.cfg,{included:submitted.txHash,failed,pending:8,height:102});
+    assert.equal((await restarted.reconcile()).receiptPending,true);
+    f.cfg.height=103;
+    const final=await restarted.reconcile();
+    assert.equal(final.receiptPending,failed);
+    if(failed) {
+      assert.equal(final.txHash,submitted.txHash);
+      assert.equal(f.state().nextNonce,7);
+      assert.equal(f.state().pending.txHash,submitted.txHash);
+    } else {
+      assert.equal(final.nextNonce,8);
+      assert.equal(final.last.txHash,submitted.txHash);
+      assert.equal(f.state().pending,null);
+    }
+    assert.equal(f.cfg.called,1);
+  }
+});
+
+test("a newer common head vetoes changed work and cannot replace the originally approved transaction",async t=>{
+  for(const changed of [false,true]) {
+    const f=setup(t);
+    await f.init();
+    let approved,count=0;
+    const execution=createInkExecution(f.policy,{...f.options,approve:r=>{
+      approved=r;
+      return r.approvalDigest;
+    },signTransaction:async(tx,review)=>{
+      const bytes=await f.options.signTransaction(tx,review);
+      f.cfg.height=101;
+      f.cfg.time++;
+      f.cfg.queueChanged=changed;
+      return bytes;
+    },submit:(raw,{review})=>{
+      count++;
+      assert.equal(review.block,100);
+      assert.equal(review.approvalDigest,approved.approvalDigest);
+      assert.equal(Transaction.from(raw).unsignedHash,approved.unsignedHash);
+      return keccak256(raw);
+    }});
+    const result=await execution.execute(f.request);
+    assert.equal(result.status,changed?"hold":"pending");
+    if(changed) assert.equal(result.reason,"HANDOFF_BLOCKED");
+    assert.equal(count,changed?0:1);
+    assert.equal(f.cfg.called,1);
+    assert.ok(f.state().pending.txHash);
   }
 });

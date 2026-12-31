@@ -16,6 +16,10 @@ The candidate enforces [purchase thresholds](BUY-POLICY.md) on chain. GEM buybac
 
 The [Donate preview](DONATE-PREVIEW.md) models contributions to Motherlode in GEM or HKT and to PrizeVault in QUOTRON. Donations grant no Power or draw weight. The proposed flow approves only the intended amount for PrizeVault and calls the mine's `donate` method. See [asset limits and availability](MAINNET-READINESS.md#candidate-donations). Live Sepolia V5 has neither these donation controls nor the candidate purchase thresholds.
 
+### Keeper deployment
+
+The [Debian observer](ops/keeper/README.md) can run before issuance with just the public Ink endpoints and Quicknet. Run `npm ci`, `npm run test:js` and `npm run keeper:package` to verify a local build. The release has no signer or transaction submission transport. [Private Telegram alerts](INK-TELEGRAM.md) and [external net-output checks](INK-REFERENCE-SETUP.md) require separate operator setup. Validate them before opening mining.
+
 ### Read-only launch tools
 
 After `forge build`, run `npm run check:release` to combine the offline deployment plan, market preview and quotes. Append `-- --accounts` to include a redacted funding check that sends the four public addresses to both Ink RPCs. Each section uses its own block. Exit 1 indicates a missing observation. Exit 2 indicates all selected checks ran and release is still blocked. Neither result permits signing.
