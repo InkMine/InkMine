@@ -4,6 +4,7 @@ import {pathToFileURL} from "node:url";
 import {AbiCoder,Interface,ZeroAddress,ZeroHash,getAddress,id,isHexString,keccak256,parseEther,toBeHex} from "ethers";
 import {rpc,readWithRetry} from "./check-ink.mjs";
 import {prepareHkt} from "./prepare-hkt.mjs";
+import * as gemOpen from "./gem-open.mjs";
 
 const net=JSON.parse(readFileSync(new URL("../config/networks.json",import.meta.url))).inkMainnet;
 const factory=getAddress(net.openFactory), hkt=getAddress(net.hkt);
@@ -15,6 +16,7 @@ const initTopic=id("Initialize(bytes32,address,address,uint24,int24,address,uint
 const transfer=id("Transfer(address,address,uint256)");
 const reserve=parseEther("90000"), lp=parseEther("10000");
 const views=new Interface([
+  "function metadataURI() view returns(string)","function openLockOf(uint256) view returns(uint64,bool)",
   "function creator() view returns(address)","function name() view returns(string)",
   "function symbol() view returns(string)","function decimals() view returns(uint8)",
   "function totalSupply() view returns(uint256)","function balanceOf(address) view returns(uint256)",
@@ -26,6 +28,7 @@ const hash=h=>isHexString(h,32) && h!==ZeroHash;
 const publicAddress=s=>typeof s==="string" && isHexString(s,20) && getAddress(s)!==ZeroAddress;
 const rawUnits=s=>typeof s==="string" && /^(0|[1-9]\d{0,77})$/.test(s) && BigInt(s)<(1n<<256n);
 const metadata=s=>{
+  if(s===gemOpen.metadataURI)return true;
   if(typeof s!=="string" || s.length>512 || !/^(https|ipfs):\/\/[^/\s?#@\\][^\s?#@\\]*$/i.test(s)) return false;
   try {
     const host=new URL(s).hostname.toLowerCase().replace(/\.$/,"");
@@ -71,7 +74,8 @@ async function verify(url,read,{dev,deployer,launchTx,quoteSeedRaw,minQuoteSeedR
   const abi=new Interface(["function "+fixture.hashes.signature]);
   const [p,t]=abi.decodeFunctionData("launchOpen",tx.input);
   const uri=p[2],fdv=t[0],seed=BigInt(quoteSeedRaw),minimum=BigInt(minQuoteSeedRaw);
-  check(metadata(uri) && (metadataURI===undefined || uri===metadataURI),"Review metadata URI");
+  check(metadata(uri) && (metadataURI===undefined || uri===metadataURI) &&
+    (uri!==gemOpen.metadataURI || uri===metadataURI),"Review metadata URI");
   check(fdv>0n && (startFdvQuoteRaw===undefined || fdv===BigInt(startFdvQuoteRaw)),"Opening FDV mismatch");
   check(t[2]===minimum,"Minimum quote seed mismatch");
   const base=fixture.launchOpen;
@@ -94,6 +98,13 @@ async function verify(url,read,{dev,deployer,launchTx,quoteSeedRaw,minQuoteSeedR
     balance===reserve,"Token identity, supply or issuance-block balance mismatch");
   check(poolAmount===lp && allocated===reserve && target===fdv && used>=minimum && used<=seed && (seed===0n || used>0n),
     "Unexpected openInfo");
+  if(metadataURI===gemOpen.metadataURI){
+    const [meta,lock]=await query([[gem,"metadataURI",[]],[factory,"openLockOf",[launchId]]]
+      .map(([to,fn,args])=>["eth_call",{to,data:views.encodeFunctionData(fn,args)},tag]));
+    const [unlockAt,withdrawn]=views.decodeFunctionResult("openLockOf",lock);
+    check(views.decodeFunctionResult("metadataURI",meta)[0]===metadataURI&&unlockAt===0n&&!withdrawn,
+      "Wrong token metadata or LP lock");
+  }
   const payments=seed===0n?[]:[[dev,factory,seed],[factory,manager,used]];
   if(seed>used) payments.push([factory,dev,seed-used]);
   transfers(logs,hkt,payments);
@@ -133,6 +144,12 @@ export async function checkIssued(expected,read=rpc) {
   const input={dev:getAddress(dev),deployer:getAddress(deployer),launchTx:launchTx.toLowerCase(),
     quoteSeedRaw,minQuoteSeedRaw,metadataURI,startFdvQuoteRaw};
   const fixture=prepareHkt({devIssuer:true,zeroSeed:quoteSeedRaw==="0"});
+  if(metadataURI===gemOpen.metadataURI){
+    check(quoteSeedRaw==="0"&&minQuoteSeedRaw==="0"&&startFdvQuoteRaw!==undefined,"Expected zero seed and approved FDV");
+    fixture.launchOpen.params.hookId=gemOpen.hookId;
+    fixture.launchOpen.params.hookConfig=gemOpen.hookConfig;
+    fixture.hashes.configHash=gemOpen.configHash;
+  }
   // Use the rehearsal ABI and fee policy only. Its example addresses must never be accepted.
   const examples=[fixture.roles.deployer,fixture.roles.gameFeeRecipient];
   check([input.dev,input.deployer].every(a=>!examples.includes(a) && !/^0x([a-f0-9])\1{39}$/i.test(a)),

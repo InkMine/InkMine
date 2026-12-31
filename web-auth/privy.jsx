@@ -1,15 +1,16 @@
 import React, { useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { PrivyProvider, useLogin, usePrivy, useWallets } from "@privy-io/react-auth";
-import { inkSepolia } from "viem/chains";
+import { ink, inkSepolia } from "viem/chains";
 import { connectEmbedded, findEmbedded } from "./session.mjs";
 
-// This entry point is bundled only for the public test site and loaded on user action.
+// Each public build supports exactly one network. Only loaded on user action.
+const network = INKMINE_MAINNET ? ink : inkSepolia;
 const config = {
   loginMethods: ["email"],
   appearance: {theme: "dark", accentColor: "#B895FF", walletChainType: "ethereum-only"},
-  defaultChain: inkSepolia,
-  supportedChains: [inkSepolia],
+  defaultChain: network,
+  supportedChains: [network],
   embeddedWallets: {ethereum: {createOnLogin: "users-without-wallets"}, showWalletUIs: true},
 };
 const appId = "cmyaeoizv00t80gjsqq8gaypx";
@@ -66,11 +67,11 @@ function Auth({request}) {
     }
     if (!wallet) return;
     request.busy = true;
-    connectEmbedded(wallet).then(result => {
+    connectEmbedded(wallet, network.id).then(result => {
       if (pending !== request) return;
       session = {user: auth.user.id, address: result.address};
       settle(request, result);
-    }).catch(() => settle(request, null, Error("Could not connect the email wallet to Ink Sepolia.")));
+    }).catch(() => settle(request, null, Error("Could not connect the email wallet to " + network.name + ".")));
   });
   return null;
 }

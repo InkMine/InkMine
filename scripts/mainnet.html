@@ -1,0 +1,19 @@
+<!doctype html><html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>InkMine · 矿场部署</title>
+<style>
+*{box-sizing:border-box}body{background:#0d0916;color:#e5ddf0;font:15px/1.6 "Segoe UI","Microsoft YaHei",sans-serif;margin:0}
+main{max-width:840px;margin:auto;padding:24px 16px 80px}header{display:flex;align-items:center;gap:12px}h1{margin:0;font-size:25px;color:white}header small{margin-left:auto;color:#72f7bc}section,ol{border-radius:15px;background:#1c152a;border:1px solid #42335a;margin:18px 0;padding:14px 18px}ol{list-style:none;display:grid;gap:3px}li{padding:6px 12px;border-radius:6px;color:#b9a9cb;overflow-wrap:anywhere}li.done{color:#83dcbf}li.now{background:#432370;color:white}li a{float:right;color:#a2eacb}h2{margin:0;font-size:20px}p{overflow-wrap:anywhere;margin:10px 0}#note{color:#ffda96}#status{color:#a6ffde;white-space:pre-line;font-weight:500}
+dl{display:grid;grid-template-columns:112px 1fr;font-size:14px;gap:6px}dt{color:#b9a9cb}dd{margin:0;overflow-wrap:anywhere}button,select{background:#392458;color:white;font:inherit;border:1px solid #865ab5;border-radius:10px;padding:10px 16px;cursor:pointer;max-width:100%;margin:4px 0}button:disabled{cursor:default;opacity:.47}#send{width:100%;background:#cb9fff;color:#150a24;font-weight:700}#agree{width:18px;height:18px;vertical-align:middle;accent-color:#b886f1}code{font-size:12px;word-break:break-all}details{margin:10px 0}summary{cursor:pointer}#raw{max-height:125px;overflow:auto}label{display:block;margin:10px 0}
+@media(max-width:560px){dl{display:block}dd{margin-bottom:8px}ol,section{padding:10px}h1{font-size:20px}body{font-size:14px}}
+</style>
+<main><header><img src="/icon" width="48" height="48" alt=""><h1>InkMine · 主网部署</h1><small>Ink 57073</small></header>
+<p>每格最低 0.01 USDC，60 秒参与窗口。共 7 笔，均只向网络支付 Gas。合约不可升级，完成后仍保持暂停，Owner 将另行开矿。</p>
+<details><summary>核对合约与地址</summary><dl id="roles"></dl></details>
+<ol id="steps"></ol>
+<section><h2 id="title">加载部署计划…</h2><p id="note"></p><div id="buttons"><select id="wallet" aria-label="浏览器钱包"></select> <button id="next" disabled>连接 Deployer 并模拟</button></div>
+<p id="status" role="status"></p>
+<div id="ready" hidden><dl id="details"></dl><details><summary>查看交易数据</summary><div id="raw"><code id="data"></code></div></details>
+<label><input type="checkbox" id="agree"> <span id="terms"></span></label>
+<button id="send" disabled>钱包确认</button></div></section>
+<p>只使用 Deployer 0x1e0a…A711。期间不要从该钱包发起其他交易。交易超时先查回执，刷新页面可以继续校验。不要输入密钥或助记词。</p></main>
+<script src="/app.js"></script></html>

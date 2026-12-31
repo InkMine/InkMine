@@ -5,6 +5,7 @@ import {fileURLToPath} from "node:url";
 import {AbiCoder,Interface,ZeroAddress,id,keccak256,parseEther,toBeHex} from "ethers";
 import {checkIssued} from "../scripts/check-issued.mjs";
 import {prepareHkt} from "../scripts/prepare-hkt.mjs";
+import * as gemOpen from "../scripts/gem-open.mjs";
 
 const abi=AbiCoder.defaultAbiCoder();
 const dev=toBeHex(11001,20),deployer=toBeHex(11002,20),gem=toBeHex(11003,20);
@@ -17,6 +18,9 @@ const rawInput={dev,deployer,launchTx,quoteSeedRaw:"0"};
 function mock(seed=0n,edit=()=>{},{minimum=0n,used=seed*3n/4n,metadataURI="https://example.org/gem.json"}={}) {
   const fixture=prepareHkt({devIssuer:true,zeroSeed:!seed});
   const {factory,previewHook:hook,launchOpen:{params,terms},hashes}=fixture;
+  if(metadataURI===gemOpen.metadataURI){
+    params.hookId=12;params.hookConfig=gemOpen.hookConfig;hashes.configHash=gemOpen.configHash;
+  }
   const hkt=params.markets[0].quote;
   const p=Object.values({...params,metadataURI,markets:[[hkt,10000]]});
   const reserve=parseEther("90000"),lp=parseEther("10000");
@@ -46,10 +50,11 @@ function mock(seed=0n,edit=()=>{},{minimum=0n,used=seed*3n/4n,metadataURI="https
   const calls={
     creator:word(dev),name:encode("string","Gem"),symbol:encode("string","GEM"),decimals:word(18),
     totalSupply:word(reserve+lp),balanceOf:word(reserve),
-    openInfo:abi.encode(Array(4).fill("uint256"),[lp,reserve,t[0],used]),poolKeyOfMarket:encode(type,pool)
+    openInfo:abi.encode(Array(4).fill("uint256"),[lp,reserve,t[0],used]),poolKeyOfMarket:encode(type,pool),
+    metadataURI:encode("string",metadataURI),openLockOf:abi.encode(["uint64","bool"],[0,false])
   };
   const methods=Object.keys(calls);
-  const selectors=methods.map((name,i)=>id(name+"("+(["","","","","","address","uint256","uint256,uint256"][i])+")").slice(0,10));
+  const selectors=methods.map((name,i)=>id(name+"("+(["","","","","","address","uint256","uint256,uint256","","uint256"][i])+")").slice(0,10));
   const data={eth_chainId:toBeHex(57073),eth_getTransactionByHash:tx,eth_getTransactionReceipt:receipt,
     eth_getCode:"0x6001",block,finalized:{number:"0x4"},calls};
   const hosts=new Map();
@@ -65,7 +70,7 @@ function mock(seed=0n,edit=()=>{},{minimum=0n,used=seed*3n/4n,metadataURI="https
       if(method==="eth_call") {
         assert.equal(tag,"0x2");
         const name=methods[selectors.indexOf(param.data.slice(0,10))];
-        assert.equal(param.to.toLowerCase(),["openInfo","poolKeyOfMarket"].includes(name)?factory.toLowerCase():gem);
+        assert.equal(param.to.toLowerCase(),["openInfo","poolKeyOfMarket","openLockOf"].includes(name)?factory.toLowerCase():gem);
         return d.calls[name];
       }
       assert.ok(Object.hasOwn(d,method));
@@ -73,6 +78,27 @@ function mock(seed=0n,edit=()=>{},{minimum=0n,used=seed*3n/4n,metadataURI="https
     });
   };
 }
+
+test("selected launch has exact links, 600s linear extra fee on buys, one allocation and a permanent lock",async()=>{
+  const {metadataURI,packed}=gemOpen;
+  const meta=JSON.parse(Buffer.from(metadataURI.split(",")[1],"base64"));
+  assert.equal(meta.twitter,"https://x.com/MineOnInk");
+  assert.equal(meta.website,"https://inkmine.ink/");
+  assert.equal(meta.github,"https://github.com/InkMine/InkMine");
+  assert.equal(meta.description,"Gamified mining protocol on Ink. Stake & Burn $GEM to earn USDC from player deployments.");
+  assert.equal(packed&1n,1n);
+  assert.equal((packed>>23n)&65535n,600n);
+  assert.equal((packed>>95n)&65535n,1500n);
+  assert.equal((packed>>7n)&65535n,400n);
+  const startFdvQuoteRaw=gemOpen.plan.launchOpen.terms.startFdvQuote;
+  const expected={...rawInput,metadataURI,startFdvQuoteRaw};
+  const selected=edit=>mock(0n,edit,{metadataURI});
+  const ok=await checkIssued(expected,selected());
+  assert.equal(ok.evidence.callHash,keccak256(gemOpen.unsigned(dev,deployer,BigInt(startFdvQuoteRaw)).data));
+  await assert.rejects(checkIssued(expected,selected(d=>d.calls.openLockOf=abi.encode(["uint64","bool"],[600,false]))),/LP lock/);
+  await assert.rejects(checkIssued(expected,selected(d=>d.calls.metadataURI=encode("string","data:application/json;base64,e30="))),/metadata/);
+  await assert.rejects(checkIssued(expected,mock()),/hook or config/);
+});
 
 test("two RPCs agree on launch and seed accounting but never approve publication",async()=>{
   for(const seed of [0n,1000n]) {

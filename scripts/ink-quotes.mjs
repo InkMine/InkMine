@@ -68,11 +68,11 @@ export async function openInkReadView({read:transport=rpc,now=clock}={}) {
     requireThat(a.length===calls.length && b.length===calls.length && a.every((v,i)=>v===b[i]),"RPC value mismatch");
     return a;
   }
-  async function calls(items,request=checked) {
+  async function calls(items,request=checked,blockTag=tag) {
     const specs=items.map(([to,signature,...args])=>{
       const iface=new Interface(["function "+signature]);
       const fn=iface.fragments[0];
-      return {iface,fn,call:["eth_call",{to,data:iface.encodeFunctionData(fn,args)},tag]};
+      return {iface,fn,call:["eth_call",{to,data:iface.encodeFunctionData(fn,args)},blockTag]};
     });
     const result=await request(specs.map(v=>v.call));
     return specs.map(({iface,fn},i)=>iface.decodeFunctionResult(fn,result[i]));
@@ -100,7 +100,29 @@ export async function openInkReadView({read:transport=rpc,now=clock}={}) {
       },
       nonces:keeper=>request([tag,"latest","pending"].map(t=>["eth_getTransactionCount",address(keeper),t]))};
   });
-  return {head,calls:items=>calls(items),code:accounts=>code(accounts),confirm,nodes};
+  // An older pool sample can only be used for comparison. It cannot replace the
+  // fresh view used for scheduling, transaction simulation, balances or nonces.
+  async function historical(lag) {
+    requireThat(Number.isSafeInteger(lag) && lag>=30 && lag<=300 && head.block>lag,"Invalid sample offset");
+    const block=head.block-lag, oldTag=toQuantity(block);
+    async function headers() {
+      const pair=await both(async url=>{
+        const [b]=await read(url,[["eth_getBlockByNumber",oldTag,false]]);
+        const age=head.timestamp-Number(b?.timestamp);
+        requireThat(Number(b?.number)===block && isHexString(b?.hash,32) &&
+          Number.isSafeInteger(age) && age>=lag && age<=lag+15,"Invalid historical Ink block");
+        return {block,hash:b.hash,timestamp:Number(b.timestamp)};
+      });
+      requireThat(pair[0].hash===pair[1].hash && pair[0].timestamp===pair[1].timestamp,"Historical block disagreement");
+      return pair[0];
+    }
+    const sample=await headers();
+    return {head:sample,calls:items=>calls(items,checked,oldTag),confirm:async()=>{
+      const h=await headers();
+      requireThat(h.hash===sample.hash && h.timestamp===sample.timestamp,"Historical block changed");
+    }};
+  }
+  return {head,calls:items=>calls(items),code:accounts=>code(accounts),confirm,nodes,historical};
 }
 
 export async function observeInkMine(view,d) {

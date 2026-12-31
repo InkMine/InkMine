@@ -8,6 +8,9 @@ import { animateRoll, describeHistory, proofRoll } from "./fairness.mjs";
 import { historyFilter, hitPage, historyNav, relativeTime, installRelativeTimes, mountMiners } from "./explore.mjs";
 import { loadApr, APR_REFRESH_MS } from "./apr.mjs";
 import { renderApr } from "./rates.mjs";
+// Production builds pin the reviewed public deployment here. The development
+// and Sepolia sites cannot enable mainnet via a query parameter or config file.
+const MAINNET = null;
 const LOCAL_CHAIN_ID = 31337n;
 const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
 const INK_SEPOLIA_CHAIN_ID = 763373n;
@@ -321,7 +324,8 @@ $("maintenance").onclick=()=>{
   dialog.returnValue="";
   dialog.onclose=()=>{
     if (dialog.returnValue!=="confirm" || session!==chain || !state?.operator || state.paused===next || busy || stale) return;
-    transact(({deployment:d,wallet})=>new E.Contract(d.registry,registryABI,wallet).setPaused(d.season,next),
+    transact(({deployment:d,wallet,mine})=>MAINNET ? mine.setPaused(next)
+      : new E.Contract(d.registry,registryABI,wallet).setPaused(d.season,next),
       next?"Maintenance enabled":"Mining resumed");
   };
   dialog.showModal();
@@ -346,7 +350,7 @@ function reviewAuto() {
 
 const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
 const mainReaders = new Map();
-let marketBusy = false, marketAt = 0;
+let marketBusy = false, marketAt = 0, spotRates = [0n,0n];
 async function marketTick() {
   if (document.hidden || marketBusy) return;
   marketBusy = true;
@@ -364,6 +368,14 @@ async function marketTick() {
         const [network, slot] = await Promise.all([reader.send("eth_chainId",[]),view.getSlot0(HKT_POOL)]);
         if (BigInt(network) !== 57073n) continue;
         const price = hktPrice(slot[0]);
+        if (MAINNET) {
+          // USDC/HKT (6 / 18 decimals), then GEM/HKT (18 / 18).
+          // Display and APR only. Never use spot as a transaction bound.
+          const [sqrt] = await view.getSlot0(MAINNET.poolId);
+          const hkt = slot[0] * slot[0] * 1000000n / (1n << 192n);
+          if (!hkt || !sqrt) continue;
+          spotRates = [hkt * (1n << 192n) / (sqrt * sqrt), hkt];
+        }
         marketAt = Date.now();
         set("hktPrice",price.toFixed(6));
         set("hktSource","USDC · Ink");
@@ -382,7 +394,8 @@ function paintPrices(s) {
   set("rewardValue",display);
   set("prizeValue",display);
   set("gemPrice",s?.gemRate && !stale ? (1e18/Number(s.gemRate)).toFixed(6) : "—");
-  $("gemQuote").title = "GEM has no confirmed live market. This rate is from the test swap contract.";
+  $("gemQuote").title = MAINNET ? "GEM/HKT × HKT/USDC · Indicative spot before fees and price impact"
+    : "GEM has no confirmed live market. This rate is from the test swap contract.";
   $("prizeFill").parentElement.title = s ? quotron(s.rawDraw) + " QUOTRON in vault" : "";
 }
 
@@ -508,9 +521,9 @@ function render() {
   for (const id of ["prizeFill", "jackpotFill"])
     $(id).style.width = Math.min(100, Number(draw || 0) * 100) + "%";
   set("emission", label(s?.emission, 6));
-  const stage = [
+  const stage = (MAINNET ? [1.2, 0.6, 0.3, 0.15, 0.075, 0.0375] : [
     1.2, 0.9, 0.675, 0.50625, 0.3796875, 0.284765625, 0.21357421875, 0.1601806640625, 0.12,
-  ].findIndex((x) => x === Number(s?.rate));
+  ]).findIndex((x) => x === Number(s?.rate));
   document.querySelectorAll(".histogram i").forEach((el, i) => el.classList.toggle("lit", i === stage));
   if (!chain?.rollRow) set("motherResult", s?.motherlodeHit);
   set("odds", "1 / 625");
@@ -522,8 +535,17 @@ function render() {
   set("ticketShare", logged ? share(s.weight, s.totalWeight) : "—");
   const pending = busy || connecting || stale;
   const historyLine=describeHistory(s);
-  const queued = s?.allocating ? " · HKT allocation pending" : s?.buys ? " · Token swaps pending" : "";
+  const queued = s?.allocating ? " · HKT allocation pending" : s?.buys ?
+    (s.purchasesPaused ? " · Purchases paused" : " · Token swaps pending") : "";
   for (const id of ["mineTimeline","exploreTimeline"]) set(id,historyLine+queued);
+  if (MAINNET) {
+    const known = s && !stale;
+    $("purchaseNote").hidden = Boolean(known && !s.purchasesPaused);
+    set("purchaseStatus",known ? "Purchases paused" : "Checking purchase status");
+    set("purchaseDetail",known
+      ? "The mine holds USDC budgets for HKT rewards, GEM buybacks and QUOTRON until valid onchain quotes are available."
+      : "HKT rewards, GEM buybacks and QUOTRON purchases may be paused.");
+  }
   $("maintenance").hidden = !(s?.operator && s.v5);
   $("maintenance").disabled = pending;
   set("maintenance",s?.paused ? "Resume" : "Pause");
@@ -531,9 +553,11 @@ function render() {
   set("maintNote", s?.paused ? "Maintenance · New entries paused. Settlement, claims, unstaking and AutoMiner refunds remain available." : "");
   set("boostStatus",s?.v5 ? s.boost>0n ? "2× Power · "+s.boost+" settled rounds left" : "A Motherlode payout starts 240 rounds of 2× Power." : "");
   renderGemClaim(logged ? s.gemQuote : null);
-  $("resetSeason").hidden = !s?.operator;
-  $("resetSeason").disabled = pending || !s?.resetReady;
-  $("resetSeason").title = s?.resetReady ? "Start fresh test contracts" : "Wait for settlement, draws and swaps";
+  if (!MAINNET) {
+    $("resetSeason").hidden = !s?.operator;
+    $("resetSeason").disabled = pending || !s?.resetReady;
+    $("resetSeason").title = s?.resetReady ? "Start fresh test contracts" : "Wait for settlement, draws and swaps";
+  }
   $("connectBtn").disabled = busy || connecting;
   const amount = powerAmount();
   const valid = logged && !s.paused && !s.archive && amount > 0n && amount <= s.power && !s.locked;
@@ -551,8 +575,10 @@ function render() {
     : !s.power ? "Play a round on Mine to earn Power." : amount > s.power ? "Amount exceeds available Power."
     : $("powerAmt").value && !amount ? "Enter a positive amount with up to six decimals."
     : "Power is spent on this draw. Your share can change before close.");
-  $("faucet").hidden = !logged || s.archive || !s.faucet;
-  $("faucet").disabled = pending;
+  if (!MAINNET) {
+    $("faucet").hidden = !logged || s.archive || !s.faucet;
+    $("faucet").disabled = pending;
+  }
   for (const [id, beacon] of [["resolveRound", s?.mineBeacon], ["resolveDraw", s?.drawBeacon]]) {
     const process = id === "resolveRound" && s?.processing;
     const due = beacon ? beaconTime(beacon) : Infinity;
@@ -575,6 +601,7 @@ function render() {
   $("amtMax").disabled = !logged || pending;
   $("stakeAmtMax").disabled = !logged || pending;
   const periods = renderPlan(s,total,pending);
+  const belowMinimum = MAINNET && perTile() < BigInt(MAINNET.minimum);
   const insufficient = logged && total * BigInt(periods) > s.balance;
   const alreadyRan = autoMode && logged && s.plan?.last > 0n && s.plan.last === BigInt(s.roundId);
   set(
@@ -585,11 +612,11 @@ function render() {
         ? "Connect wallet"
         : !s.canDeploy || alreadyRan
           ? "Waiting for next round"
-          : insufficient
+          : belowMinimum ? "Minimum 0.01 USDC per tile" : insufficient
             ? "Insufficient USDC"
             : autoMode ? "Start AutoMiner" : "Deploy USDC",
   );
-  $("deploy").disabled = pending || (logged && (!s.canDeploy || !total || !periods || alreadyRan || insufficient));
+  $("deploy").disabled = pending || (logged && (!s.canDeploy || !total || !periods || alreadyRan || insufficient || belowMinimum));
   $("claim").disabled =
     pending || !logged || s.processing || ![s.usdcClaim, s.gemQuote?.gross, s.hktClaim].some((n) => Number(n) > 0);
   if (s?.paused) {
@@ -656,14 +683,14 @@ async function publicRead(d, read) {
   const current = readRPC(d);
   try { return await read(current); }
   catch (error) {
-    if (Number(d.chainId) !== 763373 || error.code === "CALL_EXCEPTION") throw error;
+    if (Number(d.chainId) !== (MAINNET ? 57073 : 763373) || error.code === "CALL_EXCEPTION") throw error;
     if (current !== publicRPC) return read(publicRPC);
-    const secondary = "https://rpc-qnd-sepolia.inkonchain.com";
+    const secondary = MAINNET?.secondary ?? "https://rpc-qnd-sepolia.inkonchain.com";
     const url = current._getConnection().url.startsWith(secondary) ? d.rpcUrl : secondary;
     const req = new E.FetchRequest(url);
     req.timeout = 5000;
-    const other = new E.JsonRpcProvider(req, 763373, {staticNetwork:true});
-    if (BigInt(await other.send("eth_chainId", [])) !== INK_SEPOLIA_CHAIN_ID) throw Error("Wrong test network");
+    const other = new E.JsonRpcProvider(req, d.chainId, {staticNetwork:true});
+    if (BigInt(await other.send("eth_chainId", [])) !== BigInt(d.chainId)) throw Error("Wrong network");
     const value = await read(other);
     publicRPC = other;
     return value;
@@ -787,7 +814,7 @@ function markFailure() {
   failures++;
   if (failures >= 3 || (lastGood && performance.now()-lastGood > 12000)) {
     stale = true;
-    banner("Reconnecting to Ink Sepolia · Transactions paused until synced");
+    banner(MAINNET ? "Reconnecting to Ink · Transactions paused until synced" : "Reconnecting to Ink Sepolia · Transactions paused until synced");
     render();
   }
 }
@@ -881,7 +908,7 @@ async function connectInjected(deployment, injected, expectedAddress) {
         params: [{ chainId: hexId }],
       });
     } catch (err) {
-      if (expected === INK_SEPOLIA_CHAIN_ID && Number(err.code) === 4902) {
+      if (expected === (MAINNET ? 57073n : INK_SEPOLIA_CHAIN_ID) && Number(err.code) === 4902) {
         await injected.request({
           method: "wallet_addEthereumChain",
           params: [
@@ -899,9 +926,10 @@ async function connectInjected(deployment, injected, expectedAddress) {
       }
     }
   }
-  provider = new ethers.BrowserProvider(injected);
+  provider = new ethers.BrowserProvider(MAINNET ? guardedWallet(injected) : injected);
   if ((await provider.getNetwork()).chainId !== expected)
     throw new Error("Wallet network does not match deployment");
+  if (MAINNET) await checkRuntime(provider);
   const signer = await provider.getSigner(expectedAddress);
   if (expectedAddress && (await signer.getAddress()).toLowerCase() !== expectedAddress.toLowerCase())
     throw Error("Email wallet address changed");
@@ -950,8 +978,10 @@ async function attachBurnPool(session) {
   if (owner !== E.getAddress(d.mine) || gem !== E.getAddress(d.gameToken) || usd !== E.getAddress(d.usdc) ||
       (d.burnPool && E.getAddress(d.burnPool) !== address) || (d.useBurnSink != null && d.useBurnSink !== sink))
     throw Error("Wrong Burn pool for this season");
-  d.burnPool = address;
-  d.useBurnSink = sink;
+  if (!MAINNET) {
+    d.burnPool = address;
+    d.useBurnSink = sink;
+  }
   session.burnPool = pool;
   session.hasBurn = true;
 }
@@ -970,7 +1000,7 @@ function refreshRates(session, s) {
   const d = session.deployment;
   publicRead(d, rpc=>loadApr({ethers:E, rpc, mine:session.mine, pool:session.burnPool,
     chainId:d.chainId, gemRate:s.gemRate})).then(result=>{
-    session.rateNext = Date.now()+APR_REFRESH_MS;
+    session.rateNext = Date.now()+(MAINNET && !s.gemRate ? 30000 : APR_REFRESH_MS);
     paint(result);
   }).catch(()=>{
     session.rateNext = Date.now()+30000;
@@ -1014,7 +1044,7 @@ async function refreshChain() {
     const account = session.account || wallet?.address || E.ZeroAddress;
     session.account = account;
     const hasWallet = session.kind !== "reader";
-    const registry = d.registry && new E.Contract(d.registry,registryABI,readRPC(d));
+    const registry = !MAINNET && d.registry && new E.Contract(d.registry,registryABI,readRPC(d));
     if (BigInt(d.chainId)===LOCAL_CHAIN_ID) d.version=5;
     const v5=d.version===5;
     const started = performance.now();
@@ -1027,10 +1057,12 @@ async function refreshChain() {
           "jackpotFillEpoch","drawClosesAt","revealTimeout"].map(method=>[mine,method]),
         ...(v5 ? [[mine,"paused"],[mine,"powerBoostRemaining"]] : []),
         ...(!d.legacy ? [[mine,"currentWindow"]] : []),
+        ...(MAINNET ? [[mine,"purchasesPaused"]] : []),
         ...(registry ? [[registry,"season"]] : [])
       ]);
     const [paused,boost]=v5 ? remainingCalls.splice(0,2) : [false,0n];
     const [windowData,season]=remainingCalls;
+    const purchasesPaused = MAINNET ? remainingCalls[1] : false;
     const received = (started + performance.now())/2;
     if (chain !== session || version !== connectionVersion || busy) return;
     if (registry && !d.archive && Number(season) !== d.season) { location.replace("./"); return; }
@@ -1040,10 +1072,10 @@ async function refreshChain() {
     const latest = Number(played)-(roundOpen ? 1 : 0);
     const showBoard = roundOpen || (d.archive && roundId>0n);
     const showResult = !roundOpen && roundId>0n;
-    session.swap ??= new E.Contract(d.swap,["function tokensPerUsdc(address) view returns(uint256)"],session.provider);
+    if (!MAINNET) session.swap ??= new E.Contract(d.swap,["function tokensPerUsdc(address) view returns(uint256)"],session.provider);
     await attachBurnPool(session);
-    const calls = [[mine,"epochTotalWeight",epoch],[session.swap,"tokensPerUsdc",d.gameToken],
-      [session.swap,"tokensPerUsdc",d.hkt],[mine,"drawVoided",epoch-1n]];
+    const calls = [[mine,"epochTotalWeight",epoch],[mine,"drawVoided",epoch-1n]];
+    if (!MAINNET) calls.push([session.swap,"tokensPerUsdc",d.gameToken],[session.swap,"tokensPerUsdc",d.hkt]);
     if (showBoard) calls.push(...["getTileTotals","getTileMinerCounts","roundMinerCount","roundDeployed"]
       .map(method=>[mine,method,roundId]));
     if (showResult) calls.push(...["roundSettled","winningTileOf","motherlodeHitOf"].map(method=>[mine,method,roundId]));
@@ -1051,7 +1083,7 @@ async function refreshChain() {
       calls.push(...["usdcClaimable","unrefinedOf","hktClaimable","stakedOf","stakingRewardOf",
         "availablePower","streakOf"].map(method=>[mine,method,account]), [mine,"ticketWeight",epoch,account],
         [session.gem,"balanceOf",account],[session.usdc,"balanceOf",account]);
-      if (d.mock) calls.push([session.usdc,"faucetUsed",account]);
+      if (!MAINNET && d.mock) calls.push([session.usdc,"faucetUsed",account]);
       if (showBoard) calls.push([mine,"getMinerTileDeploys",roundId,account],[mine,"minerRoundDeploy",roundId,account]);
     }
     if (hasWallet && d.autoMiner) {
@@ -1069,13 +1101,15 @@ async function refreshChain() {
     }
     const values = await batch(session, calls);
     const principal=hasWallet ? values.pop() : null;
+    if (MAINNET && hasWallet && principal == null) throw Error("Unable to verify Unrefined GEM");
     const burnYield = session.hasBurn && hasWallet ? usdc(values.pop()) : "0";
     const burned = session.hasBurn && hasWallet ? values.pop() : 0n;
     const poolBurned = session.hasBurn ? values.pop() : 0n;
     const burnFunds = session.hasBurn ? values.pop() : 0n;
     const stakeFunds = session.hasBurn ? values.pop() : 0n;
     const plan = session.auto ? values.pop() : null;
-    const [totalWeight,gemRate,hktRate,drawRefunded] = values.splice(0,4);
+    const [totalWeight,drawRefunded] = values.splice(0,2);
+    const [gemRate,hktRate] = MAINNET ? (Date.now()-marketAt < 90000 ? spotRates : [0n,0n]) : values.splice(0,2);
     const [totals,counts,players=0n,volume=0n] = showBoard ? values.splice(0,4) : [];
     const [settled,winning,motherHit] = showResult ? values.splice(0,3) : [];
     const [usdcClaim=0n,unrefined=0n,hktClaim=0n,stakedBal=0n,stakeYield=0n,power=0n,streak=0n,
@@ -1094,16 +1128,17 @@ async function refreshChain() {
     const status = d.archive ? "Archive" : paused && !roundOpen ? "Paused" : processing ? "Settling" : awaiting ? "Quicknet" : "Open";
     const previous = state;
     if (session.split?.gross!==unrefined || session.split?.account!==account) session.split=null;
-    const liveV5=v5 && Number(d.chainId)===763373 && principal===null;
+    const liveV5=!MAINNET && v5 && Number(d.chainId)===763373 && principal===null;
     state = {
-      paused, boost, v5, awaiting, buys, allocating, lastVoid:showResult && !settled,
+      paused, purchasesPaused, boost, v5, awaiting, buys, allocating, lastVoid:showResult && !settled,
       rawGem:motherlode, rawHkt:motherlodeHkt, rawDraw:vaultBal, gemRate,hktRate,drawRefunded,
       drawEnd:previous?.drawClose === Number(drawCloseRaw) && Math.abs(previous.drawEnd-received-(Number(drawCloseRaw)-now)*1000)<1800
         ? previous.drawEnd : received + (Number(drawCloseRaw)-now)*1000,
-      mode: session.deployment.environment === "ink-sepolia" ? "Ink Sepolia" : "Anvil",
+      mode: MAINNET ? "Ink mainnet" : session.deployment.environment === "ink-sepolia" ? "Ink Sepolia" : "Anvil",
       roundId: displayId ? displayId.toString() : "—",
       plan, status, active:roundOpen, archive:d.archive, lastPlayed:Number(roundId),
-      operator: !!(d.registry && !d.archive && hasWallet && account.toLowerCase() === d.operator.toLowerCase()),
+      operator: MAINNET ? hasWallet && account.toLowerCase() === d.admin.toLowerCase() :
+        !!(d.registry && !d.archive && hasWallet && account.toLowerCase() === d.operator.toLowerCase()),
       resetReady: !roundOpen && !jackpotOpen && !processing && !buys && !allocating,
       winningIndex: d.archive && settled ? Number(winning) : -1,
       tiles,
@@ -1191,7 +1226,7 @@ async function transact(make, message) {
     await refreshChain().catch(markFailure);
   }
 }
-$("resetSeason").onclick = () => {
+if (!MAINNET) $("resetSeason").onclick = () => {
   if (!state?.operator || !state.resetReady || busy || stale) return;
   const session = chain;
   const dialog = $("resetDialog");
@@ -1203,7 +1238,7 @@ $("resetSeason").onclick = () => {
   dialog.showModal();
 };
 $("enterDraw").onclick = () => transact(({ mine }, s) => mine.enterDraw(s.epoch, powerAmount()), "Power entered");
-$("faucet").onclick = () => transact(({ usdc }) => usdc.faucet(), "100 test USDC received");
+if (!MAINNET) $("faucet").onclick = () => transact(({ usdc }) => usdc.faucet(), "100 test USDC received");
 function submitProof(prize) {
   return transact(async (session, s) => {
     const m = session.mine;
@@ -1223,6 +1258,7 @@ async function deploy() {
   const per = amtInput.value.trim();
   if (selected.size === 0) return toast("Pick at least one tile");
   if (!perTile()) return toast("Enter USDC per tile");
+  if (MAINNET && perTile() < BigInt(MAINNET.minimum)) return toast("Minimum 0.01 USDC per tile");
   busy = true;
   render();
   try {
@@ -1513,7 +1549,7 @@ function banner(message) {
 const picker=walletPicker($("walletDialog"));
 function resetSession() {
   picker.clear();
-  for(const id of ["maintDialog","topDialog","autoDialog","resetDialog"]) if ($(id).open) $(id).close("cancel");
+  for(const id of ["maintDialog","topDialog","autoDialog","resetDialog"]) if ($(id)?.open) $(id).close("cancel");
   reelVersion++;
   clearRoll();
   set("rollRound","");
@@ -1541,7 +1577,7 @@ async function connect() {
   render();
   let pendingEmail;
   try {
-    if (!window.ethereum && deployment.allowLocalMiner) await connectLocal(await loadDeployment());
+    if (!MAINNET && !window.ethereum && deployment.allowLocalMiner) await connectLocal(await loadDeployment());
     else {
       const choice=await picker.pick(chain?.kind === "wallet" ? chain.account : state?.account, deployment);
       if (!choice) return;
@@ -1551,8 +1587,8 @@ async function connect() {
       }
       pendingEmail=choice.bridge;
       const config = await chooseSeason(await loadDeployment());
-      if (!config?.mine || config.ready === false) throw new Error("No test deployment is available yet.");
-      if (choice.email && config.chainId !== 763373) throw Error("Email requires Ink Sepolia");
+      if (!config?.mine || config.ready === false) throw new Error("No deployment is available yet.");
+      if (choice.email && config.chainId !== (MAINNET ? 57073 : 763373)) throw Error("Email wallet network mismatch");
       const next=await connectInjected(config, choice.provider, choice.address);
       if (picker.hasEmail()) {
         try { await picker.disconnect(); } finally { resetSession(); }
@@ -1930,7 +1966,7 @@ navigate();
 render();
 let deployment = await loadDeployment();
 const local = deployment.environment === "local";
-set("footerNote", local ? "Local test assets" : "Test assets only");
+set("footerNote", MAINNET ? "Real assets" : local ? "Local test assets" : "Test assets only");
 let booting = false;
 async function boot() {
   if (booting) return;
@@ -1942,9 +1978,10 @@ async function boot() {
     return;
   }
     deployment = await chooseSeason(deployment);
-    if (deployment.allowLocalMiner) await connectLocal(deployment);
+    if (!MAINNET && deployment.allowLocalMiner) await connectLocal(deployment);
     else {
       assertPlayableDeployment(deployment);
+      if (MAINNET) await publicRead(deployment,checkRuntime);
       const provider = readRPC(deployment);
       if ((await provider.getNetwork()).chainId !== BigInt(deployment.chainId))
         throw Error("Network mismatch");

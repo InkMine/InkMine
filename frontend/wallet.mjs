@@ -11,7 +11,9 @@ export function walletPicker(dialog, loadEmail = () => import("./privy.js")) {
   let active = null;
   return {
     async pick(current, deployment) {
-      const email = deployment?.environment === "ink-sepolia" && deployment.chainId === 763373 && !deployment.allowLocalMiner;
+      const email = !deployment?.allowLocalMiner && (
+        (deployment?.environment === "ink-sepolia" && deployment.chainId === 763373) ||
+        (deployment?.environment === "ink-mainnet" && deployment.chainId === 57073 && deployment.ready === true));
       const choices = new Map(providers);
       if (!choices.size && window.ethereum) choices.set(window.ethereum,"Browser wallet");
       if (!current && choices.size===1 && !email) return {provider:choices.keys().next().value};
@@ -30,7 +32,7 @@ export function walletPicker(dialog, loadEmail = () => import("./privy.js")) {
       for (const [provider,name] of choices) add(name,{provider});
       if (current) add("Disconnect",{disconnect:true});
       dialog.querySelector("p").textContent = current ? "Connected · "+current : email ?
-        "Use an email wallet on Ink Sepolia or choose your browser wallet." : choices.size ?
+        "Use an email wallet on " + deployment.chainName + " or choose your browser wallet." : choices.size ?
         "Choose a wallet." : "Open InkMine in a wallet browser or install an Ethereum wallet.";
       const choice=await new Promise(resolve=>{
         dialog.returnValue="cancel";
