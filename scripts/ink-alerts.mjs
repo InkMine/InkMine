@@ -4,6 +4,7 @@ import {pathToFileURL} from "node:url";
 import {beaconTime} from "../frontend/quicknet.mjs";
 
 const severity={
+  quicknet:"critical",referenceCheck:"warning",
   ownerTransfer:"critical",adapterChange:"warning",purchasesPaused:"warning",entryPaused:"warning",
   policyMismatch:"critical",quoteSource:"warning",purchaseState:"critical",simulationFailed:"critical",
   rpc:"critical",stale:"critical",hold:"critical",balanceUnknown:"warning",balanceLow:"critical",
@@ -12,6 +13,7 @@ const severity={
   progressUnknown:"warning",quoteDelayed:"warning",workStalled:"critical",
   probeStale:"warning",probeIncomplete:"warning",probeDegraded:"warning",probeOffline:"critical"
 };
+export const inkAlertLevels=Object.freeze({...severity});
 const actions=["idle","hold","processSettlement","resolve","resolveJackpot","voidRound","voidJackpotDraw",
   "autoRun","awaitProof","executeBuys","deferBuys","reviewBounds"];
 const codes=Object.keys(severity);
@@ -62,6 +64,8 @@ export function evaluateInkAlerts(sample={},previousState=null,{
       events.push(makeEvent(code,prior?"reminder":"opened",now,active[code].since));
     }
   }
+  if (typeof sample?.quicknetHealthy==="boolean") flag("quicknet",!sample.quicknetHealthy);
+  if (typeof sample?.referenceHealthy==="boolean") flag("referenceCheck",!sample.referenceHealthy);
   const probe=sample?.probe;
   if(probe!==undefined || old.probeExpected===true) {
     const age=now-Date.parse(probe?.last?.startedAt)/1000;
@@ -74,6 +78,11 @@ export function evaluateInkAlerts(sample={},previousState=null,{
       flag("probeDegraded",!["ok","partial"].includes(probe.status));
       flag("probeIncomplete",probe.status==="partial" || probe.missingSlots>0);
     }
+  }
+  // Network readiness before the mine exists has no account nonce, queues or prices.
+  if (sample?.mode==="prelaunch" && sample?.observations===undefined) {
+    flag("rpc",sample.networkHealthy!==true);
+    return finish();
   }
   const nodes=sample?.observations;
   const n=nodes?.[0];
@@ -137,10 +146,13 @@ export function evaluateInkAlerts(sample={},previousState=null,{
     const progressId=cursor??(integer(n.latestNonce)?n.latestNonce:0);
     flag("workStalled",delayed("work",busy,stallSeconds,group??0,progressId));
   }
-  const open=Object.keys(active);
-  const status=open.some(k=>severity[k]==="critical")?"critical":open.length?"warning":"ok";
-  return {status,active:open,events,state:{version:1,checkedAt:now,active,watch,
-    probeExpected:probe!==undefined || old.probeExpected===true}};
+  return finish();
+  function finish() {
+    const open=Object.keys(active);
+    const status=open.some(k=>severity[k]==="critical")?"critical":open.length?"warning":"ok";
+    return {status,active:open,events,state:{version:1,checkedAt:now,active,watch,
+      probeExpected:probe!==undefined || old.probeExpected===true}};
+  }
 }
 
 // Explicit opt-in only. Rebuild payloads from known codes, never serialize the caller's objects.

@@ -1,0 +1,52 @@
+[Unit]
+Description=InkMine read-only Keeper observer
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=180
+StartLimitBurst=5
+
+[Service]
+Type=exec
+User=inkmine-keeper
+Group=inkmine-keeper
+WorkingDirectory=/opt/inkmine-keeper/current
+StateDirectory=inkmine-keeper
+StateDirectoryMode=0700
+UMask=0077
+ExecStart=/usr/bin/node /opt/inkmine-keeper/current/keeper.cjs --service
+Restart=always
+RestartSec=10s
+TimeoutStopSec=20s
+KillMode=control-group
+StandardInput=null
+StandardOutput=null
+StandardError=null
+UnsetEnvironment=NODE_OPTIONS NODE_PATH NODE_EXTRA_CA_CERTS NODE_TLS_REJECT_UNAUTHORIZED
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+SocketBindDeny=any
+SystemCallFilter=~listen accept accept4
+SystemCallErrorNumber=EPERM
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+InaccessiblePaths=/etc/inkmine-keeper
+TasksMax=64
+MemoryMax=384M
+
+[Install]
+WantedBy=multi-user.target

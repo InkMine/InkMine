@@ -9,6 +9,8 @@ const net=JSON.parse(readFileSync(new URL("../config/networks.json",import.meta.
 const ethPool="0x45a5aed4efc11ff55290b5504f357d6204f7027d14de4af56c1c23faecfb2583";
 const prizePool="0x2edb48a4d01bf1cccd40410c6ed38efdc955bc8d8e8e73c535b7236611df4a5a";
 const domain="InkMine/net-output/v1";
+const prelaunchDomain="InkMine/net-output/prelaunch/v1";
+export const prelaunchBudgets=Object.freeze({miner:240000n,motherlode:120000n,prize:5000000n,buyback:0n});
 const contracts=["mine","adapter","vault","gem","autoMiner"];
 const legs=["miner","motherlode","prize","buyback"];
 const limit=1n<<127n;
@@ -36,11 +38,16 @@ function strictBase64(value,length) {
 
 // Use a field allowlist. Do not disclose local price observations, arbitrary
 // caller fields, or operational data such as nonces and pending receipts.
-function requestFor({snapshot:s,deployment:d},sourceId,challenge,now) {
-  check(s?.mode==="observed" && s.chainId===57073 && net.chainId===57073 &&
-    d && (d.chainId===undefined || d.chainId===57073),"Expected an observed Ink deployment");
+function checkHead(s,now) {
+  check(s?.chainId===57073 && net.chainId===57073,"Expected Ink mainnet");
   check(positive(s.block) && positive(s.timestamp) && positive(now) &&
     s.timestamp<=now+3 && now-s.timestamp<=20,"Invalid or stale snapshot");
+}
+
+function requestFor({snapshot:s,deployment:d},sourceId,challenge,now) {
+  check(s?.mode==="observed" && d && (d.chainId===undefined || d.chainId===57073),
+    "Expected an observed Ink deployment");
+  checkHead(s,now);
   const deployment=Object.fromEntries([...contracts,"keeper"].map(k=>[k,address(d[k])]));
   check(new Set([...Object.values(deployment),net.usdc,net.hkt,net.quotron]).size===9 &&
     ["mine","adapter","keeper"].every(k=>address(s[k])===deployment[k]) &&
@@ -56,6 +63,20 @@ function requestFor({snapshot:s,deployment:d},sourceId,challenge,now) {
       BigInt(launchId)<(1n<<256n),"Invalid market ID");
     deployment.market={launchId:String(launchId),poolId:digest(poolId)};
   }
+  return {domain,sourceId,challenge,chainId:57073,block:s.block,hash:digest(s.hash),
+    timestamp:s.timestamp,deployment,orders:ordersFor(s,deployment)};
+}
+
+function prelaunchRequest(s,sourceId,challenge,now) {
+  check(s?.mode==="prelaunch" && s.tokens?.GEM===null && s.tokens.HKT===net.hkt &&
+    s.tokens.QUOTRON===net.quotron && legs.every(k=>s.amounts?.[k]===prelaunchBudgets[k]),
+    "Expected fixed prelaunch samples");
+  checkHead(s,now);
+  return {domain:prelaunchDomain,sourceId,challenge,chainId:57073,block:s.block,hash:digest(s.hash),
+    timestamp:s.timestamp,orders:ordersFor(s)};
+}
+
+function ordersFor(s,deployment) {
   check(exact(s.amounts,legs),"Invalid budget keys");
   const orders=[];
   for (const name of legs) {
@@ -65,7 +86,7 @@ function requestFor({snapshot:s,deployment:d},sourceId,challenge,now) {
     check(s.legs?.[name]?.input===input,"Local and reference amounts disagree");
     let path=[net.usdc,net.hkt], pools=[HKT_POOL];
     if (name==="buyback") {
-      check(deployment.market,"Missing verified GEM market");
+      check(deployment?.market,"Missing verified GEM market");
       path.push(deployment.gem);
       pools.push(deployment.market.poolId);
     } else if (name==="prize") {
@@ -74,14 +95,14 @@ function requestFor({snapshot:s,deployment:d},sourceId,challenge,now) {
     }
     orders.push({name,input:String(input),path,pools});
   }
-  return {domain,sourceId,challenge,chainId:57073,block:s.block,hash:digest(s.hash),
-    timestamp:s.timestamp,deployment,orders};
+  return orders;
 }
 
-function operatorPolicy(policy) {
+function operatorPolicy(policy,prelaunch) {
   check(exact(policy,["endpoint","sourceId","publicKey","independenceReviewed"]) &&
-    policy.independenceReviewed===true && typeof policy.sourceId==="string" &&
-    /^[a-z0-9][a-z0-9._-]{0,63}$/.test(policy.sourceId),"Independent source approval required");
+    policy.independenceReviewed === !prelaunch && typeof policy.sourceId==="string" &&
+    /^[a-z0-9][a-z0-9._-]{0,63}$/.test(policy.sourceId),
+    prelaunch?"Expected a prelaunch operator":"Independent source approval required");
   const url=new URL(policy.endpoint);
   check(typeof policy.endpoint==="string" && url.protocol==="https:" &&
     !url.username && !url.password && !url.port && !url.search && !url.hash &&
@@ -121,39 +142,51 @@ async function fetchEnvelope(endpoint,payload,fetchImpl) {
 function authenticate({quote,signature},request,payload,key,now) {
   check(exact(quote,["requestHash","observedAt","validUntil","outputs"]) &&
     quote.requestHash===createHash("sha256").update(payload).digest("hex"),"Wrong request or replayed reference");
-  const signed=Buffer.from(domain+"\n"+JSON.stringify(quote));
+  const signed=Buffer.from(request.domain+"\n"+JSON.stringify(quote));
   check(verify(null,signed,key,strictBase64(signature,64)),"Invalid reference signature");
   const {observedAt,validUntil,outputs}=quote;
   check(positive(observedAt) && positive(validUntil) && observedAt<=now && now-observedAt<=30 &&
     observedAt>=request.timestamp-3 && validUntil<=observedAt+60 &&
     validUntil>now+5,"Expired or invalid reference time");
   check(Array.isArray(outputs) && outputs.length===request.orders.length,"Incomplete reference");
-  const references={};
+  const result={};
   for (const [i,order] of request.orders.entries()) {
     const row=outputs[i];
     check(exact(row,["name","out"]) && row.name===order.name && typeof row.out==="string" &&
       /^[1-9]\d{0,38}$/.test(row.out) && BigInt(row.out)<limit,"Invalid order or reference amount");
-    references[order.name]=Object.freeze({
+    // Diagnostic values must never satisfy reviewInkQuotes' reference type.
+    result[order.name]=request.domain===prelaunchDomain ? row.out : Object.freeze({
       token:order.path.at(-1),input:BigInt(order.input),out:BigInt(row.out),chainId:57073,
       observedAt,validUntil,authenticated:true,independent:true
     });
   }
-  return Object.freeze(references);
+  if (request.domain===prelaunchDomain)
+    return Object.freeze({observedAt,validUntil,outputs:Object.freeze(result)});
+  return Object.freeze(result);
 }
 
-// One request per snapshot. Authenticity follows from verification against the
-// pinned key. Independence is the caller's explicit, separately reviewed policy.
-export function createInkReferenceClient(policy,{now=()=>Math.floor(Date.now()/1000),fetchImpl=globalThis.fetch}={}) {
-  const {endpoint,key,sourceId}=operatorPolicy(policy);
+function client(policy,{now=()=>Math.floor(Date.now()/1000),fetchImpl=globalThis.fetch}={},build) {
+  const {endpoint,key,sourceId}=operatorPolicy(policy,build===prelaunchRequest);
   return async context=>{
     const challenge=randomBytes(32).toString("base64url");
-    const request=requestFor(context,sourceId,challenge,now());
+    const request=build(context,sourceId,challenge,now());
     if (!request.orders.length) return Object.freeze({});
     const payload=Buffer.from(JSON.stringify(request));
     const envelope=await fetchEnvelope(endpoint,payload,fetchImpl);
     const at=now();
-    check(JSON.stringify(requestFor(context,sourceId,challenge,at))===payload.toString("utf8"),
+    check(JSON.stringify(build(context,sourceId,challenge,at))===payload.toString("utf8"),
       "Reference context changed in flight");
     return authenticate(envelope,request,payload,key,at);
   };
+}
+
+// Authenticity follows from verification against the pinned key. Independence
+// is the operator's explicit, separately reviewed policy.
+export function createInkReferenceClient(policy,options) {
+  return client(policy,options,requestFor);
+}
+
+// A separate domain and output format for connectivity checks before launch.
+export function createInkPrelaunchProbe(policy,options) {
+  return client(policy,options,prelaunchRequest);
 }
