@@ -81,9 +81,10 @@ wait_for_health() {
 }
 
 restore() {
-    rm -f -- "$base/.next-$" || return 1
+    # A failed rename leaves the staging link occupied. Reuse this process's name only.
+    rm -f -- "$base/.next-$$" || return 1
     systemctl stop "$unit" >/dev/null 2>&1 || true
-    if [[ "$was_enabled" == no ]]; then
+    if [[ "$was_enabled" == no && -e "$service" ]]; then
         systemctl disable "$unit" >/dev/null 2>&1 || return 1
     fi
     if [[ -z "$previous" ]]; then

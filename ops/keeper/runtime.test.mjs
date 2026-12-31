@@ -19,7 +19,11 @@ const mock=(signatures=["aa","aa","bb"])=>async(url,options)=>{
   const i=["api.drand.sh","api2.drand.sh","api3.drand.sh"].indexOf(x.host);
   return {ok:true,json:async()=>({round:Number(x.pathname.split("/").at(-1)),signature:signatures[i].repeat(48)})};
 };
-const fixture={config:{},read,now,fetchImpl:mock()};
+const paths=async({mode})=>{
+  assert.equal(mode,"paths");
+  return {status:"paths-only",orders:[1,2,3].map(i=>({localOutRaw:String(i)}))};
+};
+const fixture={config:{},read,now,fetchImpl:mock(),checkRoutes:paths};
 function folder(t){
   const path=mkdtempSync(join(tmpdir(),"ink-monitor-"));
   t.after(()=>rmSync(path,{recursive:true,force:true}));
@@ -39,6 +43,8 @@ test("prelaunch confirms both heads and Quicknet, cannot authorize anything",asy
   assert.equal(health.executable,false);
   assert.equal(health.delivery,"disabled");
   assert.equal(health.reference,false);
+  assert.equal(health.routeCheck,"ok");
+  assert.equal(health.telegramCheck,"disabled");
   assert.equal(new Set(calls.map(x=>x[0])).size,2);
   assert.deepEqual(calls.map(x=>x[1]),["latest","latest",head.number,head.number]);
 });
@@ -46,7 +52,7 @@ test("disagreement, stale heads or a reorg cannot produce a healthy heartbeat",a
   for(const header of [{...head,hash:"0x"+"44".repeat(32)},{...head,timestamp:hex(now()-130)}]){
     const {health}=await inspect({...fixture,read:async (url,calls)=>calls.length===2?read(url,calls):[header]});
     assert.equal(health.status,"degraded");
-    assert.deepEqual(health.active,["rpc"]);
+    assert.ok(health.active.includes("rpc"));
   }
   for(const list of [["aa","bb","cc"],["00","00","bb"],["aa","aa","aa"].map(()=>null)])
     await assert.rejects(quicknet(123,mock(list)));
@@ -80,7 +86,12 @@ test("single cycle writes only a heartbeat and scoped alert state, never the Tel
     controller.abort();
     assert.equal(opts.referenceDue,true);
     assert.equal(opts.config.telegram.token,token);
-    return inspect({...fixture,...opts,send:()=>({status:"empty"})});
+    const fetchImpl=async(url,init)=>{
+      if(!url.startsWith("https://api.telegram.org/"))return fixture.fetchImpl(url,init);
+      const result=url.endsWith("/getMe")?{id:123456,is_bot:true}:{id:7011,type:"private"};
+      return Response.json({ok:true,result});
+    };
+    return inspect({...fixture,...opts,fetchImpl,send:()=>({status:"empty"})});
   }});
   assert.equal(readdirSync(dir).length,2);
   for (const path of readdirSync(dir)){
@@ -93,4 +104,40 @@ test("single cycle writes only a heartbeat and scoped alert state, never the Tel
   assert.equal(heartbeat.updatedAt,now());
   assert.equal(heartbeat.telegram,true);
   assert.equal(heartbeat.status,"ok");
+});
+
+test("route failure alerts and recovers without creating a reference or granting approval",async()=>{
+  const a=await inspect({...fixture,checkRoutes:async()=>({status:"failed"})});
+  assert.deepEqual(a.health.active,["quoteSource"]);
+  assert.equal(a.health.status,"degraded");
+  assert.equal(a.health.routeCheck,"unavailable");
+  const b=await inspect({...fixture,previous:a.checkpoint});
+  assert.equal(b.health.status,"ok");
+  assert.equal(b.health.executable,false);
+  assert.equal(b.health.reference,false);
+});
+test("service separately verifies the configured Telegram bot and private recipient",async()=>{
+  const config={telegram:{enabled:true,token:"123456:"+"Y".repeat(38),chatId:"5555"}};
+  let api=[];
+  const fetchImpl=async(url,opts)=>{
+    if(!url.startsWith("https://api.telegram.org/"))return fixture.fetchImpl(url,opts);
+    const method=url.split("/").at(-1);
+    api.push(method);
+    const result=method==="getMe"?{id:123456,is_bot:true}:{id:5555,type:"private"};
+    const body=JSON.stringify({ok:true,result});
+    return new Response(body,{status:200,headers:{"content-type":"application/json"}});
+  };
+  const good=await inspect({...fixture,config,fetchImpl});
+  assert.deepEqual(api,["getMe","getChat"]);
+  assert.equal(good.health.telegramCheck,"verified");
+  assert.equal(good.health.delivery,"empty");
+  assert.equal(good.health.status,"ok");
+  const bad=await inspect({...fixture,config});
+  assert.equal(bad.health.telegram,true);
+  assert.equal(bad.health.telegramCheck,"failed");
+  assert.equal(bad.health.status,"degraded");
+  assert.ok(!JSON.stringify(bad).includes(config.telegram.token));
+  const later=await inspect({...fixture,config,fetchImpl,referenceDue:false,priorTelegram:"verified",priorRoute:"ok"});
+  assert.equal(later.health.telegramCheck,"verified");
+  assert.deepEqual(api,["getMe","getChat"]);
 });

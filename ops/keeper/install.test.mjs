@@ -96,9 +96,9 @@ test("missing credentials are optional and only three reviewed names can be pass
 
 // Model switching and recovery without touching systemd. All file operations
 // use literal paths relative to this test's private scratch directory.
-test("repeat activation, rollback on bad heartbeat or restart, clean first-install failure",t=>{
+test("repeat activation, rollback on interrupted switch or restart, clean first-install failure",t=>{
   const dir=scratch(t);
-  const functions=extract("fail","activate","restore","finish");
+  const functions=extract("fail","activate","restore","finish","switch_release");
   const run=(fault,previous=true)=>shell(dir,`set -euo pipefail
 base=app
 service=unit
@@ -124,17 +124,27 @@ systemctl() {
   if [[ "$1" == restart && "$fault" == restart ]]; then return 1; fi
   return 0
 }
-switch_release() { echo "$1" > app/ptr; }
+# Use a regular file as the link stub so this test needs no Windows symlink privileges.
+ln() {
+  [[ "$1" == -s && "$3" == "app/.next-$$" && ! -e "$3" ]] || return 1
+  echo "$2" > "$3"
+}
+mv() {
+  [[ "$1" == -Tf && "$2" == "app/.next-$$" && "$3" == app/ptr ]] || return 1
+  if [[ "$fault" == switch && "$(cat "$2")" == new ]]; then return 1; fi
+  command mv -f "$2" "$3"
+}
 publish_file() { cp "$1" "$2"; }
 wait_for_health() { [[ "$fault" != health || "$(cat app/ptr)" == old ]]; }
 trap finish EXIT
 activate
 `);
   const file=name=>readFileSync(join(dir,name),"utf8").trim();
-  for(const fault of ["health","restart"]) {
+  for(const fault of ["switch","health","restart"]) {
     const r=run(fault);
     assert.equal(r.status,1,r.stderr);
     assert.match(r.stderr,/Restoring prior release/);
+    assert.doesNotMatch(r.stderr,/recovery needs operator review/);
     assert.equal(file("app/ptr"),"old");
     assert.equal(file("unit"),"old");
     assert.equal(file("credentials"),"old-config");
@@ -168,10 +178,16 @@ moduleFS.fstatSync=fd=>Object.assign(original(fd),{mode:0o100000|${permissions}}
   const unconfigured=inspect({});
   assert.equal(unconfigured.status,0,unconfigured.stderr);
   assert.deepEqual(JSON.parse(unconfigured.stdout),{mode:"prelaunch",status:"degraded",pid:200,
-    updatedAt:baseline.updatedAt,readOnly:true,executable:false,block:null,quicknet:"pending",telegram:false,reference:false});
-  const observer=inspect({mode:"observer",status:"ok",block:42,quicknet:"ok",telegram:true,reference:true});
+    updatedAt:baseline.updatedAt,readOnly:true,executable:false,block:null,quicknet:"pending",telegram:false,reference:false,
+    telegramCheck:"disabled",routeCheck:"pending"});
+  const observer=inspect({mode:"observer",status:"ok",block:42,quicknet:"ok",telegram:true,reference:true,
+    telegramCheck:"verified",routeCheck:"on-demand"});
   assert.equal(observer.status,0,observer.stderr);
   assert.equal(JSON.parse(observer.stdout).block,42);
+  assert.equal(JSON.parse(observer.stdout).telegramCheck,"verified");
+  const hidden=JSON.parse(inspect({telegram:true,telegramCheck:"private",routeCheck:"private"}).stdout);
+  assert.equal(hidden.telegramCheck,"pending");
+  assert.equal(hidden.routeCheck,"pending");
   assert.doesNotMatch(observer.stdout,/do not print/);
   for(const patch of [{pid:201},{updatedAt:baseline.updatedAt-80},{updatedAt:baseline.updatedAt+100},
     {mode:"active"},{readOnly:false},{executable:true},{status:"critical"}]) {

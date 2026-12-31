@@ -20,30 +20,36 @@ const encode=bytes=>gzipSync(bytes).toString("base64")+"\n";
 const installed="/opt/inkmine-keeper/current";
 export function remoteScript(mode,id) {
   assert(modes.includes(mode) && validId(id));
-  const pinned='[[ "$(readlink '+installed+')" == "/opt/inkmine-keeper/releases/'+id+'" ]]';
+  const pinned='[[ -L '+installed+' ]] || exit 31\n'+
+    '[[ "$(readlink '+installed+')" == "/opt/inkmine-keeper/releases/'+id+'" ]] || exit 32';
+  const probe=installed+"/status.sh || exit 33";
   const script=["set -euo pipefail","umask 077","export PATH=/usr/sbin:/usr/bin:/sbin:/bin",
-    '[[ $EUID == 0 && -d /run/systemd/system ]]'];
-  if(mode==="status") return [...script,pinned,installed+"/status.sh"].join("\n");
-  script.push("exec 8>/run/inkmine-keeper-transfer.lock","flock -n 8",
+    '[[ $EUID == 0 && -d /run/systemd/system ]] || exit 30'];
+  if(mode==="status") return [...script,pinned,probe].join("\n");
+  script.push("exec 8>/run/inkmine-keeper-transfer.lock","flock -n 8 || exit 34",
     "work=$(mktemp -d /root/inkmine-stage.XXXXXXXX)",'cd "$work"',
     'trap \'rm -f -- '+artifactNames.join(" ")+' && cd / && rmdir "$work"\' EXIT',
-    'receive() { local blob; IFS= read -r blob; [[ -n "$blob" ]]; builtin printf "%s" "$blob" | base64 -d | gzip -dc > "$1"; }');
-  for (const file of artifactNames) script.push("receive "+file);
-  script.push('[[ "$(sha256sum SHA256SUMS | cut -d" " -f1)" == "'+id+'" ]]',
-    "sha256sum --strict --check --status SHA256SUMS");
+    'receive() { local blob; IFS= read -r blob || return 1; [[ -n "$blob" ]] || return 1; builtin printf "%s" "$blob" | base64 -d | gzip -dc > "$1"; }');
+  for (const file of artifactNames) script.push("receive "+file+" || exit 35");
+  script.push('[[ "$(sha256sum SHA256SUMS | cut -d" " -f1)" == "'+id+'" ]] || exit 36',
+    "sha256sum --strict --check --status SHA256SUMS || exit 36");
   if(mode!=="install"){
     // Only an initial, opt-in credential. Never overwrite a previous credential.
     script.push(pinned,'dir=/etc/inkmine-keeper',
       '[[ -d "$dir" && ! -L "$dir" && "$(stat -c %u:%g:%a "$dir")" == 0:0:700 ]]',
       'target="$dir/'+mode+'.json"',
-      '[[ ! -e "$target" && ! -L "$target" ]] || { echo "Credential exists. Review it locally." >&2; exit 1; }',
-      '[[ ! -e "$dir/observer.json" ]] || exit 1',
+      '[[ ! -e "$target" && ! -L "$target" ]] || exit 37',
+      '[[ ! -e "$dir/observer.json" ]] || exit 38',
       'tmp=$(mktemp "$dir/.incoming.XXXXXXXX")',
       'trap \'rm -f -- "$tmp"\' ERR',
       'receive "$tmp"','ln -T -- "$tmp" "$target"','rm -- "$tmp"','trap - ERR',
-      'if ! /bin/bash ./install.sh; then rm -f -- "$target"; exit 1; fi');
-  } else script.push("/bin/bash ./install.sh");
-  script.push(pinned,"sleep 8",installed+"/status.sh");
+      'if ! /bin/bash ./install.sh; then rm -f -- "$target"; exit 39; fi');
+  } else script.push("/bin/bash ./install.sh || exit 39");
+  // The initial heartbeat proves process liveness. Wait for a full network cycle too.
+  script.push(pinned,'for n in {1..18}; do',
+    '  view=$('+installed+'/status.sh) || exit 33',
+    '  [[ "$view" == *\'"pending"\'* ]] || break',
+    '  sleep 2', 'done', probe);
   return script.join("\n");
 }
 
@@ -85,29 +91,80 @@ export function receipt(output,mode,id) {
     typeof h.telegram==="boolean" && typeof h.reference==="boolean");
   if (mode==="telegram" || mode==="reference") assert(h[mode]===true);
   const {status,updatedAt,block,quicknet,telegram,reference}=h;
-  return {packageId:id,mode:h.mode,status,updatedAt,block,quicknet,telegram,reference,readOnly:true,executable:false};
+  const telegramCheck=telegram?(["verified","failed"].includes(h.telegramCheck)?h.telegramCheck:"pending"):"disabled";
+  const routeCheck=["ok","on-demand","unavailable"].includes(h.routeCheck)?h.routeCheck:"pending";
+  return {packageId:id,mode:h.mode,status,updatedAt,block,quicknet,telegram,telegramCheck,routeCheck,
+    reference,readOnly:true,executable:false};
 }
 
-async function ask(label,hidden=false){
+// Keep the instruction visible even if readline redraws the editing line on Windows.
+export async function ask(label,hidden=false,input=process.stdin,output=process.stdout) {
   const sink=new Writable({write(chunk,encoding,done){done();}});
-  const rl=createInterface({input:process.stdin,output:hidden?sink:process.stdout,terminal:true,historySize:0});
-  rl.once("SIGINT",()=>rl.close());
+  const rl=createInterface({input,output:hidden?sink:output,terminal:true,historySize:0});
+  const controller=new AbortController();
+  const stop=()=>controller.abort();
+  rl.once("SIGINT",stop);
+  rl.once("close",stop);
   try {
-    process.stdout.write(label);
-    return (await rl.question("")).trim();
-  } finally { rl.close();if(hidden)console.log(); }
+    if(hidden) output.write(label);
+    return (await rl.question(hidden?"":label,{signal:controller.signal})).trim();
+  } finally { rl.close();if(hidden)output.write("\n"); }
+}
+
+export async function authorize(prompt=ask,log=console.log) {
+  log("请键入 Y 再按回车确认。直接回车会重新提示。输入 N 可取消。");
+  for(let i=0;i<3;i++){
+    const reply=(await prompt("确认操作 [Y/N]  ")).trim().toUpperCase();
+    if(["Y","YES","确认"].includes(reply))return true;
+    if(["N","NO","取消"].includes(reply))return false;
+    if(i<2)log("没有收到确认，请输入 Y 或 N。");
+  }
+  return false;
+}
+
+const diagnostics=new Map([
+  [30,"服务器不是预期的 systemd 管理环境，或当前账户没有管理权限。"],
+  [31,"服务器找不到 Keeper 安装记录。请先运行 8-Keeper-Install.cmd。"],
+  [32,"服务器与本机安装包版本不同。请先运行新版 8-Keeper-Install.cmd 更新。"],
+  [33,"已安装，但服务未运行或心跳过期。请重试 9 号脚本，仍失败时检查服务。"],
+  [34,"另一项安装正在进行。请等待它结束后再运行 9 号脚本。"],
+  [35,"安装包传输不完整。请检查 SSH 连接后重试。"],
+  [36,"安装包完整性核验失败，已中止安装。"],
+  [37,"服务器已有这项配置，没有覆盖。请运行 9 号脚本核验。"],
+  [38,"已进入合约观察阶段，请由管理员核对正式配置。"],
+  [39,"服务器安装或服务启动失败，请核对上方安装器错误和回滚结果。"],
+  [40,"本机安装包已改变。请使用与代码匹配的新版启动器。"],
+  [41,"已取消，未连接服务器，也未更改服务器配置。"],
+  [42,"令牌格式不正确。请在本机粘贴 BotFather 的完整令牌。"],
+  [43,"未核对到本次私聊。确认命令发给了自己的专用 Bot，网络正常且未设置 webhook。"],
+  [44,"未能核对服务回执。请运行 9 号脚本获取最新信息。"],
+  [45,"本机 SSH 参数检查未通过，尚未连接服务器。"],
+  [46,"操作中断或超时。请先运行 9 号脚本复查状态。"],
+  [255,"SSH 连接或认证失败，请看 OpenSSH 上方提示。主机指纹变化时先停止连接并核对。"]
+]);
+export const explainFailure=code=>diagnostics.get(code)??"操作未完成，请核对上方错误。请勿发送密码、令牌或私钥。";
+function fail(code){throw Object.assign(Error("Operator check failed"),{operatorCode:code});}
+
+export function describeHealth(h){
+  const result=[
+    "只读服务已启动，"+(h.mode==="prelaunch"?"发行前监测":"合约观察")+"。当前"+(h.status==="ok"?"巡检正常。":"巡检尚未通过，请稍后运行 9 号脚本复查。"),
+    "链上报价  "+({ok:"现有 HKT 和 QUOTRON 路径可报价，GEM 待发行",unavailable:"暂不可用","on-demand":"按实际预算查询"}[h.routeCheck]??"检查中"),
+    "Telegram  "+({verified:"Bot 身份和目标私聊已核验，未发送测试消息",failed:"已加载，Bot 或私聊核验失败",
+      disabled:"未配置。需要通知时运行 10-Telegram.cmd"}[h.telegramCheck]??"已加载，等待核验")
+  ];
+  return result.join("\n");
 }
 
 async function pair() {
   console.log("使用新建的专用机器人。令牌不会回显，不要在聊天中分享。");
   const token=await ask("Bot token  ",true);
-  assert(isTelegramToken(token));
+  if(!isTelegramToken(token)) fail(42);
   const pairing=createTelegramPairing();
   console.log("请在 10 分钟内私聊自己的机器人，发送下面整行。请勿转发或在群里发送。");
   console.log(pairing.command);
   await ask("发完后按 Enter 核对私聊  ");
   const chat=await discoverTelegramChat({enabled:true,token,pairing});
-  assert(chat.status==="paired");
+  if(chat.status!=="paired")fail(43);
   console.log("已核对私聊。启用后服务器将向此会话发送异常与恢复通知。");
   return {enabled:true,token,chatId:chat.chatId};
 }
@@ -120,11 +177,11 @@ async function main() {
   const env=windowsSshEnv();
   const ssh=join(env.SystemRoot,"System32","OpenSSH","ssh.exe");
   const options={env,shell:false,timeout:210000,stdio:["pipe","pipe","inherit"]};
-  assert(spawnSync(ssh,["-G",...args],{...options,stdio:["ignore","ignore","inherit"]}).status===0);
+  if(spawnSync(ssh,["-G",...args],{...options,stdio:["ignore","ignore","inherit"]}).status!==0)fail(45);
   let files,credential;
   if(mode!=="status"){
     files=await bundle();
-    if (sha(files.SHA256SUMS)!==id) { console.error("安装包版本与启动器不一致。"); return 1; }
+    if (sha(files.SHA256SUMS)!==id)fail(40);
     selfTest(files["keeper.cjs"]);
   }
   console.log("InkMine Keeper  "+mode+"  "+host+"  "+port);
@@ -139,26 +196,38 @@ async function main() {
   }
   if(mode!=="status"){
     console.log("将安装或重启只读服务。不会上传钱包、签名或交易。");
-    if (await ask("输入 YES 继续，其余输入取消  ")!=="YES") return 1;
+    if(!await authorize())fail(41);
+    console.log("已确认。请输入 VPS 密码，输入时不显示字符。服务首次检查可能需要约一分钟。");
   }
   const input=transfer(files,mode,id,credential);
   const out=spawnSync(ssh,args,{...options,input,encoding:"utf8"});
   input.fill(0);
-  if(out.status!==0) {
-    console.error("SSH 或服务器操作未通过，请检查上方错误并用状态工具复查。");
-    return out.status||1;
-  }
-  const confirmation=receipt(out.stdout,mode,id);
-  const line=JSON.stringify(confirmation);
-  console.log(line);
-  if(confirmation.status!=="ok")console.warn("服务已运行，数据尚未全部通过。稍后再次查询状态。");
-  const directory=new URL("../../../../outputs/InkMine-Launch/",import.meta.url);
-  if(lstatSync(directory,{throwIfNoEntry:false})?.isDirectory()){
-    writeFileSync(new URL("Keeper-status.json",directory),line+"\n");
-  }
+  if (out.status!==0) fail(out.status??46);
+  let confirmation;
+  try { confirmation=receipt(out.stdout,mode,id); } catch { fail(44); }
+  console.log(describeHealth(confirmation));
+  console.log(JSON.stringify(confirmation));
+  record("Keeper-status.json",confirmation);
   return 0;
+}
+
+function record(name,fields){
+  const directory=new URL("../../../../outputs/InkMine-Launch/",import.meta.url);
+  if(!lstatSync(directory,{throwIfNoEntry:false})?.isDirectory())return;
+  const path=new URL(name,directory);
+  const st=lstatSync(path,{throwIfNoEntry:false});
+  if(st && (!st.isFile() || st.nlink!==1))return;
+  writeFileSync(path,JSON.stringify(fields)+"\n");
 }
 if(process.argv[1] && pathToFileURL(process.argv[1]).href===import.meta.url){
   try {process.exitCode=await main();}
-  catch {console.error("检查未通过。请核对版本、机器人私聊、配置和 SSH 提示。请勿分享密码或令牌。");process.exitCode=1;}
+  catch (error) {
+    const code=error.operatorCode??(error.name==="AbortError"?41:1);
+    console.error(explainFailure(code));
+    process.exitCode=code;
+  }
+  if (process.platform==="win32" && process.stdin.isTTY && modes.includes(process.argv[2])) {
+    try {record("Keeper-last-operation.json",{mode:process.argv[2],at:Math.floor(Date.now()/1000),code:process.exitCode});}
+    catch {console.warn("未能保存本地操作结果。");}
+  }
 }

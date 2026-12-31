@@ -1,10 +1,11 @@
+import {PassThrough} from "node:stream";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {spawnSync} from "node:child_process";
 import {join} from "node:path";
 import {gunzipSync} from "node:zlib";
 import {bundle,selfTest,sha} from "./build.mjs";
-import {transfer,sshArgs,receipt,remoteScript} from "./windows.mjs";
+import {transfer,sshArgs,receipt,remoteScript,ask,authorize,describeHealth,explainFailure} from "./windows.mjs";
 import {windowsSshEnv} from "../windows-probe.mjs";
 
 const id="ab".repeat(32);
@@ -62,4 +63,44 @@ test("no successful install, Telegram or production claim on a missing or unsafe
   assert.throws(()=>receipt(format(h),"telegram",id));
   assert.throws(()=>receipt(format({...h,executable:true}),"install",id));
   assert.equal(receipt(format({...h,telegram:true}),"telegram",id).telegram,true);
+});
+
+test("blank lines do not authorize or silently exit, visible confirmation accepts a lower case y",async()=>{
+  const attempts=["","maybe","y"];
+  const labels=[],messages=[];
+  assert.equal(await authorize(async label=>{labels.push(label);return attempts.shift();},m=>messages.push(m)),true);
+  assert.equal(labels.length,3);
+  assert.ok(labels.every(label=>label.includes("Y/N")));
+  assert.ok(messages[0].includes("回车"));
+  for(const input of ["n","No","取消","","ye","ok"]){
+    assert.equal(await authorize(async()=>input,()=>{}),false);
+  }
+  assert.ok(explainFailure(41).includes("取消"));
+});
+test("terminal displays the prompt and keeps the hidden input out of terminal output",async()=>{
+  for(const hidden of [false,true]){
+    const input=new PassThrough(),output=new PassThrough();
+    output.columns=80;
+    let visible="";
+    output.on("data",chunk=>{visible+=chunk;});
+    const result=ask("Local confirmation > ",hidden,input,output);
+    assert.ok(visible.includes("Local confirmation"));
+    input.write("fixture-value\r");
+    assert.equal(await result,"fixture-value");
+    assert.equal(visible.includes("fixture-value"),!hidden);
+  }
+});
+test("missing release, wrong release and stale health point to different remedies",()=>{
+  const command=remoteScript("status",id);
+  for (const code of [31,32,33]) assert.ok(command.includes("exit "+code));
+  assert.equal(new Set([31,32,33,37,39,41,43,255].map(explainFailure)).size,8);
+  assert.ok(explainFailure(31).includes("8-Keeper-Install"));
+  assert.match(describeHealth({telegramCheck:"disabled"}),/未配置/);
+  assert.match(describeHealth({telegramCheck:"failed"}),/核验失败/);
+  assert.match(describeHealth({telegramCheck:"verified"}),/未发送测试消息/);
+  const body={mode:"prelaunch",status:"ok",readOnly:true,executable:false,updatedAt:1800000000,
+    quicknet:"ok",block:55,telegram:false,reference:false,telegramCheck:"verified",routeCheck:"malformed"};
+  const parsed=receipt(JSON.stringify(body),"status",id);
+  assert.equal(parsed.telegramCheck,"disabled");
+  assert.equal(parsed.routeCheck,"pending");
 });
