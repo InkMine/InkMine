@@ -67,9 +67,12 @@ function reviewQuote(report) {
     launchFeeWei:parseEther(hookit.launchFeeETH).toString()}};
 }
 
-export function prepareHkt({devIssuer=false,report=historical}={}) {
+export function prepareHkt({devIssuer=false,zeroSeed=false,report=historical}={}) {
   check(typeof devIssuer==="boolean","Select exactly one synthetic issuer");
-  const {policy,reference,snapshot}=reviewQuote(report);
+  check(typeof zeroSeed==="boolean","Select an explicit boolean for zeroSeed");
+  const {policy,reference:baseline,snapshot}=reviewQuote(report);
+  // Validate the original quote first. A zero seed still needs the HKT spot for FDV.
+  const reference=zeroSeed ? {...baseline,illustrativeSeedUsdc:"0",illustrativeSeedHkt:"0"} : baseline;
   const issuer=devIssuer ? actors.feeRecipient : actors.launcher;
   const params={
     name:draft.name,symbol:draft.symbol,metadataURI:placeholder,totalSupply:String(parseEther(policy.totalSupply)),
@@ -99,7 +102,10 @@ export function prepareHkt({devIssuer=false,report=historical}={}) {
       deployer:actors.launcher,miningAllocationRecipient:actors.launcher
     },
     funding:{
-      balancesVerified:false,issuerFundsHktAndLaunchFee:issuer,
+      balancesVerified:false,seedMode:zeroSeed?"zero-seed":"illustrative-150-usdc",
+      hktApprovalRequired:!zeroSeed,hktSeedPayer:zeroSeed?null:issuer,
+      issuerFundsHktAndLaunchFee:zeroSeed?null:issuer,
+      launchFeePayer:issuer,requiresEthForLaunch:true,
       launchGasPayer:issuer,deploymentGasPayer:actors.launcher,
       distinctGasPayers:[...new Set([issuer,actors.launcher])]
     },
@@ -109,11 +115,14 @@ export function prepareHkt({devIssuer=false,report=historical}={}) {
       configHash:keccak256(params.hookConfig),argumentsHash:keccak256(coder.encode(fn.inputs,args)),callHash,reviewHash},
     blockers:[
       "Synthetic participants only. This report never authorizes a launch or a transfer.",
-      "150 USDC is a fixture, not an approved seed or the HKT deposited. Confirm actual funding, bounds and custody.",
+      ...(zeroSeed ? [
+        "Zero HKT seed and zero dev buy. No HKT approval is needed in this fixture. The ETH launch fee and gas still apply.",
+        "A GEM sale before the first buy or additional HKT liquidity may revert or return no HKT. Test both directions before opening mining."
+      ] : ["150 USDC is a fixture, not an approved seed or the HKT deposited. Confirm actual funding, bounds and custody."]),
       report===historical?"Historical quote. It must not be used for a live launch.":"Block spot is indicative only. Recheck liquidity and quotes before any decision.",
       "The .invalid metadata URI is a placeholder. Publish and check the final name, symbol, content digest and availability.",
       "Verify ETH gas separately for issuance and deployment. The launch fee and synthetic ETH balances are not gas estimates.",
-      devIssuer?"Dev would fund HKT and ETH. Confirm the issuer, Creator credit and separate 90,000 GEM delivery in a fresh fork."
+      devIssuer?"Confirm the Dev issuer, Creator credit and separate 90,000 GEM delivery to Deployer in a fresh fork."
         :"Creator credit goes to Deployer. This does not meet the Dev payout target.",
       "Review zero minQuoteSeed, lockSeconds and default hook selection, then verify launch permissions and fee preview.",
       ...policy.missing, "Independent review and explicit release approval remain outstanding."
@@ -124,10 +133,10 @@ export function prepareHkt({devIssuer=false,report=historical}={}) {
 if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
   const flags=process.argv.slice(2);
   try {
-    check(new Set(flags).size===flags.length && flags.every(f=>["--dev-issuer","--current","--strict"].includes(f)),
-      "Use --dev-issuer, --current and --strict at most once each");
+    check(new Set(flags).size===flags.length && flags.every(f=>["--dev-issuer","--zero-seed","--current","--strict"].includes(f)),
+      "Use --dev-issuer, --zero-seed, --current and --strict at most once each");
     const report=flags.includes("--current") ? await inspect() : historical;
-    console.log(JSON.stringify(prepareHkt({devIssuer:flags.includes("--dev-issuer"),report}),null,2));
+    console.log(JSON.stringify(prepareHkt({devIssuer:flags.includes("--dev-issuer"),zeroSeed:flags.includes("--zero-seed"),report}),null,2));
     if(flags.includes("--strict")) process.exitCode=2;
   } catch(error) {
     console.error(JSON.stringify({status:"BLOCKED",error:error.message.slice(0,300)}));

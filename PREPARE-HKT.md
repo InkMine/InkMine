@@ -18,7 +18,21 @@ node --test test/prepare-hkt.test.mjs
 | 默认 | Deployer | Deployer | Dev | Deployer |
 | 加 `--dev-issuer` | Dev | Deployer | Dev | Dev、Deployer 分别准备 |
 
-Factory V3 的 Creator 跟随发行调用人。游戏的 `protocolFeeRecipient` 由矿场合约另行指定。默认安排无法把 Creator 分成直接记给 Dev。备选安排由 Dev 负担 HKT 种子、ETH 发行费和授权、发行、撤销授权等交易的 gas。Deployer 接收 90,000 GEM 后独立部署、绑定和划拨。两者须分别核对 ETH 余额。角色在报告的 `roles` 和 `funding` 中列出，脚本没有读取余额。分叉测试给账户分配的 1 ETH 仅用于演练。
+Factory V3 的 Creator 跟随发行调用人。游戏的 `protocolFeeRecipient` 由矿场合约另行指定。默认安排无法把 Creator 分成直接记给 Dev。采用 `--dev-issuer` 的有种子样例时，Dev 负担 HKT 种子、ETH 发行费和授权、发行、撤销授权等交易的 gas。Deployer 接收 90,000 GEM 后独立部署、绑定和划拨。两者须分别核对 ETH 余额。角色在报告的 `roles` 和 `funding` 中列出，脚本没有读取余额。分叉测试给账户分配的 1 ETH 仅用于演练。
+
+## 零 HKT 种子演练
+
+显式添加 `--zero-seed` 可从任一发行人安排切换到零种子样例。省略该选项仍使用 150 USDC 等值 HKT 的历史样例。第一条命令离线运行，第二条命令使用公共 RPC 重新核对报价。
+
+```sh
+node scripts/prepare-hkt.mjs --dev-issuer --zero-seed
+node scripts/prepare-hkt.mjs --current --dev-issuer --zero-seed
+```
+
+- `quoteSeed`、`minQuoteSeed` 和 `devBuyQuoteIn` 均为零。该样例无需发行人准备 HKT 或为发行新增 HKT 授权。检查 `funding.hktApprovalRequired` 为 `false`，`hktSeedPayer` 为 `null`。工具没有检查或撤销以前的授权。
+- 发行人仍须用 ETH 支付发行费和 gas，发行费见 `snapshot.launchFeeWei`。部署人仍需支付部署和划拨的 gas。零种子演练没有设定实盘预算。
+- 市场仍是 GEM/HKT。10,000 GEM 分配给初始 LP，90,000 GEM 分配给 Deployer。HKT 报价仍用于换算目标 `startFdvQuote`，不能据此推断池中已有可卖出的 HKT 深度。
+- **首笔买入或外部补充 HKT 流动性之前，卖出 GEM 可能回退或没有 HKT 到账。** 在独立分叉中检查发行前后 HKT 余额、授权和 `openInfo` 的实际注入量。先测买入前卖出，再测真实买入后按不同规模卖出，核对净到账、税费和剩余深度。只读参数报告无法验证这些成交结果。
 
 ## 复查快照
 
@@ -37,7 +51,12 @@ node scripts/prepare-hkt.mjs --current --dev-issuer
 
 ## 复算哈希和放行前检查
 
-[测试](test/prepare-hkt.test.mjs)用 Forge ABI 对两个具名结构体重新编码。`argumentsHash` 是参数编码的 Keccak-256，`callHash` 还包含函数选择器 `0x5715d3c2`。同一快照下，两种发行人的参数可以完全相同。历史 `callHash` 为 `0xafe2c19bd438cc1921a69f905d396374affc1b2928e09d238079278b45bf464a`。
+[测试](test/prepare-hkt.test.mjs)用 Forge ABI 对两个具名结构体重新编码。`argumentsHash` 是参数编码的 Keccak-256，`callHash` 还包含函数选择器 `0x5715d3c2`。同一快照及种子金额下，两种发行人的参数可以完全相同。切换种子金额会改变 `argumentsHash`、`callHash` 和 `reviewHash`。以下对照值仅适用于历史区块 `65129447`。
+
+| 发行样例 | `callHash` |
+| --- | --- |
+| 150 USDC 等值 HKT | `0xafe2c19bd438cc1921a69f905d396374affc1b2928e09d238079278b45bf464a` |
+| 零 HKT | `0xba5970cf18f98775149298251625849be46f9f91a2d7fc204c564dfcf68d5ca9` |
 
 `reviewHash` 额外绑定链、工厂、预览 Hook、发行人、游戏收款人、储备接收人、发行费、区块哈希、原始报价和默认 Hook ID。更换发行人会改变该摘要。该摘要仅用于比对清单，不能作为签名或链上交易凭据。
 

@@ -3,6 +3,7 @@ import {isDeepStrictEqual as same} from "node:util";
 import {pathToFileURL} from "node:url";
 import {isAddress, isHexString, ZeroAddress, ZeroHash} from "ethers";
 import {beaconTime} from "../frontend/quicknet.mjs";
+import {purchaseSchedule} from "./purchase-window.mjs";
 import {reviewInkQuotes} from "./ink-quotes.mjs";
 
 const integer = n => Number.isSafeInteger(n) && n >= 0;
@@ -13,7 +14,7 @@ const report = (action, reason, detail={}) => ({readOnly:true, executable:false,
 const halt = reason => report("hold", reason);
 const defer = (reason, detail) => report("deferBuys", reason, detail);
 
-function reviewBuys(node, snapshot, references, now) {
+function reviewBuys(node, snapshot, references, now, purchaseWindow) {
   const {timestamp, amounts, live, upkeep:[,,,processing,buys,allocating]} = node;
   if (!buys) return report("executeBuys", "Continue existing HKT allocation only");
   // executeBuys can touch other routes even during an existing HKT allocation.
@@ -23,6 +24,15 @@ function reviewBuys(node, snapshot, references, now) {
   if (["HKT","QUOTRON","GEM"].some(k => !uint(live?.[k]?.rate) || !uint(live[k].until)) ||
       !Object.values(amounts).some(n => n > 0n)) return defer("Unknown swap bounds or budgets");
   const review = reviewInkQuotes(snapshot,references,now);
+  review.schedule = purchaseSchedule(node,purchaseWindow);
+  for (const [symbol,rule] of Object.entries(review.schedule)) {
+    if (rule.eligible || rule.reason==="idle") continue;
+    // An ineligible route may still be live on chain. Withhold the entire
+    // combined call until expiry. No approval or on-chain deadline is changed.
+    review.decisions[symbol] = {status:"defer",reason:rule.reason};
+    if (live[symbol].until >= BigInt(timestamp) && !review.unreviewedLive.includes(symbol))
+      review.unreviewedLive.push(symbol);
+  }
   if (review.unreviewedLive.length) return defer("Unreviewed active bounds", {review});
   const reviewed = Object.entries(review.decisions).filter(([,d])=>d.status === "review");
   const refresh = reviewed.filter(([symbol,d])=>{
@@ -39,7 +49,7 @@ function reviewBuys(node, snapshot, references, now) {
 // Both observations must contain the same normalized public data pinned to one block.
 // proofReady only models the caller's independent proof check. No proof is fetched here.
 export function rehearseKeeper(observations, {
-  now=Math.floor(Date.now()/1000), proofReady=[], snapshot, references
+  now=Math.floor(Date.now()/1000), proofReady=[], snapshot, references, purchaseWindow
 }={}) {
   if (!Array.isArray(observations) || observations.length !== 2 || !observations[0] ||
       observations[0] === observations[1] || !same(...observations)) return halt("Two agreeing RPC observations required");
@@ -81,7 +91,7 @@ export function rehearseKeeper(observations, {
     if (!same(Object.keys(n.amounts ?? {}).sort(),["buyback","miner","motherlode","prize"]) ||
         !Object.values(n.amounts).every(uint) || buys !== Object.values(n.amounts).some(Boolean))
       return defer("Inconsistent pending budgets",{waiting});
-    try { return {...reviewBuys(n,snapshot,references,now),waiting}; }
+    try { return {...reviewBuys(n,snapshot,references,now,purchaseWindow),waiting}; }
     catch { return defer("Invalid quote input",{waiting}); }
   }
   if (waiting.length) return report("awaitProof","Waiting for exact Quicknet beacon",{waiting});

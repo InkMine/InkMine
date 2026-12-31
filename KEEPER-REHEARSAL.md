@@ -1,11 +1,65 @@
 # Keeper scheduling rehearsal
 
 Run `node scripts/keeper-rehearsal.mjs` for four offline examples and
-`node --test test/keeper-rehearsal.test.mjs test/ink-quotes.test.mjs` for the fixtures.
+`node --test test/keeper-rehearsal.test.mjs test/ink-quotes.test.mjs test/ink-upkeep.test.mjs`
+for the fixtures.
 Every result has `readOnly: true` and `executable: false`. Action names describe
 the next item for operator review. The script never opens a wallet, loads a
 private configuration, requests proofs, signs, constructs or broadcasts a transaction.
 The local and Sepolia keeper remains unchanged.
+
+## Collecting public state from Ink
+
+Use `node scripts/ink-upkeep.mjs --input public-manifest.json` after independently
+verifying the deployed contracts. The CLI reports both observations, always
+keeps the receipt gate closed and exits 2 on hold. Invalid state, wrong code or
+an RPC observation failure exits 1. No private file or signing account is needed.
+
+The public JSON has exactly these fields.
+
+| Field | Value |
+|---|---|
+| `chainId` | 57073 as a number |
+| `mine`, `autoMiner`, `adapter`, `vault`, `gem`, `keeper` | Six reviewed addresses |
+| `hashes` | An object with `mine`, `autoMiner`, `adapter`, `vault`, `gem` containing the reviewed runtime bytecode hashes, including immutable values |
+| `market` (optional) | An object with decimal string `launchId` and 32-byte `poolId` for the verified GEM/HKT market |
+
+For a trusted observer, use the module API and supply the reconciled journal separately.
+
+```js
+import {collectInkUpkeep} from "./scripts/ink-upkeep.mjs";
+
+const result = await collectInkUpkeep({
+  deployment, journal, proofReady, references
+});
+console.log(result.decision.action);
+```
+
+The observer reads two independent responses at the lower of the two recent
+heads. It cross-checks the six `upkeep()` fields against queue flags, pending
+budgets and active beacon mappings. It also checks the AutoMiner bindings and
+current window, 60-second rounds, 256-second reveal timeout and separate roles.
+Both nodes must agree on the final hash at that height. Discard the entire run
+on rejection. Do not reuse a previous decision.
+
+`journal` must come from a trusted reconciler. It supplies numeric `chainId`
+57073, checksummed `keeper`, numeric `nextNonce`, and `receiptPending` set to
+false only when every previous submission is accounted for. Without this
+confirmation the decision remains `hold`. The pinned, latest and pending counts
+must match the journal on both RPC nodes. Quoting uses the same block and checks
+nonce again afterwards. Settlement, refunds and pending receipts skip price reads.
+
+The buy queue also reads the [purchase schedule](config/buy-policy.json). When
+`purchaseWindow` is omitted, the observer asks both nodes for historical budget
+and purchase data for small GEM and QUOTRON balances. Passing a precomputed
+`purchaseWindow` for this exact block reuses that evidence. With `null` or
+unavailable history only the amount threshold can establish eligibility.
+Eligibility alone cannot replace market quotes or independent references.
+
+The returned `observations` are separately decoded. The optional `snapshot`
+contains price reads only for the buy queue. The `decision` is an operator aid.
+Independent references, proof validation and a persistent receipt journal are
+external inputs. Never accept these attestations from a deployment file.
 
 ## Public input
 
@@ -37,6 +91,12 @@ Each observation uses the following normalized fields. The fixture builder in
   [quote reader](KEEPER-QUOTES.md) on each node. Supply its observed `snapshot`
   and authenticated independent `references` for the same block. A sample quote
   cannot satisfy this requirement. Allocation without buys requires four zero budgets.
+
+## Purchase timing and recovery
+
+See [GEM and QUOTRON review thresholds](BUY-POLICY.md) for amount and time rules.
+Use [the local receipt journal](KEEPER-JOURNAL.md) with an operator-reviewed initial
+checkpoint. If that check fails, hold the queue. The CLI has no signer or trusted journal.
 
 ## Order of review
 

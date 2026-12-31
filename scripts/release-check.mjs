@@ -20,8 +20,12 @@ const checks={
     const report=await inspect();
     const preview=await previewSnapshot({preflight:async()=>report});
     const rehearsal=prepareHkt({devIssuer:true,report});
+    const unseeded=prepareHkt({devIssuer:true,zeroSeed:true,report});
     return {block:preview.block,blockHash:preview.blockHash,time:preview.time,
       syntheticDevIssuer:true,reviewHash:rehearsal.hashes.reviewHash,launchFeeEth:report.hookit.launchFeeETH,
+      comparisonOnly:true,zeroSeed:{quoteSeedRaw:unseeded.launchOpen.terms.quoteSeed,
+        reviewHash:unseeded.hashes.reviewHash,hktApprovalRequired:unseeded.funding.hktApprovalRequired,
+        launchFeeStillRequired:unseeded.funding.requiresEthForLaunch,selected:false},
       previewTotalBps:report.hookit.previewMaxFeeBps,exampleSeedUsdc:report.hktReference.illustrativeSeedUsdc,
       exampleSeedHkt:report.hktReference.illustrativeSeedHkt,gemMarket:preview.gemStatus,
       runtimeRemaining:report.build.mainnetMine.runtimeRemaining};

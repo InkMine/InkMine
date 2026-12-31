@@ -60,16 +60,52 @@ test("creator follows issuer even when the ABI arguments and dev recipient stay 
   assert.throws(()=>prepareHkt({devIssuer:"false"}),/synthetic issuer/);
 });
 
+test("zero seed preserves the opening target and 90k reserve, removes HKT funding and retains ETH costs",()=>{
+  for(const devIssuer of [false,true]) {
+    const baseline=prepareHkt({devIssuer});
+    const zero=prepareHkt({devIssuer,zeroSeed:true});
+    assert.equal(baseline.funding.hktApprovalRequired,true);
+    assert.equal(baseline.funding.hktSeedPayer,baseline.roles.issuer);
+    assert.equal(zero.status,"BLOCKED");
+    assert.equal(zero.executable,false);
+    assert.equal(zero.approvedSeedUsdc,null);
+    assert.equal(zero.funding.seedMode,"zero-seed");
+    assert.equal(zero.funding.hktApprovalRequired,false);
+    assert.equal(zero.funding.hktSeedPayer,null);
+    assert.equal(zero.funding.issuerFundsHktAndLaunchFee,null);
+    assert.equal(zero.funding.launchFeePayer,zero.roles.issuer);
+    assert.equal(zero.funding.requiresEthForLaunch,true);
+    assert.equal(zero.snapshot.launchFeeWei,"500000000000000");
+    assert.deepEqual(zero.funding.distinctGasPayers,baseline.funding.distinctGasPayers);
+    assert.deepEqual(zero.launchOpen.params,baseline.launchOpen.params);
+    assert.equal(zero.launchOpen.params.devBuyQuoteIn,"0");
+    assert.deepEqual(zero.launchOpen.terms,{...baseline.launchOpen.terms,quoteSeed:"0"});
+    assert.equal(zero.reference.illustrativeSeedHkt,"0");
+    assert.equal(zero.reference.illustrativeSeedUsdc,"0");
+    assert.match(zero.blockers.join(" "),/before the first buy/);
+    assert.doesNotMatch(zero.blockers.join(" "),/150 USDC/);
+    assert.equal(zero.hashes.configHash,baseline.hashes.configHash);
+    assert.equal(zero.hashes.callHash,"0xba5970cf18f98775149298251625849be46f9f91a2d7fc204c564dfcf68d5ca9");
+    for(const key of ["argumentsHash","callHash","reviewHash"]) assert.notEqual(zero.hashes[key],baseline.hashes[key]);
+  }
+  const dev=prepareHkt({devIssuer:true,zeroSeed:true});
+  assert.notEqual(dev.hashes.reviewHash,prepareHkt({zeroSeed:true}).hashes.reviewHash);
+  assert.equal(dev.hashes.reviewHash,"0xd81dae62a35e349481f08901aacf7b86a84c7d5cca2d0d03feaab465c772083e");
+  assert.throws(()=>prepareHkt({zeroSeed:"false"}),/zeroSeed/);
+});
+
 test("Forge IOpen re-encodes the exact named arguments and selector",{skip:!existsSync(artifact)},()=>{
   const iface=new Interface(JSON.parse(readFileSync(artifact,"utf8")).abi);
   const fn=iface.getFunction("launchOpen");
-  const {launchOpen,hashes}=prepareHkt();
-  const encoded=iface.encodeFunctionData(fn,[launchOpen.params,launchOpen.terms]);
-  assert.equal(hashes.signature,fn.format());
-  assert.equal(hashes.signatureHash,id(fn.format()));
-  assert.equal(hashes.selector,fn.selector);
-  assert.equal(hashes.argumentsHash,keccak256("0x"+encoded.slice(10)));
-  assert.equal(hashes.callHash,keccak256(encoded));
+  for(const zeroSeed of [false,true]) {
+    const {launchOpen,hashes}=prepareHkt({zeroSeed});
+    const encoded=iface.encodeFunctionData(fn,[launchOpen.params,launchOpen.terms]);
+    assert.equal(hashes.signature,fn.format());
+    assert.equal(hashes.signatureHash,id(fn.format()));
+    assert.equal(hashes.selector,fn.selector);
+    assert.equal(hashes.argumentsHash,keccak256("0x"+encoded.slice(10)));
+    assert.equal(hashes.callHash,keccak256(encoded));
+  }
 });
 
 function samplePreflight() {
@@ -87,6 +123,10 @@ test("quote freshness, reference, market and policy changes fail closed",()=>{
   assert.equal(fresh.status,"BLOCKED");
   assert.equal(fresh.mode,"public-preflight-fixture");
   assert.notEqual(fresh.hashes.reviewHash,prepareHkt().hashes.reviewHash);
+  const zero=prepareHkt({report:samplePreflight(),devIssuer:true,zeroSeed:true});
+  assert.equal(zero.mode,"public-preflight-fixture");
+  assert.equal(zero.roles.scenario,"dev-issuer");
+  assert.equal(zero.launchOpen.terms.quoteSeed,"0");
   for(const [mutate,pattern] of [
     [r=>r.chainId=763373,/Ink preflight/],[r=>r.tokens.USDC.decimals=18,/Ink preflight/],
     [r=>r.time=new Date(Date.now()-181000).toISOString(),/Stale/],
@@ -100,6 +140,7 @@ test("quote freshness, reference, market and policy changes fail closed",()=>{
     const report=samplePreflight();
     mutate(report);
     assert.throws(()=>prepareHkt({report}),pattern);
+    assert.throws(()=>prepareHkt({report,zeroSeed:true,devIssuer:true}),pattern);
   }
 });
 
@@ -109,7 +150,10 @@ test("CLI never emits an executable transaction and rejects unknown flags",()=>{
   assert.equal(result.status,2);
   assert.deepEqual(JSON.parse(result.stdout),prepareHkt({devIssuer:true}));
   assert.doesNotMatch(result.stdout,/"(?:calldata|transaction|rawTransaction|nonce|gasLimit|privateKey)"|0x5715d3c2[0-9a-f]{65,}/i);
-  for(const flags of [["--accounts"],["--broadcast"],["--dev-issuer","--dev-issuer"]]) {
+  const zero=run(["--strict","--dev-issuer","--zero-seed"]);
+  assert.equal(zero.status,2);
+  assert.deepEqual(JSON.parse(zero.stdout),prepareHkt({devIssuer:true,zeroSeed:true}));
+  for(const flags of [["--accounts"],["--broadcast"],["--dev-issuer","--dev-issuer"],["--zero-seed","--zero-seed"]]) {
     const rejected=run(flags);
     assert.equal(rejected.status,1);
     assert.equal(rejected.stdout,"");

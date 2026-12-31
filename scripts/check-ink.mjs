@@ -119,7 +119,8 @@ export function sizes(artifact, staticArguments=11) {
 
 export async function rpc(url, calls) {
   const payload=calls.map(([method,...params],id)=>{
-    requireCheck(["eth_chainId","eth_getBlockByNumber","eth_getCode","eth_getBalance","eth_call"].includes(method),"Read-only RPC");
+    requireCheck(["eth_chainId","eth_getBlockByNumber","eth_getCode","eth_getBalance","eth_getTransactionCount",
+      "eth_getTransactionReceipt","eth_getTransactionByHash","eth_getLogs","eth_call"].includes(method),"Read-only RPC");
     return {jsonrpc:"2.0",id,method,params};
   });
   const res=await fetch(url,{method:"POST",headers:{"content-type":"application/json"},

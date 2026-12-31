@@ -1,0 +1,5 @@
+{
+  "mode": "rehearsal",
+  "GEM": { "thresholdUsdc": 5, "waitSeconds": 600 },
+  "QUOTRON": { "thresholdUsdc": 5, "waitSeconds": 1800 }
+}
