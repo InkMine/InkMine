@@ -3,7 +3,7 @@ import {setDefaultResultOrder} from "node:dns";
 import {pathToFileURL} from "node:url";
 import {formatEther} from "ethers";
 import {inspect} from "./check-ink.mjs";
-import {prepareHkt} from "./prepare-hkt.mjs";
+import {gemScenario} from "./gem-review.mjs";
 import {demoInput, deploymentPlan, loadArtifacts} from "./plan-ink.mjs";
 import {previewSnapshot} from "./preview-ink.mjs";
 import {funding} from "./ink-funding.mjs";
@@ -19,20 +19,20 @@ const checks={
   async market(){
     const report=await inspect();
     const preview=await previewSnapshot({preflight:async()=>report});
-    const rehearsal=prepareHkt({devIssuer:true,report});
-    const unseeded=prepareHkt({devIssuer:true,zeroSeed:true,report});
+    const plan=gemScenario(report);
     return {block:preview.block,blockHash:preview.blockHash,time:preview.time,
-      syntheticDevIssuer:true,reviewHash:rehearsal.hashes.reviewHash,launchFeeEth:report.hookit.launchFeeETH,
-      comparisonOnly:true,zeroSeed:{quoteSeedRaw:unseeded.launchOpen.terms.quoteSeed,
-        reviewHash:unseeded.hashes.reviewHash,hktApprovalRequired:unseeded.funding.hktApprovalRequired,
-        launchFeeStillRequired:unseeded.funding.requiresEthForLaunch,selected:false},
-      previewTotalBps:report.hookit.previewMaxFeeBps,exampleSeedUsdc:report.hktReference.illustrativeSeedUsdc,
-      exampleSeedHkt:report.hktReference.illustrativeSeedHkt,gemMarket:preview.gemStatus,
-      runtimeRemaining:report.build.mainnetMine.runtimeRemaining};
+      syntheticDevIssuer:true,reviewHash:plan.reviewHash,launchFeeEth:report.hookit.launchFeeETH,
+      zeroSeed:{selected:true,quoteSeedRaw:plan.quoteSeedRaw,minQuoteSeedRaw:plan.minQuoteSeedRaw,
+        hktApprovalRequired:plan.hktApprovalRequired,launchFeeStillRequired:true},
+      selectedScenario:plan,previewTotalBps:report.hookit.previewMaxFeeBps,
+      gemMarket:preview.gemStatus,runtimeRemaining:report.build.mainnetMine.runtimeRemaining};
   },
   async funding(){
     const {localRoles}=await import("./ink-accounts.mjs");
-    return funding(localRoles());
+    const snapshot=await funding(localRoles());
+    const roles=Object.fromEntries(Object.entries(snapshot.roles).map(([role,{coversExampleSeed,...summary}])=>[role,summary]));
+    return {block:snapshot.block,blockHash:snapshot.blockHash,time:snapshot.time,status:snapshot.status,
+      launchFeeWei:snapshot.launchFeeWei,roles,requiredHkt:"0",notes:"Zero-seed rehearsal. Check ETH gas and authority separately."};
   },
   async quotes(){
     const s=await collectInkQuotes();
@@ -48,9 +48,9 @@ const checks={
 
 export async function releaseCheck(includeAccounts=false, run=checks){
   const result={status:"BLOCKED",chainId:57073,readOnly:true,executable:false,checks:{},unavailable:[],
-    outstanding:["Approve issuer, seed, LP terms and final metadata","Verify control, backup and funding for each role",
+    outstanding:["Review Dev issuer, LP custody and lock terms, verify final metadata and fresh HKT quote","Verify control, backup and funding for each role",
       "Review production keeper, independent quotes, monitoring and recovery",
-      "Reconcile actual issued GEM, deployed code, vault and pool before opening",
+      "Reconcile issued GEM, deployed code, vault and pool. Verify actual sell depth before opening",
       "Verify production frontend and independent review","Obtain separate approval for issuance and mining"]};
   // Each section is independently timestamped. Never mix the amounts as one signing snapshot.
   for (const name of ["build","market","funding","quotes"]) {

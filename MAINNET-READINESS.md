@@ -2,6 +2,10 @@
 
 **Mainnet status is `BLOCKED`.** The public app is on [Ink Sepolia V5](https://inkmine.ink/). No production GEM address, signing service or live swap integration is configured. The fork simulates issuance with a placeholder metadata URI and fresh test identities. Never publish the fork's token, pool or mine addresses.
 
+## Selected rehearsal
+
+The [selected plan](config/gem-rehearsal.json) models zero HKT seed, no creator buy and a combined 5% fee. Start with `npm run prepare:gem`. [Review the issuance and metadata checklist](PREPARE-HKT.md) before making a separate launch decision. All positive seed amounts below are historical comparisons. Keep the mine paused after issuance until actual sell depth and the remaining operational checks have been reviewed.
+
 ## Proposed Hookit launch
 
 The [GEM draft](config/gem-draft.json) describes a possible production launch. The existing Sepolia V5 deployment and original ETH/HKT tests retain their original parameters.

@@ -40,6 +40,7 @@ node ops/keeper/windows.mjs reference HOST PORT PACKAGE_ID OPERATOR_JSON
 | 37 | 已经配置，不会覆盖。用 9 号脚本检查现有结果。 |
 | 41 | 本机取消，未进入远程操作。 |
 | 42、43 | 检查本机令牌格式、专用机器人及一次性私聊挑战。 |
+| 47 至 60 | 按 [Telegram 连通性与私聊说明](../../INK-TELEGRAM.md) 排查本机网络、机器人身份和配对消息。 |
 | 255 | 检查 SSH 连接、主机指纹和本机输入的密码。 |
 
 ## 主网合约部署后

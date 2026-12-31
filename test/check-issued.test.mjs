@@ -1,5 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import {spawnSync} from "node:child_process";
+import {fileURLToPath} from "node:url";
 import {AbiCoder,Interface,ZeroAddress,id,keccak256,parseEther,toBeHex} from "ethers";
 import {checkIssued} from "../scripts/check-issued.mjs";
 import {prepareHkt} from "../scripts/prepare-hkt.mjs";
@@ -12,13 +14,13 @@ const word=v=>toBeHex(v,32);
 const encode=(type,v)=>abi.encode([type],[v]);
 const rawInput={dev,deployer,launchTx,quoteSeedRaw:"0"};
 
-function mock(seed=0n,edit=()=>{}) {
+function mock(seed=0n,edit=()=>{},{minimum=0n,used=seed*3n/4n,metadataURI="https://example.org/gem.json"}={}) {
   const fixture=prepareHkt({devIssuer:true,zeroSeed:!seed});
   const {factory,previewHook:hook,launchOpen:{params,terms},hashes}=fixture;
   const hkt=params.markets[0].quote;
-  const p=Object.values({...params,metadataURI:"https://example.org/gem.json",markets:[[hkt,10000]]});
-  const reserve=parseEther("90000"),lp=parseEther("10000"),used=seed*3n/4n;
-  const t=Object.values({...terms,quoteSeed:seed,allocations:[[deployer,reserve,"0x"]]});
+  const p=Object.values({...params,metadataURI,markets:[[hkt,10000]]});
+  const reserve=parseEther("90000"),lp=parseEther("10000");
+  const t=Object.values({...terms,quoteSeed:seed,minQuoteSeed:minimum,allocations:[[deployer,reserve,"0x"]]});
   const input=new Interface(["function "+hashes.signature]).encodeFunctionData("launchOpen",[p,t]);
   const common={from:dev,to:factory,blockHash,blockNumber:"0x2",transactionIndex:"0x0"};
   const tx={...common,hash:launchTx,input,value:toBeHex(fixture.snapshot.launchFeeWei),chainId:toBeHex(57073)};
@@ -38,7 +40,7 @@ function mock(seed=0n,edit=()=>{}) {
   if(seed) {
     move(hkt,dev,factory,seed);
     move(hkt,factory,manager,used);
-    move(hkt,factory,dev,seed-used);
+    if(seed>used) move(hkt,factory,dev,seed-used);
   }
   const receipt={...common,transactionHash:launchTx,status:"0x1",logs};
   const calls={
@@ -77,6 +79,8 @@ test("two RPCs agree on launch and seed accounting but never approve publication
     const result=await checkIssued({...rawInput,quoteSeedRaw:String(seed)},mock(seed));
     assert.equal(result.status,"BLOCKED");
     assert.equal(result.evidence.usedHktRaw,String(seed*3n/4n));
+    assert.equal(result.evidence.minQuoteSeedRaw,"0");
+    assert.equal(result.evidence.refundHktRaw,String(seed/4n));
     assert.equal(result.evidence.blockHash,blockHash);
     const {candidate:c}=result;
     assert.deepEqual(Object.keys(c),["chainId","gem","pool","launchTx","blockNumber","reviewedAt","reviewed","miningOpen"]);
@@ -86,6 +90,77 @@ test("two RPCs agree on launch and seed accounting but never approve publication
     assert.equal(c.miningOpen,false);
     assert.equal(c.reviewed,false);
     assert.equal(c.reviewedAt,new Date(c.reviewedAt).toISOString());
+  }
+});
+
+test("minimum must match exact calldata and realized HKT, including full use and zero seed",async()=>{
+  const expected={...rawInput,quoteSeedRaw:"1000",minQuoteSeedRaw:"750"};
+  const read=(minimum,used)=>mock(1000n,undefined,{minimum,used});
+  const result=await checkIssued(expected,read(750n,750n));
+  assert.equal(result.status,"BLOCKED");
+  assert.equal(result.evidence.minQuoteSeedRaw,"750");
+  assert.equal(result.evidence.usedHktRaw,"750");
+  assert.equal(result.evidence.refundHktRaw,"250");
+  const full=await checkIssued({...expected,minQuoteSeedRaw:"1000"},read(1000n,1000n));
+  assert.equal(full.evidence.refundHktRaw,"0");
+  await checkIssued({...rawInput,minQuoteSeedRaw:"0"},mock());
+  for(const minimum of [0n,749n,751n]) await assert.rejects(checkIssued(expected,read(minimum,800n)),/Minimum quote seed/);
+  await assert.rejects(checkIssued({...rawInput,quoteSeedRaw:"1000"},read(1n,750n)),/Minimum quote seed/);
+  await assert.rejects(checkIssued(expected,read(750n,749n)),/openInfo/);
+  await assert.rejects(checkIssued(expected,read(750n,1001n)),/openInfo/);
+  await assert.rejects(checkIssued({...rawInput,quoteSeedRaw:"1000"},read(0n,0n)),/openInfo/);
+});
+
+test("HKT transfer order, recipient and exact refund remain independently checked",async()=>{
+  const expected={...rawInput,quoteSeedRaw:"1000",minQuoteSeedRaw:"720"};
+  for(const edit of [
+    logs=>logs.pop(),
+    logs=>logs.push(logs.at(-1)),
+    logs=>logs.at(-1).data=word(249),
+    logs=>logs.at(-1).topics[2]=word(deployer),
+    logs=>logs.at(-2).data=word(751),
+    logs=>logs.splice(-3,3,...logs.slice(-3).reverse())
+  ]) {
+    const read=mock(1000n,(data,index)=>{if(index===1) edit(data.eth_getTransactionReceipt.logs);},{minimum:720n});
+    await assert.rejects(checkIssued(expected,read),/transfer count|Transfer mismatch/);
+  }
+});
+
+test("URI and opening FDV can be pinned independently before comparing the launch",async()=>{
+  const startFdvQuoteRaw=prepareHkt().launchOpen.terms.startFdvQuote;
+  const metadataURI="https://example.org/gem.json";
+  const expected={...rawInput,startFdvQuoteRaw,metadataURI};
+  await checkIssued(expected,mock());
+  await assert.rejects(checkIssued({...expected,startFdvQuoteRaw:String(BigInt(startFdvQuoteRaw)+1n)},mock()),/FDV/);
+  await assert.rejects(checkIssued({...expected,metadataURI:metadataURI.toUpperCase()},mock()),/metadata/);
+  await assert.rejects(checkIssued(rawInput,mock(0n,undefined,{metadataURI:"https://example.invalid/fork-only.json"})),/metadata/);
+  await checkIssued({...rawInput,metadataURI:"ipfs://bafyabc/Gem.json"},
+    mock(0n,undefined,{metadataURI:"ipfs://bafyabc/Gem.json"}));
+});
+
+test("malformed expectations, rehearsal addresses and self-declared approval fail before RPC",async()=>{
+  let called=0;
+  const never=async()=>{called++;throw Error("unexpected RPC");};
+  const actors=prepareHkt({devIssuer:true}).roles;
+  const malformed=[null,true,0,1n,"","00"," 1","1 ","0x1","+1","-1","1.0","1e2",String(1n<<256n)];
+  for(const patch of [
+    ...malformed.flatMap(value=>[{minQuoteSeedRaw:value},{startFdvQuoteRaw:value},{quoteSeedRaw:value}]),
+    {minQuoteSeedRaw:"1"},{quoteSeedRaw:"1",minQuoteSeedRaw:"2"},{startFdvQuoteRaw:"0"},
+    {metadataURI:null},{metadataURI:"https://example.invalid./x"},{metadataURI:"file:///tmp/no"},
+    {dev:actors.gameFeeRecipient},{deployer:actors.deployer},{dev:"0x"+"1".repeat(40)},
+    {reviewed:true},{status:"OK"},{minQuoteSeed:"0"},{evidence:{usedHktRaw:"1"}}
+  ]) await assert.rejects(checkIssued({...rawInput,...patch},never));
+  assert.equal(called,0);
+});
+
+test("CLI flags cannot silently omit a requested seed, FDV or URI pin",()=>{
+  const tool=fileURLToPath(new URL("../scripts/check-issued.mjs",import.meta.url));
+  for(const flag of ["--min-quote-seed-raw","--metadata-uri","--start-fdv-quote-raw"]) {
+    // Deliberately no addresses or transaction. These tests cannot reach RPC.
+    const run=spawnSync(process.execPath,[tool,"--zero-seed",flag],{encoding:"utf8"});
+    assert.equal(run.status,1);
+    assert.equal(run.stdout,"");
+    assert.match(run.stderr,/Missing flag value/);
   }
 });
 

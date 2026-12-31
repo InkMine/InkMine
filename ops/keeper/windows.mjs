@@ -9,7 +9,9 @@ import {createInterface} from "node:readline/promises";
 import {Writable} from "node:stream";
 import {windowsSshEnv} from "../windows-probe.mjs";
 import {bundle,sha,selfTest} from "./build.mjs";
-import {createTelegramPairing,discoverTelegramChat,isTelegramToken,isPrivateChatId} from "../../scripts/ink-telegram.mjs";
+import {pairingNetwork} from "./telegram-network.mjs";
+import {discoverTelegramChatWithDiagnostics} from "./telegram-pair.mjs";
+import {createTelegramPairing,isTelegramToken,isPrivateChatId} from "../../scripts/ink-telegram.mjs";
 import {checkInkReference} from "../../scripts/check-ink-reference.mjs";
 
 const artifactNames=["SHA256SUMS","keeper.cjs","install.sh","inkmine-keeper.service","status.sh"];
@@ -140,6 +142,20 @@ const diagnostics=new Map([
   [44,"未能核对服务回执。请运行 9 号脚本获取最新信息。"],
   [45,"本机 SSH 参数检查未通过，尚未连接服务器。"],
   [46,"操作中断或超时。请先运行 9 号脚本复查状态。"],
+  [47,"本机无法连接 Telegram。请检查网络和 Windows 系统代理，恢复后重开 10 号脚本。"],
+  [48,"机器人身份校验未通过。请在本机核对 BotFather 当前有效的令牌。"],
+  [49,"Telegram 接口未返回可核验结果。请稍后重试并确认没有其他程序轮询。"],
+  [50,"机器人已有 webhook。请改用专用 Bot，避免影响已有服务。"],
+  [51,"没有收到配对命令。确认发到了自己的专用 Bot，且没有其他程序消费消息。"],
+  [52,"消息列表发生变化或记录过多。请在专用私聊重试。"],
+  [53,"本次配对已失效。请重新打开 10 号脚本，使用新命令。"],
+  [54,"已超过十分钟。请重开 10 号脚本取得新命令。"],
+  [55,"请先同步本机时间再重新配对。"],
+  [56,"最后一条消息与本次命令不符。请重新配对并完整复制最新一行。"],
+  [57,"待处理记录含普通消息。请用专用 Bot，配对时只发送规定命令。"],
+  [58,"发现多个私聊，已停止。请使用专用 Bot。"],
+  [59,"不能使用群聊、转发或编辑后的消息。请使用本人直接私聊。"],
+  [60,"Telegram 未能核实目标私聊，已停止配置。"],
   [255,"SSH 连接或认证失败，请看 OpenSSH 上方提示。主机指纹变化时先停止连接并核对。"]
 ]);
 export const explainFailure=code=>diagnostics.get(code)??"操作未完成，请核对上方错误。请勿发送密码、令牌或私钥。";
@@ -155,18 +171,41 @@ export function describeHealth(h){
   return result.join("\n");
 }
 
-async function pair() {
-  console.log("使用新建的专用机器人。令牌不会回显，不要在聊天中分享。");
-  const token=await ask("Bot token  ",true);
-  if(!isTelegramToken(token)) fail(42);
-  const pairing=createTelegramPairing();
-  console.log("请在 10 分钟内私聊自己的机器人，发送下面整行。请勿转发或在群里发送。");
-  console.log(pairing.command);
-  await ask("发完后按 Enter 核对私聊  ");
-  const chat=await discoverTelegramChat({enabled:true,token,pairing});
-  if(chat.status!=="paired")fail(43);
-  console.log("已核对私聊。启用后服务器将向此会话发送异常与恢复通知。");
-  return {enabled:true,token,chatId:chat.chatId};
+export const pairingCodes=Object.freeze({
+  INVALID_TOKEN:42,NETWORK:47,BOT_AUTH:48,API_ERROR:49,WEBHOOK_ACTIVE:50,NO_UPDATES:51,QUEUE_CHANGED:52,
+  CHALLENGE_INVALID:53,CHALLENGE_EXPIRED:54,CLOCK_SKEW:55,CHALLENGE_MISMATCH:56,CHAT_HISTORY:57,
+  MULTIPLE_CHATS:58,NOT_PRIVATE:59,CHAT_MISMATCH:60
+});
+
+export async function pair({open=pairingNetwork,prompt=ask,discover=discoverTelegramChatWithDiagnostics,
+  log=console.log}={}) {
+  let network;
+  try {
+    try {
+      network=await open();
+      await network.probe();
+    } catch {fail(47);}
+    log(network.viaProxy?"Telegram 已连通，使用 Windows 本地系统代理。":"Telegram 已直连。");
+    log("使用专用机器人。令牌不会回显，不要在聊天中分享。");
+    const token=await prompt("Bot token  ",true);
+    if(!isTelegramToken(token))fail(42);
+    const pairing=createTelegramPairing();
+    log("请在 10 分钟内私聊自己的机器人，发送下面整行。请勿转发或在群里发送。");
+    log(pairing.command);
+    for (let n=0;n<3;n++){
+      await prompt("发完后按 Enter 核对私聊  ");
+      let code=43;
+      const chat=await discover({enabled:true,token,pairing,fetchImpl:network.fetchImpl,
+        onDiagnostic:key=>{if(Object.hasOwn(pairingCodes,key))code=pairingCodes[key];}});
+      if (chat.status==="paired") {
+        log("已核对私聊。启用后服务器将向此会话发送异常与恢复通知。");
+        return {enabled:true,token,chatId:chat.chatId};
+      }
+      if (code!==51 || n===2)fail(code);
+      log("还没有收到这条命令。确认已发送后稍等几秒再按 Enter，无需重复发。");
+    }
+    fail(43);
+  } finally { await network?.close().catch(()=>{}); }
 }
 
 async function main() {

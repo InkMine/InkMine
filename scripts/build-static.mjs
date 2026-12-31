@@ -1,3 +1,4 @@
+import {stageMetadata} from "./gem-review.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -12,6 +13,7 @@ if (fs.existsSync(out) && fs.lstatSync(out).isSymbolicLink()) throw new Error("O
 fs.rmSync(out, { recursive: true, force: true });
 fs.mkdirSync(path.join(out, "deployments"), { recursive: true });
 for (const entry of ["index.html", "styles.css", "app.js", "quicknet.mjs", "ledger.mjs", "diagnostics.mjs", "apr.mjs", "rates.mjs", "rates.css", "stake.css", "explore.css", "v5.css", "explore.mjs", "wallet.mjs", "fairness.mjs", "claim.mjs", "refine.mjs", "assets", "vendor", "abi"]) fs.cpSync(path.join(root, "frontend", entry), path.join(out, entry), { recursive: true });
+stageMetadata(path.join(out,"assets"));
 if (env === "local") {
  fs.copyFileSync(path.join(root,"frontend/anvil-local.mjs"),path.join(out,"anvil-local.mjs"));
  fs.copyFileSync(path.join(root, "frontend/config.json"), path.join(out, "config.json"));
