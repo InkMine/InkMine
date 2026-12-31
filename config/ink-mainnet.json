@@ -1,0 +1,20 @@
+{
+  "chainId": 57073,
+  "keeper": "0xD7F59904C285779A272C10d4557ED3ed74F8599b",
+  "mine": "0xeE4A11d5006e9Dd7F20dB89CA470c141275caA38",
+  "autoMiner": "0x448b4B7E286Df04b20088b57083458cE1610385f",
+  "adapter": "0x683848727b6CF60adEbF4cf61A4C1E2d4593B569",
+  "vault": "0xd9A4A99ABa6664d71405F893764F678ec297064E",
+  "gem": "0x950001ef0f9CaCD550BE41016f6cD65b26b7C8C8",
+  "hashes": {
+    "gem": "0x902cf2eba7c913125e2330e8de304e8f0b4d348f4ca795a33c176dff1d3ce8d5",
+    "vault": "0x9b8dde812e1a77b54ade24c1769bbcfcb104c1d34f4ea5e565aab2a98b8c8b4f",
+    "adapter": "0xf45331e460c2ebee8b7b92d474f995d0a83319ad0c166cd00c9b3a6e6892a900",
+    "mine": "0x931ddd8dcd94981b0fe797d1bc3a738db694f5b7fafde0f880b8f2fbcd202786",
+    "autoMiner": "0x1b9f403fef186f90e20dcc0dd288fad7d76e6bc03ec2c0e13e785e3c10b7605a"
+  },
+  "market": {
+    "launchId": "8",
+    "poolId": "0xd083fabc5374a84d4cbb7f9711c160e4e7f3a6d7e6416111944ef97d8d30bc10"
+  }
+}

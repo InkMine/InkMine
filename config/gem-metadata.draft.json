@@ -1,8 +1,11 @@
 {
   "name": "Gem",
   "symbol": "GEM",
-  "description": "Gem is the mining reward and staking token for InkMine, a 25-tile mining game on Ink. Players deploy USDC and settle rounds using drand Quicknet randomness.",
+  "description": "Gamified mining protocol on Ink. Stake & Burn $GEM to earn USDC from player deployments.",
   "image": "https://inkmine.ink/assets/gem-icon.png",
+  "twitter": "https://x.com/MineOnInk",
+  "website": "https://inkmine.ink/",
+  "github": "https://github.com/InkMine/InkMine",
   "external_url": "https://inkmine.ink/",
   "attributes": [
     {

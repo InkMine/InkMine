@@ -86,7 +86,7 @@ function setup(t,action="processSettlement") {
     return coder.encode([typeof value==="bigint"?"uint256":typeof value==="string"?"address":"bool"],[value]);
   });
   const base=mkdtempSync(join(tmpdir(),"ink-signer-test-"));
-  t.after(()=>rmSync(base,{recursive:true,force:true}));
+  t.after(()=>rmSync(base,{recursive:true,force:true,maxRetries:4,retryDelay:100}));
   const directory=join(base,"journal");
   const init=()=>initializeKeeperJournal({directory,keeper,read,now,
     baseline:{chainId:57073,keeper,nextNonce:7,reviewed:true,block:90,hash:id("anchor")}});

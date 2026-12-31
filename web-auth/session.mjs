@@ -8,11 +8,12 @@ export function findEmbedded(user, wallets) {
     w.address.toLowerCase() === linked.address.toLowerCase()) || null;
 }
 
-export async function connectEmbedded(wallet) {
-  await wallet.switchChain(763373);
+export async function connectEmbedded(wallet, expected = 763373) {
+  if (![57073, 763373].includes(expected)) throw Error("Unsupported Ink chain");
+  await wallet.switchChain(expected);
   const provider = await wallet.getEthereumProvider();
   const chain = await provider.request({method: "eth_chainId"});
-  if (BigInt(chain) !== 763373n) throw Error("Expected Ink Sepolia");
+  if (BigInt(chain) !== BigInt(expected)) throw Error(expected === 57073 ? "Expected Ink mainnet" : "Expected Ink Sepolia");
   const accounts = await provider.request({method: "eth_accounts"});
   if (!wallet.address || wallet.address.toLowerCase() !== accounts[0]?.toLowerCase())
     throw Error("Email wallet changed");

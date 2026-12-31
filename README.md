@@ -1,24 +1,24 @@
 # InkMine
 
-[InkMine](https://inkmine.ink) is a 5×5 fee-return mining game on Ink Sepolia. Its game token is **Gem (GEM)**.
+[InkMine](https://inkmine.ink) is a 5×5 mining game on Ink mainnet (chain 57073). Players spend USDC per tile, earn GEM and HKT, and can enter the QUOTRON draw with Power. The contracts have not had an independent audit. Real funds are at risk.
 
-**Mainnet status is `BLOCKED`.** The public site runs Ink Sepolia V5. No production GEM address or opening date has been announced here. The contracts have not had an independent audit.
+## Check the deployment
 
-[Mainnet checklist](MAINNET-READINESS.md) · [运维手册](OPERATIONS.md) · [Keeper 接入](INK-OPERATOR.md) · [应急演练](ops/incident-guide/README.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [MIT](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md)
+Check the [mine](https://explorer.inkonchain.com/address/0xeE4A11d5006e9Dd7F20dB89CA470c141275caA38) and [GEM](https://explorer.inkonchain.com/token/0x950001ef0f9CaCD550BE41016f6cD65b26b7C8C8) before approving tokens. Read `paused()` and `purchasesPaused()` on the mine for the current status. Deployment and opening are separate transactions.
 
-## Mainnet candidate
+See the [contract addresses and runtime hashes](config/ink-mainnet.json), [launch transactions](MAINNET.md), [production Keeper](ops/keeper/production/README.md), [security policy](SECURITY.md), [contribution guide](CONTRIBUTING.md), [MIT license](LICENSE) and [third-party notices](THIRD_PARTY_NOTICES.md).
 
-[InkMainnetMine](src/candidate/InkMainnetMine.sol) starts paused on Ink chain 57073. The proposed 100,000 GEM supply allocates 10,000 to the pool and 90,000 to mining. A fully awarded first round releases 1 GEM for winning miners and 0.2 GEM for Motherlode. Every 15,000 GEM released halves both amounts, for six budgets in total. See the [schedule and launch order](MAINNET-READINESS.md#mainnet-emissions).
+## Mainnet mechanics
 
-The [GEM/HKT fork test](test/HktRoute.t.sol) uses a separate single-signer owner. The buyback spends USDC through HKT for GEM. A separate 1% of losing deployments buys QUOTRON via the direct USDC/native ETH pool and Calamari for PrizeVault. Run `npm run test:hkt-fork` to rehearse both on a local Ink fork. The [operator guide](OPERATIONS.md#local-accounts) covers address setup and the [Debian monitor](ops/README.md) is read-only. The existing keeper and public app use test networks.
+The [mine](src/candidate/InkMainnetMine.sol) uses a fixed 90,000 GEM reserve. Another 10,000 GEM went into the initial HKT pair. A fully awarded first round releases 1 GEM for winning miners and 0.2 GEM for Motherlode. Every 15,000 GEM released halves both amounts across six tranches. The minimum per tile is 0.01 USDC. A 25-tile entry starts at 0.25 USDC.
 
-The candidate enforces [purchase thresholds](BUY-POLICY.md) on chain. GEM buybacks qualify at **50 USDC or 30 settled rounds**. QUOTRON purchases qualify at **5 USDC or 10 settled rounds**. Each asset counts from its first funded settlement and resets independently on a successful purchase. HKT budgets remain eligible immediately. Eligible purchases still require valid minimum outputs. Some historical fork tests lower the round limits to one to exercise small swaps.
+At launch, GEM buybacks qualify at 50 USDC or 30 funded settlement rounds and QUOTRON purchases at 5 USDC or 10 rounds. These limits are configurable. HKT budgets are immediately eligible. The Keeper compares current and older quotes from the same pools. Price moves or unavailable quotes can leave USDC pending. A pending budget is not a claimable token balance.
 
-The [Donate preview](DONATE-PREVIEW.md) models contributions to Motherlode in GEM or HKT and to PrizeVault in QUOTRON. Donations grant no Power or draw weight. The proposed flow approves only the intended amount for PrizeVault and calls the mine's `donate` method. See [asset limits and availability](MAINNET-READINESS.md#candidate-donations). Live Sepolia V5 has neither these donation controls nor the candidate purchase thresholds.
+Ordinary AutoMiner plans prepay 2–100 rounds. A player can top up an active plan or stop it and withdraw the unused budget. Settled USDC goes to the player's claim balance. Auto-reload is a separate development feature and is not part of this deployment.
 
-### Keeper deployment
+### Development and rehearsals
 
-The [Debian observer](ops/keeper/README.md) can run before issuance with just the public Ink endpoints and Quicknet. Run `npm ci`, `npm run test:js` and `npm run keeper:package` to verify a local build. The release has no signer or transaction submission transport. [Private Telegram alerts](INK-TELEGRAM.md) and [external net-output checks](INK-REFERENCE-SETUP.md) require separate operator setup. Validate them before opening mining.
+Use the [release record](MAINNET.md) for the deployed version. Older guides below describe test networks and prelaunch checks. The [Debian observer](ops/keeper/README.md) and [signing service](ops/keeper/production/README.md) are separate processes.
 
 ### Read-only launch tools
 
@@ -40,11 +40,11 @@ After `forge build`, run `npm run check:release` to combine the offline deployme
 | [Exercise local alerts](INK-ALERTS.md) | `node scripts/ink-alerts.mjs --demo` | Synthetic observations. No external delivery. |
 | [Preview production data](INK-PREVIEW.md) | `npm run preview:ink -- --serve` | Local read-only preview with no wallet connection. |
 
-Build with Foundry first. These checks never authorize a launch. The public app remains on Sepolia.
+Build with Foundry first. These checks never authorize a launch. Sepolia remains available for local rehearsals.
 
-## Play on Ink Sepolia
+## Legacy test environment on Ink Sepolia
 
-The public test site uses mock assets. V5 sets a simulated 1 USDC per GEM and enlarges the mock HKT and QUOTRON inventory. This is a fixture, not a market quote. For help setting up optional Privy sign-in, see [the Chinese integration guide](PRIVY.md). See [TEST-LAUNCH.md](TEST-LAUNCH.md) for deployments and [the original mine](https://inkmine.ink/?season=v1#mine) for V1 claims.
+The Sepolia build uses mock assets. V5 sets a simulated 1 USDC per GEM and enlarges the mock HKT and QUOTRON inventory. This is a fixture, not a market quote. For help setting up optional Privy sign-in, see [the Chinese integration guide](PRIVY.md). See [TEST-LAUNCH.md](TEST-LAUNCH.md) for deployments.
 
 See [the release rehearsal](MAINNET-READINESS.md) for the pinned Ink fork, unsigned Hookit preview, candidate swap adapter, production blockers and read-only checks. V5 uses the capped swap path with a simulated exchange on Ink Sepolia.
 
@@ -126,7 +126,7 @@ Subtract the opening counter value from the closing value to get rewards for the
 
 Buys run separately from settlement. If a buy cannot run, USDC stays in its pending bucket and anyone can call `executeBuys()` later. Each swap receives only its exact budget as allowance; the allowance is cleared afterwards. A self-call rolls back token movements on output or spend validation failure. Player refunds and staking balances are not swap budgets.
 
-Every output token needs a positive `setSwapBounds(token, minimumPerUsdc, validUntil)` quote from the keeper. Quotes expire within 30 minutes, and stale or absent quotes defer buys. The mine checks actual recipient balance changes. The bundled test keeper reads fixed rates **only for explicitly marked mock deployments**. The candidate adapter and [independent price client](INK-REFERENCE.md) still require live integration and approval.
+Every output token needs a positive `setSwapBounds(token, minimumPerUsdc, validUntil)` quote from the keeper. Quotes expire within 30 minutes, and stale or absent quotes defer buys. The mine checks actual recipient balance changes. The bundled test keeper reads fixed rates **only for explicitly marked mock deployments**. The production Keeper uses direct pool quotes with historical samples and a 120-second bound. An [independent price client](INK-REFERENCE.md) is optional.
 
 ## Read-only diagnostics
 
@@ -138,7 +138,7 @@ The network logo and avatar in the frontend come from the [official Ink brand ki
 
 ## Game token, motherlode, refining
 
-- V5 and the original rehearsal use **1,000,000 GEM**. The [production proposal](MAINNET-READINESS.md) uses 100,000 GEM with 10,000 for the opening pool, 90,000 for mining and a 4% hook tax on top of the platform fee. It is still under review. Fixed issuance mints once.
+- V5 and the original rehearsal use **1,000,000 GEM**. The [mainnet deployment](MAINNET.md) uses 100,000 GEM with 10,000 for the opening pool, 90,000 for mining and a 4% hook tax on top of the platform fee. Fixed issuance mints once.
 - Local and Sepolia V5 games use 900,000 test GEM as their reserve. Their schedule below is independent of the smaller mainnet proposal.
 - Rewards come from that reserved supply held by the mine. Owner and keeper cannot withdraw that pool.
 - Emission is clocked by cumulative GEM released from the reserve, not by calendar time. The first tranche releases **1.2 GEM per round**: **1 GEM** to winning-tile miners and an extra **0.2 GEM** into Motherlode.
@@ -176,8 +176,8 @@ The immutable verifier uses [Randamu bls-solidity](https://github.com/randa-mu/b
 ## Permissions
 
 - The standalone mine owner can set keeper and protocol fee recipient. Window length is fixed on creation. The Sepolia registry can retire an idle mine but cannot change its settings. Adapter replacement is proposed with `setSwapAdapter`, then activated after a two-day delay with `activateSwapAdapter`.
-- The mainnet candidate separates `setPaused` for new participation and `setPurchasesPaused` for swaps. Read [the incident guide](ops/incident-guide/README.md). The latter switch, a Keeper change, adapter activation and succession invalidate old bounds. A nomination on the opening controller requires acceptance on the mine within seven days. There is no override for a lost sole owner key.
-- Only the candidate mine owner can change purchase thresholds through `mine.opening().setPurchasePolicy`. Changes take effect immediately and preserve accrued rounds. Donation limits are fixed in [PrizeVault](src/PrizeVault.sol).
+- The mainnet contract separates `setPaused` for new participation and `setPurchasesPaused` for swaps. Read [the incident guide](ops/incident-guide/README.md). The latter switch, a Keeper change, adapter activation and succession invalidate old bounds. A nomination on the opening controller requires acceptance on the mine within seven days. There is no override for a lost sole owner key.
+- Only the mainnet mine owner can change purchase thresholds through `mine.opening().setPurchasePolicy`. Changes take effect immediately and preserve accrued rounds. Donation limits are fixed in [PrizeVault](src/PrizeVault.sol).
 - Protocol fee recipient can claim only the accrued protocol fees: 1% of winning-tile deploys plus 1% of losing-tile deploys.
 - Owner and keeper **cannot** withdraw miners' USDC, mined rewards, the reserved reward pool, staked GEM, or USDC from Stake or Burn. Only the mine can fund its BurnPool, and only through the losing-tile settlement path.
 
@@ -233,24 +233,12 @@ INKMINE_ENV=ink-sepolia npm run build:static
 
 The frontend is configurable through `frontend/config.json` or `window.INKMINE_CONFIG`. Local mode can use the Anvil miner. Ink Sepolia mode requires an injected wallet and does not embed a private key.
 
-## What still needs approval before a public test launch
-
-The package can be dry-run and statically built. These steps still need explicit approval:
-
-- Broadcast contracts to Ink Sepolia
-- Host the static frontend on a public test site
-- Publish the Origin draft repository
-- Any Ink mainnet deployment, GEM launch, or live USDC/HKT/QUOTRON/swap wiring
-- Keeper operations on a public testnet, which need a non-Anvil keeper key
-
-Contracts remain unaudited. See [test deployment instructions](TEST-LAUNCH.md).
-
 ## Settlement
 
 - USDC refunds, HKT, and protocol fees use pull claims.
 - Winning-tile GEM, motherlode, and HKT rewards are shared pro-rata. USDC refunds stay individual.
 - If the winning tile is empty, that round's miner GEM stays in the pool and the HKT USDC slice carries to the next round with winners.
-- V5 directs the final claimant’s fee to the protocol recipient. The UI displays the deployed fee rule separately from the proposed mainnet rule.
+- Mainnet charges 10% only on Unrefined GEM. Other unclaimed balances share the fee. When no eligible balance remains, the protocol recipient receives it.
 - Buybacks send purchased GEM to `0xdead`. The independent Burn allocation goes directly to BurnPool in USDC when settlement completes its fee calculation, even if a later buy is deferred.
 - A new entry epoch begins only after payment or a void.
 - Voided rounds refund USDC and do not change streaks.
@@ -260,7 +248,7 @@ Contracts remain unaudited. See [test deployment instructions](TEST-LAUNCH.md).
 
 ## Keeper operations and recovery
 
-For the mainnet candidate, the [restricted signing module](INK-SIGNER.md) covers six settlement, draw and AutoMiner calls. It requires a verified [local journal](KEEPER-JOURNAL.md), dual-node simulation, separate approval and an external signer. It cannot sign purchases, update swap bounds or broadcast. Production signing and [alert delivery](INK-ALERTS.md) remain unconfigured.
+See the [production Keeper guide](ops/keeper/production/README.md) for the signer, restricted methods, direct quotes and receipt recovery. Use the [local journal](KEEPER-JOURNAL.md) to reconcile uncertain submissions before any restart.
 
 ### Local and Sepolia V5
 

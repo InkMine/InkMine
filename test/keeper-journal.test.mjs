@@ -12,7 +12,7 @@ const baseline={chainId:57073,keeper,reviewed:true,nextNonce:7,block:90,hash:anc
 const time=1800000000;
 function fixture(t) {
   const base=mkdtempSync(join(tmpdir(),"inkmine-journal-"));
-  t.after(()=>rmSync(base,{recursive:true,force:true}));
+  t.after(()=>rmSync(base,{recursive:true,force:true,maxRetries:4,retryDelay:100}));
   const directory=join(base,"recovery");
   const cfg={nonce:7,pending:7,head:100,status:"0x1",anchor};
   const read=async(url,calls)=>calls.map(([method,p,tag])=>{

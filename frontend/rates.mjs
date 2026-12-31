@@ -78,7 +78,7 @@ export function renderApr(node, kind, result) {
   const observed = item?.points?.filter(point => Number.isFinite(point.apr)) ?? [];
   const chart = observed.length >= 2 && observed.some(point => point.apr > 0);
   const message = result == null ? "Loading…" : ({
-    empty:empty[kind], "no-quote":"No test quote", new:"Just launched",
+    empty:empty[kind], "no-quote":"No price available", new:"Just launched",
     unavailable:"History missing", ready:seconds < day ? "Since launch" : "Past 24h"
   }[item?.status] || "Unavailable");
   const content = element("div", "apr-content");
