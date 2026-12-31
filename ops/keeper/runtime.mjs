@@ -10,7 +10,7 @@ import {collectInkUpkeep,publicDeployment} from "../../scripts/ink-upkeep.mjs";
 import {checkInkReference} from "../../scripts/check-ink-reference.mjs";
 import {createInkReferenceClient,createInkPrelaunchProbe} from "../../scripts/ink-reference.mjs";
 import {evaluateInkAlerts} from "../../scripts/ink-alerts.mjs";
-import {isTelegramToken,isPrivateChatId,sendTelegramAlerts} from "../../scripts/ink-telegram.mjs";
+import {isTelegramToken,isPrivateChatId,verifyTelegramChat,sendTelegramAlerts} from "../../scripts/ink-telegram.mjs";
 
 const net=JSON.parse(readFileSync(new URL("../../config/networks.json",import.meta.url))).inkMainnet;
 const clock=()=>Math.floor(Date.now()/1000);
@@ -103,22 +103,34 @@ async function simulateProof(sample,read,fetchImpl) {
 }
 
 export async function inspect({config,previous=null,read=rpc,fetchImpl=globalThis.fetch,
-  now=clock,referenceDue=true,priorReference,send=sendTelegramAlerts}) {
+  now=clock,referenceDue=true,priorReference,priorTelegram,priorRoute,send=sendTelegramAlerts,
+  checkRoutes=checkInkReference}) {
   const {observer,reference,telegram}=config;
   const mode=observer?"observer":"prelaunch";
   const latest=Math.floor((now()-beaconTime(1)-9)/3)+1;
   const beacon=quicknet(latest,fetchImpl).then(()=>true,()=>false);
+  const telegramProbe=telegram && (referenceDue || !priorTelegram)
+    ? verifyTelegramChat({...telegram,fetchImpl}).then(result=>result.status,()=>"failed")
+    : Promise.resolve(telegram?priorTelegram:"disabled");
   let block=null, sample, simulatedAction, refOk=priorReference;
+  let route=observer?"on-demand":priorRoute;
   if (!observer) {
     try {
       const view=await openInkReadView({read,now});
       block=view.head.block;
     }catch{}
-    if (reference && referenceDue) {
-      const report=await checkInkReference({mode:"prelaunch",operator:reference,fetchImpl,read,now});
-      refOk=report.mode==="prelaunch" && report.status==="matched";
+    // Exercise exact-input on-chain paths even without an independent price feed.
+    // A direct quote never counts as an approved reference or a trade authorization.
+    if (referenceDue || !route) {
+      const report=block===null?null:await checkRoutes({
+        mode:reference?"prelaunch":"paths",operator:reference,fetchImpl,read,now
+      });
+      route=report && Array.isArray(report.orders) && report.orders.length===3 &&
+        report.orders.every(row=>/^[1-9][0-9]*$/.test(row.localOutRaw))?"ok":"unavailable";
+      if (reference) refOk=report?.mode==="prelaunch" && report.status==="matched";
     }
-    sample={mode,networkHealthy:block!==null,referenceHealthy:reference?refOk:undefined};
+    sample={mode,networkHealthy:block!==null,referenceHealthy:reference?refOk:undefined,
+      routeHealthy:route==="ok"};
   } else {
     try {
       const journal=await checkpoint(observer,read);
@@ -136,11 +148,12 @@ export async function inspect({config,previous=null,read=rpc,fetchImpl=globalThi
   }
   sample.quicknetHealthy=await beacon;
   const {active,events,state}=evaluateInkAlerts(sample,previous,{now:now()});
-  const delivery=await send(events,telegram);
+  const telegramCheck=await telegramProbe;
+  const delivery=telegramCheck==="failed"?{status:"failed"}:await send(events,telegram);
   const failed=delivery.status==="failed";
   const health={mode,status:!block || active.length || failed?"degraded":"ok",block,
     quicknet:sample.quicknetHealthy?"ok":"unavailable",telegram:Boolean(telegram),reference:Boolean(reference),
-    delivery:delivery.status,active,decision:sample.decision?.action??"prelaunch",
+    telegramCheck,routeCheck:route,delivery:delivery.status,active,decision:sample.decision?.action??"prelaunch",
     proofSimulation:simulatedAction??(sample.simulated===false?"failed":"none"),checkedAt:now(),
     readOnly:true,executable:false};
   return {health,checkpoint:failed?previous:state,refOk};
@@ -155,6 +168,7 @@ export async function service({dir="/var/lib/inkmine-keeper",credentials=process
   const stateFile="alerts-"+scope+".json";
   let previous=readJson(dir,stateFile,65536)??null;
   let last={mode,status:"degraded",block:null,quicknet:"pending",telegram:Boolean(config.telegram),
+    telegramCheck:config.telegram?"pending":"disabled",routeCheck:config.observer?"on-demand":"pending",
     reference:Boolean(config.reference),readOnly:true,executable:false};
   const publish=()=>atomic(dir,"health.json",{...last,pid:process.pid,updatedAt:now()});
   publish();
@@ -168,8 +182,10 @@ export async function service({dir="/var/lib/inkmine-keeper",credentials=process
       publish();
     },12000);
     try {
-      const r=await cycle({config,previous,now,referenceDue,priorReference});
-      if (referenceDue) nextReference=now()+300;
+      const r=await cycle({config,previous,now,referenceDue,priorReference,
+        priorTelegram:last.telegramCheck,priorRoute:last.routeCheck});
+      if (referenceDue) nextReference=now()+
+        (r.health.routeCheck==="unavailable" || r.health.telegramCheck==="failed" || r.refOk===false?60:300);
       priorReference=r.refOk;
       previous=r.checkpoint;
       atomic(dir,stateFile,previous);

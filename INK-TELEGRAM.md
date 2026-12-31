@@ -2,13 +2,26 @@
 
 [scripts/ink-telegram.mjs](scripts/ink-telegram.mjs) 是可选的单向通知模块，默认关闭。它不会读取环境文件、联系人、钱包或签名服务，也不会接收远程管理命令。Telegram 故障不能作为解锁签名、补发链上交易或判定回执成功的依据。
 
+## 先看安装状态
+
+先运行 `8-Keeper-Install.cmd` 完成只读服务安装。检查已有服务时可用 `9-Keeper-Status.cmd`。在本机查看 `Keeper-status.json` 的 `updatedAt` 和 `telegramCheck`。本机没有安装回执时，不能仅靠旧探针断言机器人在线。
+
+| 结果 | 含义与下一步 |
+| --- | --- |
+| `disabled` | 未加载凭据。初次设置时按下列步骤运行 10 号脚本。 |
+| `pending` | 服务刚启动，等待首次巡检后再运行 9 号脚本。 |
+| `verified` | 服务成功向 Telegram 核对了机器人身份及目标私聊，无需重新配对。 |
+| `failed` | 配置已加载，但身份或私聊核对失败。检查出站网络、令牌是否有效和目标私聊是否可用。 |
+
+验证调用 `getMe` 与 `getChat`，不会读取对话或发送测试通知。验证通过仍需单独验收告警送达。激活服务后，真实异常可能触发通知。
+
 ## 首次准备
 
 1. 在 Telegram 打开官方 [@BotFather](https://t.me/BotFather)，发送 `/newbot`，按提示选择名称和用户名。为 InkMine 单独建立机器人，勿与群组、客服机器人或其他程序共用。具体流程见 [Telegram 官方建 bot 教程](https://core.telegram.org/bots/tutorial#obtain-your-bot-token)。
 2. 只在本机的受保护配置界面输入 BotFather 发给你的 bot token。不要发到聊天、写入仓库、截图、贴到命令行参数或放进浏览器网址。若已泄露，在 BotFather 撤销旧 token，更新本机配置并重新核对接收人。[官方凭据说明](https://core.telegram.org/bots/tutorial#obtain-your-bot-token)
 3. 打开自己新建的机器人私聊，确认用户名。可先点一次 Start。在 Windows 双击已生成的 `10-Telegram.cmd`。脚本自动代入服务器、端口和已核对的部署包哈希。在本机提示处输入 bot token，无需手写凭据文件或转发 token。
 4. 把本机临时生成的整条 `/start` 加随机码命令发到**自己的机器人私聊**，不要发给 BotFather、群组或第三方。10 分钟内完成核对。机器人不会自动回复。不要把命令或配对结果发给其他人。
-5. 配对成功后由配置工具处理接收人 ID。无需提交 Telegram 登录验证码、手机号码或钱包私钥。配对函数不会发送消息。
+5. 配对成功后由配置工具处理接收人 ID。无需提交 Telegram 登录验证码、手机号码或钱包私钥。配对函数不会发送消息。配对后按提示输入 `Y`，等 OpenSSH 提示时输入 VPS 密码。只有服务成功加载配置并显示 `verified`，才算完成核验。
 
 如需核对 Windows 启动器，下面是它调用的命令格式。尖括号表示参数占位符，不要原样输入。使用启动器时无需重复运行。
 
@@ -16,7 +29,7 @@
 node ops/keeper/windows.mjs telegram <host> <port> <bundleHash>
 ```
 
-配对使用 [getMe](https://core.telegram.org/bots/api#getme)、[getWebhookInfo](https://core.telegram.org/bots/api#getwebhookinfo)、[getUpdates](https://core.telegram.org/bots/api#getupdates) 和 [getChat](https://core.telegram.org/bots/api#getchat)。仅接收本次私聊挑战，最多允许同一私聊在此之前发过一条裸 `/start`。多人、群聊、转发、编辑、旧挑战、其他消息、已有 webhook、计时异常或待处理记录数量不一致均拒绝。此限制由 InkMine 设定。
+配对使用 [getMe](https://core.telegram.org/bots/api#getme)、[getWebhookInfo](https://core.telegram.org/bots/api#getwebhookinfo)、[getUpdates](https://core.telegram.org/bots/api#getupdates) 和 [getChat](https://core.telegram.org/bots/api#getchat)。最后一条必须匹配本次尚未过期的私聊挑战。若上次安装失败，允许同一个用户在同一个私聊中保留先前格式正确的挑战和 `/start`。旧挑战不能授权新配对。多人、群聊、转发、编辑、其他消息、已有 webhook、计时异常、重复当前挑战、满 100 条或数量不符都会被拒绝。
 
 失败时检查本机时钟、是否用了专用机器人、是否已有其他服务在轮询，以及消息是否直接来自预期私聊。模块不会删除 webhook、清空队列或修改消息偏移量。若待处理记录混杂且无法核实来源，请使用新的专用机器人。Telegram 的 [更新获取规则](https://core.telegram.org/bots/api#getting-updates) 说明了轮询与 webhook 的关系及更新保存期限。
 

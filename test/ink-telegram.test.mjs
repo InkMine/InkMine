@@ -1,7 +1,7 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {evaluateInkAlerts,inkAlertLevels} from "../scripts/ink-alerts.mjs";
-import {createTelegramPairing,discoverTelegramChat,isPrivateChatId,isTelegramToken,sendTelegramAlerts}
+import {createTelegramPairing,discoverTelegramChat,isPrivateChatId,isTelegramToken,sendTelegramAlerts,verifyTelegramChat}
   from "../scripts/ink-telegram.mjs";
 
 // All requests are simulated. These identifiers are intentionally synthetic.
@@ -54,11 +54,12 @@ test("validation, opt in and empty batches never access the network",async()=>{
 
 test("one in-memory private challenge, with or without the Start button, no receipt or write",async()=>{
   for(const count of [1,2]){
+    const previous=createTelegramPairing();
     const pairing=createTelegramPairing();
     assert.ok(Object.isFrozen(pairing));
     assert.match(pairing.command,/^\/start [A-Za-z0-9_-]{24}$/);
     assert.equal(pairing.expiresAt-pairing.issuedAt,600);
-    assert.notEqual(pairing.code,createTelegramPairing().code);
+    assert.notEqual(pairing.code,previous.code);
     const challenge=update(pairing);
     const start={update_id:1,message:{...challenge.message,message_id:1,text:"/start"}};
     const {calls,fetchImpl}=mock(pairing,{
@@ -70,6 +71,104 @@ test("one in-memory private challenge, with or without the Start button, no rece
     assert.deepEqual(await discoverTelegramChat(options),{status:"failed"});
     assert.deepEqual(calls.map(x=>x.method),["getMe","getWebhookInfo","getUpdates","getChat"]);
     assert.deepEqual(calls[2].body,{limit:100,timeout:0});
+  }
+});
+
+test("a fresh challenge works after pairing succeeded but SSH install failed, without confirming any updates",async t=>{
+  let now=1800000000;
+  t.mock.method(Date,"now",()=>now*1000);
+  const old=createTelegramPairing();
+  const initial=mock(old);
+  assert.deepEqual(await discoverTelegramChat({...base,pairing:old,fetchImpl:initial.fetchImpl}),{status:"paired",chatId});
+  now+=900;
+  const pairing=createTelegramPairing();
+  const original=update(old);
+  const rows=[
+    {update_id:1,message:{...original.message,message_id:1,text:"/start"}},
+    original,
+    {update_id:3,message:{...update(pairing).message,message_id:3,text:"/start"}},
+    {update_id:4,message:{...update(pairing).message,message_id:4}}
+  ];
+  const {calls,fetchImpl}=mock(pairing,{
+    getWebhookInfo:()=>ok({url:"",pending_update_count:rows.length}),
+    getUpdates:()=>ok(rows)
+  });
+  const options={...base,pairing,fetchImpl};
+  assert.deepEqual(await discoverTelegramChat(options),{status:"paired",chatId});
+  assert.deepEqual(await discoverTelegramChat(options),{status:"failed"});
+  assert.deepEqual(calls.map(c=>c.method),["getMe","getWebhookInfo","getUpdates","getChat"]);
+  assert.deepEqual(calls[2].body,{limit:100,timeout:0});
+});
+
+test("superseded challenges, duplicate current codes, foreign messages and wrong order cannot pair",async t=>{
+  let now=1800000000;
+  t.mock.method(Date,"now",()=>now*1000);
+  const old=createTelegramPairing();
+  now+=10;
+  const pairing=createTelegramPairing();
+  const stale=mock(old);
+  assert.deepEqual(await discoverTelegramChat({...base,pairing:old,fetchImpl:stale.fetchImpl}),{status:"failed"});
+  assert.equal(stale.calls.length,0);
+  now+=2;
+  const earlier={update_id:1,message:{...update(old).message,message_id:1}};
+  const last=update(pairing);
+  const other=fields=>({...earlier,message:{...earlier.message,...fields}});
+  for(const rows of [
+    [earlier],[earlier,other({text:"/start"})],
+    [other({text:"unrelated"}),last],[other({text:"/start malformed"}),last],
+    [other({date:now-1}),last],[other({date:last.message.date,text:pairing.command}),last],
+    [other({chat:{...chat,id:uid+1},from:{id:uid+1,is_bot:false}}),last],
+    [other({forward_origin:{}}),last],[other({chat:{...chat,type:"group"}}),last],
+    [last,earlier],[earlier,{...last,update_id:1}],
+    [last,{update_id:3,message:{...last.message,text:"/start"}}]
+  ]){
+    const {calls,fetchImpl}=mock(pairing,{
+      getWebhookInfo:()=>ok({url:"",pending_update_count:rows.length}),
+      getUpdates:()=>ok(rows)
+    });
+    assert.deepEqual(await discoverTelegramChat({...base,pairing,fetchImpl}),{status:"failed"});
+    assert.deepEqual(calls.map(c=>c.method),["getMe","getWebhookInfo","getUpdates"]);
+    assert.deepEqual(calls.at(-1).body,{limit:100,timeout:0});
+  }
+});
+
+test("a verification still in flight cannot complete if replaced or expired",async t=>{
+  let now=1800000000;
+  t.mock.method(Date,"now",()=>now*1000);
+  for(const during of [()=>createTelegramPairing(),()=>{now+=600;}]){
+    const pairing=createTelegramPairing();
+    const {fetchImpl}=mock(pairing,{getChat:()=>{during();return ok(chat);}});
+    assert.deepEqual(await discoverTelegramChat({...base,pairing,fetchImpl}),{status:"failed"});
+  }
+});
+
+test("concurrent checks of the current challenge succeed at most once",async()=>{
+  const pairing=createTelegramPairing();
+  const {fetchImpl,calls}=mock(pairing);
+  const verify=()=>discoverTelegramChat({...base,pairing,fetchImpl});
+  const results=await Promise.all([verify(),verify()]);
+  assert.deepEqual(results.map(r=>r.status).sort(),["failed","paired"]);
+  assert.ok(calls.every(c=>["getMe","getChat","getUpdates","getWebhookInfo"].includes(c.method)));
+  assert.ok(calls.filter(c=>c.method==="getUpdates").every(c=>!Object.hasOwn(c.body,"offset")));
+});
+
+test("configured private chat verification reads only bot and chat metadata and returns status only",async()=>{
+  const {calls,fetchImpl}=mock();
+  assert.deepEqual(await verifyTelegramChat({token,chatId,fetchImpl}),{status:"disabled"});
+  for(const invalid of [{token:"bad"},{chatId:"-123"},{chatId:String(bot)},{chatId:"@name"}]){
+    assert.deepEqual(await verifyTelegramChat({...base,...invalid,fetchImpl}),{status:"failed"});
+  }
+  assert.equal(calls.length,0);
+  assert.deepEqual(await verifyTelegramChat({...base,fetchImpl}),{status:"verified"});
+  assert.deepEqual(calls.map(c=>[c.method,c.body]),[["getMe",{}],["getChat",{chat_id:uid}]]);
+  for(const override of [
+    {getMe:()=>ok({...me,is_bot:false})},{getMe:()=>ok({...me,id:bot+1})},
+    {getChat:()=>ok({...chat,type:"group"})},{getChat:()=>ok({...chat,id:uid+1})},
+    {getChat:()=>{throw Error(token+chatId);}}
+  ]){
+    const client=mock(null,override);
+    assert.deepEqual(await verifyTelegramChat({...base,fetchImpl:client.fetchImpl}),{status:"failed"});
+    assert.deepEqual(client.calls.map(c=>c.method),override.getMe?["getMe"]:["getMe","getChat"]);
   }
 });
 

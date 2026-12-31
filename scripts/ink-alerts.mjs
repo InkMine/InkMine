@@ -82,6 +82,7 @@ export function evaluateInkAlerts(sample={},previousState=null,{
   // Network readiness before the mine exists has no account nonce, queues or prices.
   if (sample?.mode==="prelaunch" && sample?.observations===undefined) {
     flag("rpc",sample.networkHealthy!==true);
+    if (typeof sample.routeHealthy==="boolean") flag("quoteSource",!sample.routeHealthy);
     return finish();
   }
   const nodes=sample?.observations;

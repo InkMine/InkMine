@@ -2,6 +2,18 @@
 
 **主网状态仍为 BLOCKED。** 当前代码能校验按笔签名的报价，尚未验收供应方、签名公钥或 GEM 真实市场。自检不连接钱包，不生成交易，也不代表批准上线。
 
+## 直接查看 Ink 主网兑换报价
+
+运行 `npm run check:uniswap`，无需交易 API 密钥。脚本读取两个节点的共同区块，校验 [Uniswap v4 官方部署](https://developers.uniswap.org/docs/protocols/v4/deployments) 中的管理器和 StateView，按指定交易量调用链上 Quoter，输出各段的池 ID、费率、Hook 和模拟结果。默认分别用 0.24、0.12 和 5 USDC 检查三笔路径。它们是测试样本，不能直接用作生产交易限额。
+
+| 用途 | 兑换路径 |
+|---|---|
+| 矿工、Motherlode | USDC → HKT，Uniswap v4 |
+| QUOTRON | USDC → 原生 ETH，Uniswap v4。原生 ETH → QUOTRON，Calamari |
+| GEM 回购 | USDC → HKT → GEM，待 Hookit 市场绑定核实后通过 Uniswap v4 报价 |
+
+使用 `npm run check:uniswap -- --deployment public.json` 可核对已部署的真实预算。GEM 尚未发行时返回 `skipped`。发行后可根据公开发行交易核对 GEM 合约、`launchId` 和 `poolId`，再从工厂读取并验证池参数及方向。报价不代表多笔串行执行的实际净到账。双节点读取同一池只验证一致性，仍须为自动购买独立核价。
+
 ## 需要准备什么
 
 | 交付项 | 验收方法 |

@@ -32,7 +32,10 @@ try {
   console.log(JSON.stringify({mode:h.mode,status:h.status,pid:h.pid,updatedAt:h.updatedAt,
     readOnly:true,executable:false,block:Number.isSafeInteger(h.block) && h.block>0?h.block:null,
     quicknet:["ok","unavailable","pending"].includes(h.quicknet)?h.quicknet:"pending",
-    telegram:h.telegram===true,reference:h.reference===true}))
+    telegram:h.telegram===true,reference:h.reference===true,
+    telegramCheck:h.telegram!==true?"disabled":
+      ["verified","failed"].includes(h.telegramCheck)?h.telegramCheck:"pending",
+    routeCheck:["ok","unavailable","on-demand"].includes(h.routeCheck)?h.routeCheck:"pending"}))
 } catch {
   process.exit(1)
 }

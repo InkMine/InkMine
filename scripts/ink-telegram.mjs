@@ -46,12 +46,30 @@ async function confirmChat(token,id,fetchImpl) {
   requireValid(privateChat(chat,id));
 }
 
-const issued=new WeakSet();
+async function confirmBot(token,fetchImpl) {
+  const me=await api(token,fetchImpl,"getMe");
+  requireValid(me?.is_bot===true && me.id===botId(token));
+}
+
+// Only inspect the already configured bot and private chat, never the updates queue.
+export async function verifyTelegramChat(options={}) {
+  try{
+    if(options?.enabled!==true)return {status:"disabled"};
+    const {token,chatId,fetchImpl=globalThis.fetch}=options;
+    requireValid(isTelegramToken(token) && isPrivateChatId(chatId) && Number(chatId)!==botId(token));
+    await confirmBot(token,fetchImpl);
+    await confirmChat(token,Number(chatId),fetchImpl);
+    return {status:"verified"};
+  }catch{return {status:"failed"};}
+}
+
+let issued=new WeakSet();
 export function createTelegramPairing() {
   const code=randomBytes(18).toString("base64url");
   const issuedAt=clock();
   const pairing=Object.freeze({code,command:"/start "+code,issuedAt,expiresAt:issuedAt+600});
-  issued.add(pairing);
+  // Reissuing always invalidates the old challenge, including in-flight checks.
+  issued=new WeakSet([pairing]);
   return pairing;
 }
 
@@ -62,13 +80,13 @@ export async function discoverTelegramChat(options={}) {
     if(options?.enabled!==true)return {status:"disabled"};
     const {token,pairing,fetchImpl=globalThis.fetch}=options;
     requireValid(isTelegramToken(token) && issued.has(pairing) && clock()>=pairing.issuedAt && clock()<pairing.expiresAt);
-    const me=await api(token,fetchImpl,"getMe");
-    requireValid(me?.is_bot===true && me.id===botId(token));
+    await confirmBot(token,fetchImpl);
     const info=await api(token,fetchImpl,"getWebhookInfo");
-    requireValid(info?.url==="" && [1,2].includes(info.pending_update_count));
+    // Reject a full page. Reading later pages would require advancing the offset.
+    requireValid(info?.url==="" && validId(info.pending_update_count) && info.pending_update_count<100);
     const updates=await api(token,fetchImpl,"getUpdates",{limit:100,timeout:0});
     requireValid(Array.isArray(updates) && updates.length===info.pending_update_count);
-    let id=null,prior=-1;
+    let id=null,prior=-1,lastDate=0;
     for(const [i,update] of updates.entries()){
       requireValid(Number.isSafeInteger(update.update_id) && update.update_id>prior &&
         Object.keys(update).every(key=>key==="update_id" || key==="message"));
@@ -78,13 +96,20 @@ export async function discoverTelegramChat(options={}) {
       requireValid(!["forward_origin","forward_from","forward_date","is_automatic_forward","via_bot",
         "sender_chat","sender_business_bot","business_connection_id","edit_date"].some(key=>Object.hasOwn(msg,key)));
       id??=msg.chat.id;
-      requireValid(msg.chat.id===id && validId(msg.date) && msg.date<=clock());
-      // Telegram's Start button can precede the local one-time challenge.
-      if(i===0 && updates.length===2)requireValid(msg.text==="/start");
-      else requireValid(msg.text===pairing.command && msg.date>=pairing.issuedAt);
+      requireValid(msg.chat.id===id && validId(msg.date) && msg.date>=lastDate && msg.date<=clock());
+      lastDate=msg.date;
+      if(i===updates.length-1){
+        requireValid(msg.text===pairing.command && msg.date>=pairing.issuedAt && msg.date<pairing.expiresAt);
+      }else{
+        // An SSH install can fail after pairing. Only prior same-user Start
+        // commands may remain in this read-only queue. They never authorize a new pairing.
+        requireValid(msg.text==="/start" || (typeof msg.text==="string" &&
+          /^\/start [A-Za-z0-9_-]{24}$/.test(msg.text) &&
+          msg.text!==pairing.command && msg.date<=pairing.issuedAt));
+      }
     }
     await confirmChat(token,id,fetchImpl);
-    requireValid(clock()<pairing.expiresAt && issued.delete(pairing));
+    requireValid(clock()>=lastDate && clock()<pairing.expiresAt && issued.delete(pairing));
     return {status:"paired",chatId:String(id)};
   }catch{return {status:"failed"};}
 }
