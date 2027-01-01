@@ -1162,7 +1162,7 @@ function render() {
   set(
     "deploy",
     pending ? "Please wait\u2026" : logged ? !s.canDeploy || alreadyRan ? "Waiting for next round" : belowMinimum ? "Minimum 0.01 USDC per tile" : insufficient ? "Insufficient USDC" : autoMode ? "Start AutoMiner" : "Deploy USDC" : "Connect wallet"
-  ), $("deploy").disabled = pending || logged && (!s.canDeploy || !total || !periods || alreadyRan || insufficient || belowMinimum), $("claim").disabled = pending || !logged || s.processing || ![s.usdcClaim, s.gemQuote?.gross, s.hktClaim].some((n) => Number(n) > 0), s?.paused && (set("deploy", "Mining paused"), $("deploy").disabled = !0, $("enterDraw").disabled = !0, set("enterDraw", "Draw entries paused")), set("stakeBtn", s?.paused ? "Paused" : logged ? "Stake" : "Connect wallet"), $("stakeBtn").disabled = pending || !!s?.paused || !!s?.archive, s?.archive && (set("deploy", "Archived \xB7 Claims only"), $("deploy").disabled = !0, $("enterDraw").disabled = !0, set("enterDraw", "Archived")), s?.account && clock2 && clock2.end <= performance.now() && ($("deploy").disabled = !0), $("unstakeAll").disabled = $("unstakeBtn").disabled = pending || !logged || !s.stakedRaw, paintStake(), paintDraw();
+  ), $("deploy").disabled = pending || logged && (!s.canDeploy || !total || !periods || alreadyRan || insufficient || belowMinimum), paintClaim(s, logged, pending), s?.paused && (set("deploy", "Mining paused"), $("deploy").disabled = !0, $("enterDraw").disabled = !0, set("enterDraw", "Draw entries paused")), set("stakeBtn", s?.paused ? "Paused" : logged ? "Stake" : "Connect wallet"), $("stakeBtn").disabled = pending || !!s?.paused || !!s?.archive, s?.archive && (set("deploy", "Archived \xB7 Claims only"), $("deploy").disabled = !0, $("enterDraw").disabled = !0, set("enterDraw", "Archived")), s?.account && clock2 && clock2.end <= performance.now() && ($("deploy").disabled = !0), $("unstakeAll").disabled = $("unstakeBtn").disabled = pending || !logged || !s.stakedRaw, paintStake(), paintDraw();
 }
 var connecting = !1, publicRPC, stale = !1, lastGood = 0, failures = 0, clock2, boundary = "", readRPC = (d) => {
   if (!publicRPC) {
@@ -1621,20 +1621,74 @@ async function deploy() {
     busy = !1, render(), await refreshChain().catch(markFailure);
   }
 }
-async function claimAll() {
+let claimKind = "all";
+const CLAIM_ORDER = ["usdc", "gem", "hkt"];
+const CLAIM_METHOD = {usdc: "claimUsdc", gem: "claimTokens", hkt: "claimHkt"};
+const CLAIM_NAME = {usdc: "USDC", gem: "GEM", hkt: "HKT"};
+function claimKinds(kind = "all") {
+  if (kind === "all") return CLAIM_ORDER.slice();
+  if (CLAIM_METHOD[kind]) return [kind];
+  throw Error("Unknown reward");
+}
+function claimMethods(kind, amounts) {
+  return claimKinds(kind)
+    .filter((name) => (amounts?.[name] ?? 0n) > 0n)
+    .map((name) => CLAIM_METHOD[name]);
+}
+function claimButtonLabel(kind = "all") {
+  if (kind === "all") return "Claim rewards";
+  if (CLAIM_NAME[kind]) return "Claim " + CLAIM_NAME[kind];
+  throw Error("Unknown reward");
+}
+function claimHasBalance(kind, s) {
+  if (!s) return false;
+  if (kind === "usdc") return Number(s.usdcClaim) > 0;
+  if (kind === "hkt") return Number(s.hktClaim) > 0;
+  if (kind === "gem") return Number(s.gemQuote?.gross) > 0;
+  return ["usdc", "gem", "hkt"].some((name) => claimHasBalance(name, s));
+}
+function claimReady(kind, s, logged, pending) {
+  if (pending || !logged || !s) return false;
+  if ((kind === "all" || kind === "gem") && s.processing) return false;
+  return claimHasBalance(kind, s);
+}
+function paintClaim(s, logged, pending) {
+  for (const button of document.querySelectorAll("#claimKind [data-claim]")) {
+    button.setAttribute("aria-pressed", String(button.dataset.claim === claimKind));
+    button.disabled = pending;
+  }
+  set("claim", pending ? "Please wait…" : claimButtonLabel(claimKind));
+  $("claim").disabled = !claimReady(claimKind, s, logged, pending);
+}
+async function claimRewards() {
   if (!chain) return toast("Connect a wallet first");
-  busy = !0, render();
+  const kind = claimKind;
+  busy = true;
+  render();
   try {
-    let account = chain.account, [usdcAmt, gem, hkt] = await Promise.all([
-      chain.mine.usdcClaimable(account),
-      chain.mine.unrefinedOf(account),
-      chain.mine.hktClaimable(account)
-    ]), claimed = 0;
-    usdcAmt > 0n && (await (await chain.mine.claimUsdc()).wait(), claimed += 1), gem > 0n && (await (await chain.mine.claimTokens()).wait(), claimed += 1), hkt > 0n && (await (await chain.mine.claimHkt()).wait(), claimed += 1), toast(claimed ? "Claimed" : "Nothing to claim");
+    const account = chain.account;
+    const reads = {
+      usdc: () => chain.mine.usdcClaimable(account),
+      gem: () => chain.mine.unrefinedOf(account),
+      hkt: () => chain.mine.hktClaimable(account),
+    };
+    const amounts = {usdc: 0n, gem: 0n, hkt: 0n};
+    await Promise.all(claimKinds(kind).map(async (name) => {
+      amounts[name] = await reads[name]();
+    }));
+    const methods = claimMethods(kind, amounts);
+    let claimed = 0;
+    for (const method of methods) {
+      await (await chain.mine[method]()).wait();
+      claimed += 1;
+    }
+    toast(claimed ? (kind === "all" ? "Claimed" : claimButtonLabel(kind).replace("Claim ", "") + " claimed") : "Nothing to claim");
   } catch (err) {
     toast(err.shortMessage || err.message);
   } finally {
-    busy = !1, render(), await refreshChain().catch(markFailure);
+    busy = false;
+    render();
+    await refreshChain().catch(markFailure);
   }
 }
 $("plus").onclick = () => {
@@ -1765,7 +1819,12 @@ for (let b of document.querySelectorAll("[data-amount]"))
     amtInput.value = b.dataset.amount, render();
   };
 $("deploy").onclick = () => state?.account ? autoMode ? reviewAuto() : deploy() : connect();
-$("claim").onclick = claimAll;
+$("claim").onclick = claimRewards;
+for (const button of document.querySelectorAll("#claimKind [data-claim]"))
+  button.onclick = () => {
+    claimKind = button.dataset.claim;
+    render();
+  };
 $("stakeBtn").onclick = () => state?.account ? stakeGem() : connect();
 $("unstakeBtn").onclick = unstakeGem;
 $("claimYield").onclick = claimYield;

@@ -6,7 +6,7 @@
     <meta name="color-scheme" content="dark" />
     <title>Mine · InkMine</title>
     <link rel="preload" href="./vendor/ethers.umd.min.js" as="script" />
-    <link rel="modulepreload" href="./ink-003bc25872ee18ab.js" />
+    <link rel="modulepreload" href="./ink-54b94b0f78dc93e8.js" />
     <link rel="icon" href="./assets/favicon.png" />
     <link rel="preload" href="./assets/spacegrotesk.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="preload" href="./assets/ibmplexmono.woff2" as="font" type="font/woff2" crossorigin />
@@ -14,7 +14,7 @@
     <link rel="stylesheet" href="./rates.css?v=7" />
     <link rel="stylesheet" href="./stake.css?v=7" />
     <link rel="stylesheet" href="./explore.css?v=7" />
-    <link rel="stylesheet" href="./v5.css?v=9" />
+    <link rel="stylesheet" href="./v5.css?v=10" />
   <style>#purchaseNote{margin:0 0 16px;padding:12px 16px;border:1px solid #6f522f;border-radius:14px;background:#2b2118;color:#f3dab9;font-size:14px;line-height:1.55}#purchaseNote b{display:inline-block;margin-right:8px;color:#ffc574}#purchaseNote a{color:#ffe4bf;text-decoration:underline;white-space:nowrap}</style></head>
   <body>
     <svg class="sprites" aria-hidden="true" width="0" height="0">
@@ -266,6 +266,12 @@
                 <div class="row gemNet"><span>GEM you receive</span><b id="gemClaimNet">—</b></div>
               </div>
               <div id="refineApr" class="apr-chart" hidden></div>
+              <div id="claimKind" class="claimKind" role="group" aria-label="Reward to claim">
+                <button type="button" data-claim="all" aria-pressed="true">All</button>
+                <button type="button" data-claim="usdc" aria-pressed="false">USDC</button>
+                <button type="button" data-claim="gem" aria-pressed="false">GEM</button>
+                <button type="button" data-claim="hkt" aria-pressed="false">HKT</button>
+              </div>
               <button id="claim" aria-describedby="gemClaimNote" disabled>Claim rewards</button>
               <small class="gemTerms"><span id="gemClaimNote">Only Unrefined GEM pays a 10% fee.</span>
                 <a href="#about/refining">Fee rules ↗</a></small>
@@ -457,7 +463,7 @@
 <article id="help-refining">
               <h2>04 &nbsp; Claims &amp; refining</h2>
               <p><b>Unrefined GEM</b> comes from mining and Motherlode payouts. <b>Refined GEM</b> is your share of fees paid by other miners when they claim. Both balances keep earning a share of fees until you claim.</p>
-              <p>Use <b>Claim rewards</b> once to collect all available rewards. Your wallet may ask for separate confirmations for USDC, GEM and HKT. Only GEM has a refining fee. You can stake or burn GEM after it reaches your wallet.</p>
+              <p>On Rewards, choose <b>All</b>, <b>USDC</b>, <b>GEM</b> or <b>HKT</b>, then claim. <b>All</b> collects every available reward. A single choice claims only that token and leaves the others pending. Your wallet may ask for a confirmation for each claimed token. Only GEM has a refining fee. You can stake or burn GEM after it reaches your wallet.</p>
               <div class="example">
                 <b>Example · 10 unrefined + 2 refined GEM</b>
                 <p>The 10% fee applies only to Unrefined GEM. You pay 1 GEM and receive 9 unrefined plus all 2 refined, for 11 GEM in your wallet.</p></div><p>Other pending GEM holders share the fee in proportion to their shares. If none remain, the fee goes to the protocol fee recipient.</p>
@@ -570,6 +576,6 @@
     </dialog>
     <p id="toast" role="status" hidden></p>
     <script src="./vendor/ethers.umd.min.js"></script>
-    <script type="module" src="./ink-003bc25872ee18ab.js"></script>
+    <script type="module" src="./ink-54b94b0f78dc93e8.js"></script>
   </body>
 </html>
