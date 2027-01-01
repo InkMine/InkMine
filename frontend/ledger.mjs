@@ -24,7 +24,38 @@ export function rewardQuote(gem, hkt, gemRate, hktRate) {
 export function phase(clock, now) {
   const left = clock.processing ? 0 : Math.max(0, clock.end - now);
   return {left, seconds:Math.ceil(left/1000), status:clock.processing ? "Settling" :
-    left > 0 ? "Open" : clock.active ? "Quicknet" : "Confirming"};
+    left > 0 ? "Open" : "Confirming"};
+}
+
+// A local countdown reaching zero does not prove that a funded round closed.
+// Only use facts from the same on-chain snapshot for settlement actions.
+export function roundSettlement(s, due) {
+  if (!s?.active || s.archive || s.stale) return null;
+  const button = name => s.account ? name : "Connect to settle";
+  if (s.processing) return {
+    status: s.refunding ? "Refunding" : "Settling",
+    label: s.refunding ? "Refunds in progress" : "Settlement in progress",
+    guide: s.refunding ? "Finish refunds, then claim rewards." : "Process the next batch.",
+    button: button("Continue settlement")
+  };
+  if (!s.awaiting || !s.mineBeacon || !Number.isSafeInteger(due) ||
+      !Number.isSafeInteger(s.now) || !Number.isSafeInteger(s.timeout) || s.timeout < 0) return null;
+  if (s.now < due) return {
+    status: "Quicknet", label: "Quicknet due in " + (due - s.now) + "s",
+    guide: "Entries closed · Waiting for beacon #" + s.mineBeacon
+  };
+  // The final second is inclusive in _verify. No proof has been verified yet.
+  const left = due + s.timeout - s.now;
+  if (left >= 0) return {
+    status: "Proof due", label: "Awaiting proof submission",
+    guide: left ? "Anyone can submit the proof · " + left + "s left" : "Proof window closing",
+    button: button("Submit Quicknet proof #" + s.mineBeacon)
+  };
+  return {
+    status: "Refund due", label: "Proof expired · Refund available",
+    guide: "Void the round, then use Claim rewards.",
+    button: button("Void & refund round")
+  };
 }
 
 export function earnings(row, settled, swap) {

@@ -31,21 +31,30 @@ export function withReloadClient(source){
   }
   insert("function render() {",`import {connectReload} from "./reload/bridge.mjs";
 let reloadController;
-const reloadHost=document.createElement("section");
+const reloadHost=document.createElement("section"), prepaidControls=document.createElement("div");
+reloadHost.className="ir-slot";
 reloadHost.hidden=true;
-document.querySelector(".mine-layout > aside").append(reloadHost);
+$("autoSetup").before(reloadHost,prepaidControls);
+prepaidControls.append($("autoSetup"),$("total").closest(".total"),$("deploy"));
+function selectReload(active){
+  prepaidControls.hidden=autoMode&&active;
+  $("amtMax").hidden=prepaidControls.hidden;
+}
 function detachReload(){
   reloadController?.destroy();
   reloadController=null;
   reloadHost.hidden=true;
+  selectReload(false);
 }
 function attachReload(session,provider){
   const version=connectionVersion;
   const current=()=>chain===session&&connectionVersion===version;
   reloadController=connectReload(reloadHost,{
     E,account:session.account,injected:provider,isCurrent:current,
-    rpc:{send:(method,args)=>readRPC(session.deployment).send(method,args)},
+    rpc:{send:(method,args)=>publicRead(session.deployment,rpc=>rpc.send(method,args))},
+    selectReload,
     board:()=>({tiles:[...selected],perTile:perTile(),busy:busy||connecting,
+      autoMode,prepaid:!!state?.plan?.remaining,
       stale:stale||!state||state.account!==session.account}),
     acquire(){
       if(busy||connecting||stale||!current())throw Error("Wallet unavailable");
@@ -59,8 +68,10 @@ function attachReload(session,provider){
     },notice:toast
   });
 }
-function render() {
+function render() {`);
+  insert("  const periods = renderPlan(s,total,pending);",`  const periods = renderPlan(s,total,pending);
   reloadController?.sync();`);
+  insert('$("deploy").onclick = () => (state?.account ?', '$("deploy").onclick = () => !prepaidControls.hidden && (state?.account ?');
   insert("function resetSession() {","function resetSession() {\n  detachReload();");
   insert("  let pendingEmail;","  let pendingEmail, reloadProvider;");
   insert("      chain=next;","      detachReload();\n      chain=next;\n      reloadProvider=choice.provider;");

@@ -78,7 +78,7 @@ export function connectReload(host,options={}) {
   const wallet=E.getAddress(account);
   const request=injected.request.bind(injected);
   let destroyed=false,last=null,held=false,pending=null,reading=null,sequence=0,failed=false;
-  const card=mountReload(host,{submit});
+  const card=mountReload(host,{submit,selectReload:options.selectReload});
   const events=["accountsChanged","chainChanged","disconnect"];
   for (const event of events) injected.on?.(event,destroy);
   function destroy() {
@@ -96,6 +96,7 @@ export function connectReload(host,options={}) {
   function visible(snapshot) {
     const b=board();
     return Object.freeze({...snapshot,tiles:Object.freeze(Array.from(b.tiles)),perTile:b.perTile,
+      autoMode:b.autoMode,prepaid:b.prepaid===true,
       busy:!held && Boolean(b.busy || pending),stale:failed || b.stale!==false});
   }
   function sync() {
@@ -136,7 +137,11 @@ export function connectReload(host,options={}) {
         return true;
       } catch {
         if (version===sequence && !destroyed) {
-          failed=true;last=null;card.update(null);
+          // Keep an interrupted deposit visibly disabled, never silently
+          // replace it with the prepaid plan's wallet button on RPC failure.
+          failed=true;
+          if (last && !pending) sync();
+          else {last=null;card.update(null);}
         }
         return false;
       } finally {

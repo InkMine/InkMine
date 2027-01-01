@@ -34,7 +34,7 @@ export function createReloadTick(spec){
     preferPurchase=false;
     return {...base,...await purchases(context)};
    }
-   const {kind,warning,...outcome}=await reload({...context,initial});
+   const {kind,warning,...outcome}=await reload({...context,initial,reloadAllowed:options.reloadAllowed});
    if(kind==="handled"){
     preferPurchase=true;
     return {...base,...outcome};

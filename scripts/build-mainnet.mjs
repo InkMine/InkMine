@@ -148,7 +148,7 @@ export function mainnetHtml(script) {
     .replaceAll("./app.js?v=10","./"+script);
   check(!/Sepolia|\btest\b|faucet|resetSeason|resetDialog|\.\/app\.js|V5 charges|900,000/i.test(html),"Legacy site controls or copy still present");
   if(reloadRelease)html=html.replace("</head>","<style>"+read("reload/reload.css")+"</style></head>")
-    .replace("<h3>AutoMiner</h3>","<h3>AutoMiner</h3><p>Auto-reload uses a separate miner. Its Power, streak and rewards are separate. You choose the tiles, amount per tile and round limit. Only a manual deposit can debit your wallet. Each later entry spends the miner’s balance and settled refunds. The miner skips entries it cannot fully fund. Stop to withdraw unused USDC and collect later refunds after settlement.</p>");
+    .replace("<h3>AutoMiner</h3>","<h3>AutoMiner</h3><p><b>Auto-reload</b> creates a separate miner with its own Power, streak and rewards. Choose your tiles, USDC per tile and a limit of 1–1,000 entries. The first entry runs immediately. Later entries reuse this miner’s settled USDC and balance. Only manual deposits can debit your wallet. A prepaid plan continues separately until stopped.</p><p>If funds fall short, the miner skips that window. Top up to continue. Pause keeps the plan. Stop returns available USDC and cancels future entries. Use Withdraw for refunds credited later. You can run a due entry yourself if the Keeper misses it.</p>");
   return html;
 }
 

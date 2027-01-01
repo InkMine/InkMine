@@ -3,7 +3,7 @@
 import {isAbsolute} from "node:path";
 import {isDeepStrictEqual} from "node:util";
 import {id,isHexString} from "ethers";
-import {createInkSigner} from "./ink-signer.mjs";
+import {createInkSigner,KeeperFeeError} from "./ink-signer.mjs";
 import {reconcileKeeperJournal} from "./keeper-journal.mjs";
 import {openInkReadView} from "./ink-quotes.mjs";
 
@@ -112,7 +112,10 @@ export function createInkExecution(policy,{
       ensure(result===txHash);
       // Only subsequent dual-node reconciliation may advance this nonce.
       return Object.freeze({status:"pending",txHash});
-    } catch {
+    } catch (error) {
+      // Only failures before reservation are retryable as fee holds.
+      if (error instanceof KeeperFeeError &&
+          ["SIMULATION_REJECTED","RECHECK_REJECTED","SIGNING_UNCERTAIN"].includes(reason)) return hold(error.message);
       // Never forward provider errors, adapter returns, signatures or raw bytes.
       return hold(reason);
     } finally {busy=false;}

@@ -1,15 +1,54 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { phase, quotron, rewardQuote, hktPrice, earnings, enrichRows } from "../frontend/ledger.mjs";
+import { phase, roundSettlement, quotron, rewardQuote, hktPrice, earnings, enrichRows } from "../frontend/ledger.mjs";
 
 test("deadline holds until the chain advances the window", () => {
   const clock = { end: 60000, active: true };
   assert.equal(phase(clock, 0).seconds, 60);
   assert.equal(phase(clock, 59999).seconds, 1);
-  assert.deepEqual(phase(clock, 90000), {left:0, seconds:0, status:"Quicknet"});
+  assert.deepEqual(phase(clock, 90000), {left:0, seconds:0, status:"Confirming"});
   assert.equal(phase({...clock, active:false}, 90000).status, "Confirming");
   assert.equal(phase({...clock, processing:true}, 45000).status, "Settling");
   assert.equal(phase({...clock, end:150000}, 90000).seconds, 60);
+});
+
+const closed = {active:true, awaiting:true, mineBeacon:77n, now:1000, timeout:256, account:"miner"};
+test("idle, open, archived or stale windows offer no settlement actions", () => {
+  assert.equal(roundSettlement(null, 1000), null);
+  for (const state of [{active:false}, {awaiting:false}, {mineBeacon:0n}, {archive:true}, {stale:true}, {now:NaN}]) {
+    assert.equal(roundSettlement({...closed,...state}, 1000), null);
+  }
+});
+
+test("the proof action starts at the beacon timestamp and includes the deadline", () => {
+  const waiting = roundSettlement({...closed,now:999},1000);
+  assert.equal(waiting.label, "Quicknet due in 1s");
+  assert.equal(waiting.button, undefined);
+  for (const now of [1000,1255,1256]) {
+    const proof = roundSettlement({...closed,now},1000);
+    assert.equal(proof.label, "Awaiting proof submission");
+    assert.equal(proof.button, "Submit Quicknet proof #77");
+  }
+  assert.equal(roundSettlement({...closed,account:null},1000).button, "Connect to settle");
+});
+
+test("an expired reveal needs a refund transaction, then a separate claim", () => {
+  const expired = {...closed,now:1257,paused:true};
+  const stage = roundSettlement(expired,1000);
+  assert.match(stage.label,/Refund available/);
+  assert.match(stage.guide,/Claim rewards/);
+  assert.equal(stage.button,"Void & refund round");
+  assert.equal(roundSettlement({...expired,account:null},1000).button, "Connect to settle");
+});
+
+test("processing batches take priority over proof expiry, even during maintenance", () => {
+  for (const refunding of [true,false]) {
+    const processing = {...closed,now:9999,paused:true,processing:true,refunding};
+    const stage = roundSettlement(processing,1000);
+    assert.equal(stage.status,refunding ? "Refunding" : "Settling");
+    assert.equal(stage.button,"Continue settlement");
+    assert.equal(roundSettlement({...processing,account:null},1000).button,"Connect to settle");
+  }
 });
 
 test("six places never round a partial ticket into a full draw", () => {

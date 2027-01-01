@@ -25,6 +25,7 @@ test("reload card, keyboard review, stale quotes, wallet replacement and claim c
         '<link rel="stylesheet" href="./reload.css"><title>Offline fixture</title></head>'+
         '<body style="background:#0d0c14"><aside style="width:100%;max-width:390px;margin:auto"><div id="component" hidden></div></aside></body></html>'});
       let body=read(name);
+      if (name==="release.mjs") body="export const RELEASE=null;";
       if (name==="index.mjs" && u.search==="?fixture")
         body=body.replace('import {RELEASE} from "./release.mjs";', "const RELEASE = Object.freeze("+JSON.stringify(release)+");");
       return route.fulfill({contentType:name.endsWith(".css")?"text/css":"application/javascript",body});
@@ -74,7 +75,7 @@ test("reload card, keyboard review, stale quotes, wallet replacement and claim c
     await confirm("create");
     assert.equal(await call("create").isDisabled(),true);
     await show("new");
-    await el("enable").click();
+    assert.equal(await el("enable").getAttribute("aria-checked"),"true");
     assert.equal(await call("start").isDisabled(),true);
     await el("minimum").click();
     assert.equal(await input("deposit").inputValue(),"1.5");
@@ -82,6 +83,7 @@ test("reload card, keyboard review, stale quotes, wallet replacement and claim c
     assert.equal(await call("start").isDisabled(),true);
     await input("rounds").fill("40");
     assert.equal(await el("limit").textContent(),"80 USDC");
+    assert.equal(await el("coverage").textContent(),"1 / 40 entries");
     await call("start").click();
     assert.match(await el("approval").textContent(),/1.5 USDC/);
     await page.evaluate(()=>{ui.update({...state,round:52n});});
@@ -108,6 +110,9 @@ test("reload card, keyboard review, stale quotes, wallet replacement and claim c
     assert.deepEqual(await page.evaluate(()=>requests.at(-1).args),["10","1500000"]);
     await show("low");
     assert.match(await el("next").textContent(),/Short by 1.5 USDC/);
+    await el("shortfall").click();
+    assert.equal(await input("topUp").inputValue(),"1.5");
+    assert.equal(await page.evaluate(()=>requests.at(-1).method),"enterDraw");
     await input("topUp").fill("2.25");
     await confirm("topUp");
     assert.equal(await page.evaluate(()=>requests.at(-1).approval),"2250000");

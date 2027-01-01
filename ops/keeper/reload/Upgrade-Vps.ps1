@@ -41,13 +41,17 @@ foreach ($name in $files) {
 $ssh = (Get-Command ssh.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
 $scp = (Get-Command scp.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
 if ($CheckOnly) { Write-Host 'Local candidate checks passed. No SSH connection attempted.'; exit 0 }
-$options = @('-o','StrictHostKeyChecking=yes','-o','HostKeyAlgorithms=ssh-ed25519','-o','ForwardAgent=no',
+$options = @('-F','none','-o','StrictHostKeyChecking=yes','-o','HostKeyAlgorithms=ssh-ed25519','-o','ForwardAgent=no',
   '-o','ClearAllForwardings=yes','-o','ConnectTimeout=100','-o','UpdateHostKeys=no',
   '-o','ServerAliveInterval=10','-o','ServerAliveCountMax=6','-o','ConnectionAttempts=2')
 $target = "root@$ServerAddress"
 $remote = '/root/inkmine-reload-' + [System.Guid]::NewGuid().ToString('N')
 Write-Host "Target $ServerAddress port $Port. Package $PackageId"
 Write-Host "Only $Mode of the existing settlement service. No wallet import. Verify the SSH host key before continuing."
+if ($Mode -eq 'upgrade') {
+  Write-Host 'Keeper max 0.2 gwei including priority. Max execution per transaction 0.0028 ETH plus L1 data fees.'
+  Write-Host 'Adds optional Auto-reload batches. Queued purchases and settlement keep their existing roles.'
+}
 $phrase = $Mode.ToUpperInvariant()
 if ((Read-Host "Type $phrase to transfer the reviewed files and start interactive verification") -cne $phrase) { throw 'Cancelled.' }
 & $ssh @options -p $Port $target "umask 077 && mkdir -m 700 -- $remote"

@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>InkMine · Auto-reload 部署</title>
+<link rel="icon" href="/icon">
+<style>
+:root{color-scheme:dark;font:16px/1.6 system-ui,sans-serif;background:#0e0b17;color:#f5f3ff}
+body{margin:auto;max-width:720px;padding:5vh 5vw}
+header{display:flex;align-items:center;gap:12px;font-weight:700;color:#cdb3ff}
+header img{border-radius:9px}
+section{margin:20px 0;padding:20px;background:#191526;border:1px solid #413455;border-radius:16px}
+h1{font-size:26px;line-height:1.3}
+h2{font-size:18px;margin:0 0 10px}
+p{color:#d3cbe3}
+dt{color:#b8aaca}
+dd,output{font:14px/1.8 ui-monospace,monospace;overflow-wrap:anywhere;margin:0 0 8px}
+button,select,input{font:inherit;background:#302044;color:inherit;border:1px solid #945fd4;padding:9px 14px;border-radius:10px;max-width:100%;box-sizing:border-box}
+button{cursor:pointer}
+button:disabled{opacity:.48;cursor:default}
+input[type=text]{width:100%;margin:0 0 10px}
+label,output{display:block;margin:14px 0}
+output{color:#9af2d0;white-space:pre-line}
+#send{font-weight:bold;background:#7834bd}
+a{color:#d5b4ff}
+</style>
+<header><img width="36" height="36" src="/icon" alt=""> InkMine · Ink 57073</header>
+<h1>部署 Auto-reload 矿工工厂</h1>
+<p>仅创建独立合约。交易金额为 0 ETH，需支付网络费。不会修改矿场、转移储备或启用复投。现有 AutoMiner 计划保持原样。</p>
+<section>
+<dl>
+<dt>部署钱包 · 交易序号 10</dt><dd>0x1e0a08cE4EC49C55113E133830e1A485bD01A711</dd>
+<dt>绑定矿场</dt><dd>0xeE4A11d5006e9Dd7F20dB89CA470c141275caA38</dd>
+<dt>预计创建地址 · 部署前不可用于转账</dt><dd>0xcA9e8A93cB7e88421bb7CeB2cE2682020A9CA6A5</dd>
+</dl>
+<select id="wallet" aria-label="浏览器钱包"></select>
+<button id="review" disabled>连接并模拟</button>
+<output id="estimate"></output>
+<label><input type="checkbox" id="agree" disabled> 我已核对地址和费用，仅部署一次不可升级的工厂合约。</label>
+<button id="send" disabled>在钱包中确认部署</button>
+<output id="status" aria-live="polite"></output>
+</section>
+<section>
+<h2>已提交过交易？只查回执</h2>
+<input type="text" id="hash" aria-label="交易哈希" placeholder="0x…" autocomplete="off">
+<button id="verify" disabled>核验链上部署</button> <a id="link" target="_blank" rel="noreferrer" hidden>Ink 浏览器 ↗</a>
+</section>
+<script src="/app.js"></script>
+</html>

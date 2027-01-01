@@ -57,7 +57,7 @@ echo 'This role pays ETH for settlement, jackpot draws, refunds, AutoMiner, swap
 echo 'Direct on-chain quotes. Full eligible USDC budgets. Alerts from 250 USDC. Quoter prices may be manipulated.'
 echo 'Live minimum outputs remain callable by anyone for up to 120 seconds. Failed fills may leave a budget pending.'
 echo 'To disable future Keeper purchase attempts start with /etc/inkmine-settlement/settle-only present.'
-echo 'At most 14M gas and 0.005 gwei per gas. L1 fees are additional. Recurring actions can consume this wallet balance.'
+echo 'At most 14M gas at 0.2 gwei, up to 0.0028 ETH execution per transaction. L1 fees are additional. Recurring actions can consume this wallet balance.'
 echo 'The local systemd host key encrypts the credential. Root on this host can decrypt it.'
 read -r -p 'To authorize the settlement Keeper on mainnet type START > ' answer
 [[ $answer == START ]] || exit 1

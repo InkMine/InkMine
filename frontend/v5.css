@@ -22,6 +22,10 @@
 #autoTileList {max-height:45px;overflow:auto}
 #maintNote {margin:6px auto 14px;border:1px solid #785235;padding:9px 16px;border-radius:12px;color:#ffd6b5;background:#332419;font-size:14px}
 #maintenance {white-space:nowrap;padding:5px 8px;border-radius:7px;color:#ffce9c;border:1px solid #735238;background:#322217}
+#ownerControls:not([hidden]) {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;margin:8px clamp(8px,2vw,20px);padding:5px 6px 5px 12px;border:1px solid #6b5039;border-radius:12px;background:#281f1d;color:#ffd2a6;font-size:13px}
+#ownerControls span {display:flex;align-items:center;gap:6px;font-weight:600}
+#mineMaintenance {min-height:40px;border:1px solid #e3aa75;border-radius:8px;background:#ffce9c;color:#321d0f;padding:6px 14px;white-space:nowrap}
+#mineMaintenance:not(:disabled):hover {background:#ffe0bc}
 .wallets {display:grid;gap:6px;margin-bottom:12px}
 .wallets button,#walletDialog button[value=cancel] {padding:12px 16px;border:1px solid #56486a;border-radius:11px;background:#211a32;width:100%}
 .wallets button:hover {background:#503a73}

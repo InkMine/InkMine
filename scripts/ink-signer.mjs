@@ -1,5 +1,5 @@
-// The separate simulation step uses two public RPCs. Approval and signing have
-// no network dependency. No wallet, secret loader, transaction transport or CLI.
+// Dual RPC simulation and a fresh fee check before reserving the nonce.
+// No wallet, secret loader, transaction transport or CLI.
 import {readFileSync} from "node:fs";
 import {Interface,Transaction,ZeroAddress,getAddress,id,isHexString,keccak256,toQuantity} from "ethers";
 import {inspectDraft,readWithRetry,rpc} from "./check-ink.mjs";
@@ -109,9 +109,47 @@ function build(policy,request,now) {
   return {tx,transaction,review:Object.freeze({...intent,approvalDigest})};
 }
 
+export class KeeperFeeError extends Error {
+  constructor(reason) {super(reason==="FEE_CAP"?"FEE_CAP":"FEE_DATA");}
+}
+
+// Always use the transaction's own fee ceiling, which may be lower than the policy cap.
+// Latest heights may differ. Equal heights must identify the exact same block and fee.
+function checkFees(pinned,rows,tx,now) {
+  const seen=new Map();
+  const heights=[];
+  for (const [original,latest] of rows) {
+    for (const h of [original,latest]) {
+      const height=Number(h?.number),time=Number(h?.timestamp),base=h?.baseFeePerGas;
+      if (typeof base!=="string" || !/^0x(0|[1-9a-f][0-9a-f]{0,63})$/i.test(base))
+        throw new KeeperFeeError("FEE_DATA");
+      const fee=BigInt(base);
+      ensure(Number.isSafeInteger(height) && height>=pinned.block && Number.isSafeInteger(time) &&
+        time>=pinned.timestamp && time<=now+3 && now-time<=20 && isHexString(h.hash,32),"Invalid fee header");
+      if (fee+tx.maxPriorityFeePerGas>tx.maxFeePerGas) throw new KeeperFeeError("FEE_CAP");
+      const other=seen.get(height);
+      ensure(!other || (other.hash===h.hash && other.time===time),"Inconsistent fee block");
+      if (other && other.fee!==fee) throw new KeeperFeeError("FEE_DATA");
+      seen.set(height,{hash:h.hash,time,fee});
+    }
+    ensure(Number(original.number)===pinned.block && original.hash===pinned.hash &&
+      Number(original.timestamp)===pinned.timestamp,"Fee block changed");
+    heights.push(Number(latest.number));
+  }
+  ensure(heights.length===2 && Math.abs(heights[0]-heights[1])<=8,"Fee heads too far apart");
+}
+
+export async function assertKeeperFees(read,pinned,tx,now) {
+  const queries=[["eth_getBlockByNumber",toQuantity(pinned.block),false],["eth_getBlockByNumber","latest",false]];
+  const urls=[net.rpcUrl,net.rpcUrlSecondary];
+  ensure(new Set(urls.map(url=>new URL(url).hostname)).size===2,"Two fee hosts required");
+  const pairs=await Promise.all(urls.map(url=>readWithRetry(read,url,queries)));
+  checkFees(pinned,pairs,tx,now());
+}
+
 // Both nodes must observe the contract code, roles, queues and nonces. An
 // eth_call of resolve/resolveJackpot invokes the deployed Quicknet verifier.
-async function simulateAtBlock(read,policy,n,tx) {
+async function simulateAtBlock(read,policy,n,tx,now) {
   const d=policy.deployment;
   const tag=toQuantity(n.block);
   const checks=[
@@ -137,14 +175,18 @@ async function simulateAtBlock(read,policy,n,tx) {
     "Simulation block mismatch");
   const urls=[net.rpcUrl,net.rpcUrlSecondary];
   ensure(new Set(urls.map(url=>new URL(url).hostname)).size===2,"Two RPC hosts required");
-  await Promise.all(urls.map(async url=>{
+  const checksAtHead=await Promise.all(urls.map(async url=>{
     const query=calls=>readWithRetry(read,url,calls);
-    const [chain,block,...results]=await query([["eth_chainId"],header,
+    const [chain,block,latest,...results]=await query([["eth_chainId"],header,["eth_getBlockByNumber","latest",false],
       ...code.map(name=>["eth_getCode",d[name],tag]),...views.map(v=>v.read)]);
     ensure(BigInt(chain)===57073n,"Wrong simulation chain");
     checkBlock(block);
     ensure(code.every((k,i)=>results[i]!=="0x" && keccak256(results[i])===d.hashes[k]) &&
       views.every((v,i)=>results[code.length+i]===v.expected),"Simulation bindings or upkeep mismatch");
+    return {query,headers:[block,latest]};
+  }));
+  checkFees(n,checksAtHead.map(row=>row.headers),tx,now());
+  await Promise.all(checksAtHead.map(async ({query})=>{
     const [result]=await query([["eth_call",call,tag]]);
     ensure(result==="0x","Keeper simulation failed");
     const [again,...nonces]=await query([header,...[tag,"latest","pending"].map(t=>["eth_getTransactionCount",d.keeper,t])]);
@@ -170,7 +212,7 @@ export function createInkSigner(config,{now=()=>Math.floor(Date.now()/1000),read
       const journal=await reconcileKeeperJournal({directory,keeper,read,now});
       ensure(journal.receiptPending===false && journal.nextNonce===tx.nonce,"Keeper checkpoint unresolved");
     }
-    await simulateAtBlock(read,policy,request.observations[0],tx);
+    await simulateAtBlock(read,policy,request.observations[0],tx,now);
     ensure(build(policy,request,now()).review.approvalDigest===review.approvalDigest,"Expired simulation");
     simulated=review.approvalDigest;
     return review;
@@ -184,6 +226,8 @@ export function createInkSigner(config,{now=()=>Math.floor(Date.now()/1000),read
     ensure(isHexString(approvedDigest,32) && approvedDigest===review.approvalDigest && approvedDigest===simulated,
       "Matching simulation and explicit approval required");
     simulated=null;
+    await assertKeeperFees(read,request.observations[0],tx,now);
+    ensure(build(policy,request,now()).review.approvalDigest===approvedDigest,"Expired approval");
     const reservation={directory,keeper,nonce:tx.nonce,to:tx.to};
     reserveKeeperNonce(reservation);
     // On any ambiguous result, leave the journal occupied. Never retry an adapter.

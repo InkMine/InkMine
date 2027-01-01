@@ -4,6 +4,8 @@ import {readFileSync} from "node:fs";
 import {EventEmitter} from "node:events";
 import * as E from "ethers";
 import {connectReload} from "./bridge.mjs";
+import {RELEASE} from "./release.mjs";
+import {withReloadClient} from "../../scripts/reload-site.mjs";
 import {readMiner,checkMinerCode,multicall} from "./snapshot.mjs";
 import {action} from "./model.mjs";
 import {release,addr,draft,usdc,ether} from "./fixtures.test-data.mjs";
@@ -138,7 +140,7 @@ function fixture(changes={}) {
   return f;
 }
 
-test("production release is dormant even when passed fake options",async()=>{
+test("an unpinned production release is dormant even when passed fake options",{skip:!!RELEASE},async()=>{
   const host={};const ui=connectReload(host,{release:pins});
   assert.equal(host.hidden,true);assert.equal(await ui.refresh(),false);assert.equal(ui.sync(),false);ui.destroy();
 });
@@ -217,50 +219,87 @@ test("browser joins the real panel and bridge with an entirely local EIP-1193 fi
   t.after(()=>browser.close());
   const page=await browser.newPage({viewport:{width:390,height:844}});
   page.setDefaultTimeout(5500);
-  const f=fixture(),errors=[];
+  const f=fixture({accountOf:zero}),errors=[];
+  const read=name=>readFileSync(new URL(name,import.meta.url),"utf8").replaceAll("\r\n","\n");
+  const source=withReloadClient(read("../app.js"));
+  const deploy=read("../index.html").match(/<aside>[\s\S]*?<\/aside>/)[0].replace(/<img[^>]*>/g,"");
+  const hostCode=source.slice(source.indexOf("import {connectReload}"),source.indexOf("function render() {"))
+    .replace('"./reload/bridge.mjs"','"./bridge.mjs"');
+  const integration=`
+    const $=id=>document.getElementById(id), E=window.ethers, connectionVersion=1;
+    const selected=new Set([4,0]), perTile=()=>1000000n;
+    const chain={account:"${wallet}"},state={account:chain.account};
+    const publicRead=(_,call)=>call({send:window.mockRead});
+    const toast=msg=>window.notifications.push(msg);
+    let autoMode=false,busy=false,stale=false,connecting=false;
+    const refreshChain=async()=>{},markFailure=()=>{throw Error("refresh failed")};
+    ${hostCode}
+    function render() {
+      $("autoSetup").hidden=!autoMode;
+      reloadController?.sync();
+    }
+    $("autoMode").onclick=()=>{autoMode=true;render()};
+    $("manualMode").onclick=()=>{autoMode=false;render()};
+    window.notifications=[];
+    attachReload(chain,{request:window.mockWallet});
+    window.controller=reloadController;
+    window.hasPrepaid=()=>{state.plan={remaining:3n};render()};
+  `;
   page.on("pageerror",e=>errors.push(e.message));
   await page.exposeFunction("mockRead",(method,args)=>f.rpc.send(method,args));
   await page.exposeFunction("mockWallet",payload=>f.injected.request(payload));
   await page.route("**/*",async route=>{
     const url=new URL(route.request().url());
     const file=url.pathname.slice(1);
-    if(url.origin!=="https://offline.invalid" || !["","bridge.mjs","snapshot.mjs","model.mjs","index.mjs","release.mjs","reload.css","ethers.js"].includes(file)){
+    if(url.origin!=="https://offline.invalid" || !["","integration.mjs","bridge.mjs","snapshot.mjs","model.mjs","index.mjs","release.mjs","reload.css","ethers.js"].includes(file)){
       errors.push("Unexpected request");return route.abort();
     }
     if(!file) return route.fulfill({contentType:"text/html",body:
-      '<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="./reload.css">'+
-      '<section hidden id="miner"></section><script src="./ethers.js"></script>'});
-    let body=readFileSync(new URL(file==="ethers.js"?"../vendor/ethers.umd.min.js":file,import.meta.url),"utf8");
-    if(file==="release.mjs")body=body.replace("export const RELEASE = null;",
-      "export const RELEASE = Object.freeze("+JSON.stringify(pins)+");");
+      '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width">'+
+      '<link rel="stylesheet" href="./reload.css"><div class="mine-layout">'+deploy+'</div><script src="./ethers.js"></script>'});
+    let body=file==="integration.mjs"?integration:read(file==="ethers.js"?"../vendor/ethers.umd.min.js":file);
+    if(file==="release.mjs")body="export const RELEASE = Object.freeze("+JSON.stringify(pins)+");";
     return route.fulfill({body,contentType:file.endsWith(".css")?"text/css":"application/javascript"});
   });
   await page.goto("https://offline.invalid/");
-  const loaded=await page.evaluate(async account=>{
-    const {connectReload}=await import("./bridge.mjs");
-    const host=document.getElementById("miner");
-    let busy=false;
-    window.notifications=[];
-    window.controller=connectReload(host,{
-      E:window.ethers,rpc:{send:window.mockRead},injected:{request:window.mockWallet},
-      account,isCurrent:()=>true,
-      board:()=>({tiles:[4,0],perTile:1000000n,stale:false,busy}),
-      acquire(){if(busy)throw Error("Busy");busy=true;window.controller.sync();return ()=>{busy=false;window.controller.sync();};},
-      notice:msg=>window.notifications.push(msg)
-    });
-    return controller.refresh();
-  },wallet);
+  await page.addStyleTag({content:["../styles.css","../v5.css","reload.css"].map(read).join("\n").replace(/url\([^)]+\)/g,"none")});
+  const loaded=await page.evaluate(async()=>{await import("./integration.mjs");return controller.refresh();});
   assert.equal(loaded,true);
+  assert.equal(await page.locator(".ir-slot").isVisible(),false);
+  await page.click("#autoMode");
+  assert.equal(await page.locator("#autoSetup").isVisible(),true);
+  assert.equal(await page.locator("#deploy").isVisible(),true);
   await page.click('[role="switch"]');
+  assert.equal(await page.locator("#deploy").isVisible(),false);
+  assert.equal(await page.locator("#autoSetup").isVisible(),false);
+  await page.click('[data-call="create"]');
+  await page.click('[data-el="confirm"]');
+  await page.waitForSelector('[data-el="minimum"]');
+  assert.deepEqual(f.events,["simulate:create","wallet:create"]);
+  f.reorg=true;
+  assert.equal(await page.evaluate(()=>controller.refresh()),false);
+  assert.equal(await page.locator('[data-el="minimum"]').isDisabled(),true);
+  assert.equal(await page.locator("#deploy").isVisible(),false);
+  f.reorg=false;
+  assert.equal(await page.evaluate(()=>controller.refresh()),true);
   await page.click('[data-el="minimum"]');
   await page.click('[data-call="start"]');
-  assert.equal(f.events.length,0);
+  assert.equal(f.events.length,2);
   await page.click('[data-el="confirm"]');
   await page.waitForFunction(()=>document.querySelector('[data-el="message"]').textContent.startsWith("Confirmed"));
-  assert.deepEqual(f.events,["simulate:approve","wallet:approve","simulate:start","wallet:start"]);
-  assert.deepEqual(f.txs[0].args,[miner,1500000n]);
+  assert.deepEqual(f.events,["simulate:create","wallet:create","simulate:approve","wallet:approve","simulate:start","wallet:start"]);
+  assert.deepEqual(f.txs[1].args,[miner,1500000n]);
   assert.deepEqual(await page.evaluate(()=>window.notifications),[]);
+  await page.click("#manualMode");
+  assert.equal(await page.locator("#deploy").isVisible(),true);
+  await page.click('[data-el="manage"]');
+  assert.equal(await page.locator('[data-call="claimTokens"]').isVisible(),true);
+  assert.equal(await page.locator('[data-call="start"]').isVisible(),false);
+  await page.evaluate(()=>hasPrepaid());
+  await page.click('[role="switch"]');
+  assert.equal(await page.locator('[data-el="separate"]').isVisible(),true);
+  assert.equal(await page.locator("#deploy").isVisible(),true);
   await page.evaluate(()=>controller.destroy());
-  assert.equal(await page.locator("#miner").isVisible(),false);
+  assert.equal(await page.locator(".ir-slot").isVisible(),false);
   assert.deepEqual(errors,[]);
 });

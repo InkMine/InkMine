@@ -30,13 +30,14 @@ function setup(count=4){
  const a={count,stopped:new Set(),broken:new Set(),misbound:new Set(),revise:false,balance:10n**17n,
   simulation:[],mined:[],nonces:[7,7],phase:0,observeCount:0,proof:0n,mask:undefined};
  const settling=()=>a.emergeSettlement&&a.phase>0;
+ const roundBeacon=()=>settling()?34000000n:a.open?34000021n:0n;
  const active=()=>a.order??Array.from({length:a.count},(_,i)=>i);
  const observations=()=>{
-  const b=a.proof;
+  const b=a.proof||roundBeacon();
   const row={chainId:57073,block,hash:id("head"),timestamp:at,mine,adapter,autoMiner,owner:policy.owner,fees:policy.feeRecipient,
    keeper,paused:Boolean(a.paused),retired:false,refunding:false,settling:!!a.processing,revealTimeout:256n,
    pinnedNonce:7,pendingNonce:7,latestNonce:7,receiptPending:false,windowId:2n,closesAt:deadline,endBlock:BigInt(block+55),
-   roundId:1n,epoch:1n,autoDue:a.auto?[2n,deadline]:[0n,0n],upkeep:[BigInt(at),b,0n,!!a.processing,!!a.buy,false]};
+   roundId:a.open?2n:1n,epoch:1n,autoDue:a.auto?[2n,deadline]:[0n,0n],upkeep:[BigInt(at),b,0n,!!a.processing,!!a.buy,false]};
   return [row,structuredClone(row)];
  };
  const getters={opening,mine,autoMiner,gameToken:gem,gem,swapAdapter:adapter,prizeVault:vault,usdc,hkt,quotron,keeper,
@@ -50,16 +51,17 @@ function setup(count=4){
  };
  const registerMany=(names,type,resolve)=>names.split(" ").forEach(k=>register(k+"()",type,to=>resolve(k,to)));
  registerMany(Object.keys(getters).join(" "),"address",(k,to)=>k==="owner"&&to!==mine?ownerOf(Number(to)-1000):getters[k]);
- registerMany("paused retired purchasesPaused refunding settling roundOpen jackpotDrawOpen hktAllocationPending","bool",k=>!!settling()&&["settling","roundOpen"].includes(k));
+ registerMany("paused retired purchasesPaused refunding settling roundOpen jackpotDrawOpen hktAllocationPending","bool",
+  k=>k==="roundOpen"?Boolean(roundBeacon()):k==="settling"&&!!settling());
  registerMany("roundBlocks revealTimeout adapterReadyAt ownerDeadline roundId endBlock jackpotFillEpoch drawClosesAt pendingHktUsdc pendingMotherlodeHktUsdc pendingQuotronUsdc pendingBuybackUsdc minDeployPerTile VERSION","uint256",
-  k=>({roundBlocks:60n,revealTimeout:256n,roundId:settling()?2n:1n,endBlock:BigInt(block+55),jackpotFillEpoch:1n,
+  k=>({roundBlocks:60n,revealTimeout:256n,roundId:roundBeacon()?2n:1n,endBlock:BigInt(block+55),jackpotFillEpoch:1n,
     minDeployPerTile:10000n,VERSION:1n,pendingHktUsdc:a.buy?1000n:0n})[k]??0n);
  register("minOutputPerUsdc(address)","uint256",()=>0n);
  register("quoteValidUntil(address)","uint256",()=>0n);
  register("decimals()","uint8",()=>18);
  register("currentWindow()","uint256,uint256,uint256",()=>[2n,settling()?BigInt(at-9):deadline,1n]);
- register("roundBeacon(uint256)","uint64",()=>34000000n);
- register("upkeep()","uint256,uint64,uint64,bool,bool,bool",()=>[BigInt(at),settling()?34000000n:0n,0n,!!settling(),!!a.buy,false]);
+ register("roundBeacon(uint256)","uint64",roundBeacon);
+ register("upkeep()","uint256,uint64,uint64,bool,bool,bool",()=>[BigInt(at),roundBeacon(),0n,!!settling(),!!a.buy,false]);
  register("due()","uint256,uint256,uint256",to=>{
   const i=Number(to)-1000;
   if(a.broken.has(i))throw Error("One bad account");
@@ -79,13 +81,16 @@ function setup(count=4){
   const second=url.includes("ink-rpc.publicnode.com");
   switch(method){
    case "eth_chainId":return toQuantity(57073);
-   case "eth_getBlockByNumber":return {number:toQuantity(block),hash:id("head"),timestamp:toQuantity(at)};
+   case "eth_getBlockByNumber":return {number:toQuantity(block),hash:id("head"),timestamp:toQuantity(at),
+    baseFeePerGas:a.fee?a.fee({second,tag:p,phase:a.phase}):toQuantity(16000000)};
    case "eth_getCode":return p===keeper?"0x":p===factory?(a.badFactory?code:factoryCode):code;
    case "eth_getBalance":return toQuantity(a.balance);
    case "eth_getTransactionCount":return toQuantity(a.nonces[Number(second)]);
    case "eth_call":{
     if(p.from){
      assert.equal(p.from,keeper);assert.equal(p.to,factory);assert.equal(p.value,"0x0");
+     assert.equal(BigInt(p.maxFeePerGas),200000000n);
+     assert.equal(BigInt(p.maxPriorityFeePerGas),1000000n);
      const [expected,accounts,revisions]=batch.decodeFunctionData("runBatch",p.data);
      assert.equal(expected,2n);
      assert.equal(BigInt(p.gas),400000n+3950000n*BigInt(accounts.length));
@@ -165,6 +170,56 @@ test("partial success masks are pruned before the second simulation, zero masks 
  assert.equal(empty.simulation.length,2);
 });
 
+test("batch envelope stays within the approved settlement budget and reserves two settlement fees",async()=>{
+ const orders=Array.from({length:3},(_,i)=>({address:addrOf(i),revision:2n,id:2n,deadline}));
+ const tx=batchTx(policy,spec,journal,orders);
+ assert.equal(tx.gasLimit,12250000n);
+ assert.equal(tx.gasLimit*tx.maxFeePerGas,2450000000000000n);
+ assert.equal(policy.maxExecutionFeeWei,2800000000000000n);
+ assert.equal(policy.maxGasLimit,14000000n);
+ const funded=setup(),short=setup();
+ funded.balance=tx.gasLimit*tx.maxFeePerGas+2n*policy.maxExecutionFeeWei;
+ short.balance=funded.balance-1n;
+ assert.equal((await createReloadTick(spec)(funded.options)).status,"simulated");
+ assert.equal((await createReloadTick(spec)(short.options)).reloadWarning,"RELOAD_REVIEW");
+ assert.equal(short.simulation.length,0);
+});
+
+test("a spike before either simulation or nonce reservation defers reload and permits a fresh retry",async()=>{
+ for(const phase of [0,1,2]){
+  const a=setup();
+  const tick=createReloadTick(spec);
+  a.fee=header=>toQuantity(header.second&&header.tag==="latest"&&header.phase===phase?199000001:199000000);
+  const held=await tick(a.options);
+  assert.equal(held.status,"hold");assert.equal(held.reason,"FEE_CAP");
+  assert.equal(held.action,"reloadBatch");
+  assert.equal(a.simulation.length,2*phase);
+  a.fee=()=>toQuantity(199000000);
+  assert.equal((await tick(a.options)).status,"simulated");
+ }
+});
+
+test("missing or inconsistent fees fail closed without a batch or a purchase",async()=>{
+ for(const value of [undefined,"0x01",toQuantity(14000001)]){
+  const a=setup();
+  a.buy=true;
+  a.options.purchases=async()=>assert.fail("Unexpected purchase");
+  a.fee=({second})=>second?value:toQuantity(14000000);
+  const held=await createReloadTick(spec)(a.options);
+  assert.equal(held.reason,"FEE_DATA");assert.equal(held.status,"hold");
+  assert.equal(a.simulation.length,0);
+ }
+});
+
+test("operator disablement during review prevents handoff after successful simulations",async()=>{
+ const a=setup();
+ a.options.reloadAllowed=()=>a.phase<2;
+ const result=await createReloadTick(spec)(a.options);
+ assert.equal(a.simulation.length,4);
+ assert.equal(result.status,"idle");
+ assert.equal(result.reloadWarning,"RELOAD_DISABLED");
+});
+
 test("stale revisions, RPC disagreement, wrong runtime, low balance and nonce drift block a candidate",async()=>{
  for(const patch of [{revise:true},{disagree:true},{badFactory:true},{balance:1n},{nonces:[7,8]}]){
   const a=Object.assign(setup(),patch);
@@ -218,4 +273,27 @@ test("a settlement that starts during the first simulation preempts the unsent b
  assert.equal(a.simulation.length,2);
  assert.equal(a.mined.length,1);
  assert.equal(a.mined[0].journal,journal);
+});
+
+test("only due miners are batched when the current round already has entries",async()=>{
+ const a=setup(2);a.open=true;
+ // The account's due() includes both credited USDC and any settled refund.
+ a.stopped.add(0);
+ const tick=createReloadTick(spec);
+ assert.equal((await tick(a.options)).attempts,1);
+ assert.deepEqual(a.simulation[0].accounts,[addrOf(1)]);
+ a.stopped.add(1);a.stopped.delete(0);
+ assert.equal((await tick(a.options)).attempts,1);
+ assert.deepEqual(a.simulation[4].accounts,[addrOf(0)]);
+});
+
+test("a reload fee hold never delays pending settlement work on the next tick",async()=>{
+ const a=setup();
+ a.fee=()=>toQuantity(210000000);
+ const tick=createReloadTick(spec);
+ assert.equal((await tick(a.options)).reason,"FEE_CAP");
+ a.processing=true;a.proof=34000000n;
+ assert.equal((await tick(a.options)).action,"processSettlement");
+ assert.equal(a.simulation.length,0);
+ assert.equal(a.mined.length,1);
 });
