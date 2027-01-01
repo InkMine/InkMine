@@ -1,6 +1,10 @@
 // Entirely synthetic public RPC. No account credentials or transactions are created.
 import assert from "node:assert/strict";
 import test from "node:test";
+import {mkdtempSync,readFileSync,rmSync} from "node:fs";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
+import {initializeKeeperJournal} from "../../../scripts/keeper-journal.mjs";
 import {AbiCoder,ZeroAddress,id,keccak256,toQuantity} from "ethers";
 import {beaconTime} from "../../../frontend/quicknet.mjs";
 import {createInkSigner} from "../../../scripts/ink-signer.mjs";
@@ -24,7 +28,7 @@ const policy=policyFor(manifest);
 const journal={chainId:57073,keeper,nextNonce:7,receiptPending:false,last:null};
 const coder=AbiCoder.defaultAbiCoder();
 
-function fixture(action="paused",overrides={}){
+function fixture(action="paused",overrides={},{baseFee=199000000n,balance=10n**17n}={}){
  const due=beaconTime(beacon);
  const time=due+(action.startsWith("void")?257:0);
  const now=()=>time;
@@ -67,11 +71,12 @@ function fixture(action="paused",overrides={}){
    case "eth_chainId":return toQuantity(57073);
    case "eth_getBlockByNumber":{
     const height=p==="latest"?block:Number(p);
-    return {number:toQuantity(height),hash:height===block?id("head"):id(String(height)),timestamp:toQuantity(time-block+height)};
+    return {baseFeePerGas:toQuantity(baseFee),number:toQuantity(height),
+      hash:height===block?id("head"):id(String(height)),timestamp:toQuantity(time-block+height)};
    }
    case "eth_getTransactionCount":return "0x7";
    case "eth_getCode":return p===keeper?"0x":code;
-   case "eth_getBalance":return toQuantity(10n**17n);
+   case "eth_getBalance":return toQuantity(balance);
    case "eth_call":{
     if(p.from){calls.push({url,...p});return "0x";}
     const key=p.data.slice(0,10);
@@ -85,6 +90,11 @@ function fixture(action="paused",overrides={}){
 }
 
 test("cold start verifies matching RPCs, launch reserve, role and pool",async()=>{
+ assert.equal(policy.maxGasLimit,14000000n);
+ assert.equal(policy.maxFeePerGas,200000000n);
+ assert.equal(policy.maxPriorityFeePerGas,1000000n);
+ assert.equal(policy.maxExecutionFeeWei,2800000000000000n);
+ assert.equal(policy.maxGasLimit*policy.maxFeePerGas,policy.maxExecutionFeeWei);
  const env=fixture();
  const checkpoint=await baselineFor(manifest,env);
  assert.deepEqual(checkpoint,{chainId:57073,keeper,block,hash:id("head"),nextNonce:7});
@@ -96,7 +106,9 @@ test("cold start verifies matching RPCs, launch reserve, role and pool",async()=
  assert.throws(()=>policyFor({...manifest,unrecognized:true}));
 });
 
-for(const action of ["resolve","resolveJackpot","processSettlement","voidRound","voidJackpotDraw","autoRun"]){
+const gasByAction={resolve:14000000n,resolveJackpot:1800000n,processSettlement:14000000n,
+ voidRound:3100000n,voidJackpotDraw:500000n,autoRun:10500000n};
+for(const [action,gas] of Object.entries(gasByAction)){
  test(action+" is bound to both public simulations and the exact independent approval",async()=>{
   const env=fixture(action);
   let review;
@@ -113,6 +125,11 @@ for(const action of ["resolve","resolveJackpot","processSettlement","voidRound",
   const result=await tick({...env,create,policy,loadProof:env.proof});
   assert.equal(result.status,"simulated");
   assert.equal(review.action,action);
+  assert.equal(review.gasLimit,String(gas));
+  assert.equal(review.maxFeePerGas,"200000000");
+  assert.equal(review.maxPriorityFeePerGas,"1000000");
+  assert.equal(review.maxExecutionFeeWei,String(gas*200000000n));
+  assert(BigInt(review.maxExecutionFeeWei)<=policy.maxExecutionFeeWei);
   assert.equal(env.calls.length,2);
   assert.notEqual(env.calls[0].url,env.calls[1].url);
   assert.equal(env.calls[0].data,env.calls[1].data);
@@ -120,6 +137,37 @@ for(const action of ["resolve","resolveJackpot","processSettlement","voidRound",
   if(action==="autoRun")assert.deepEqual(review.args,["9","3"]);
  });
 }
+
+test("each maintenance path rejects a base fee one wei above 0.199 gwei without signing",async t=>{
+ const root=mkdtempSync(join(tmpdir(),"ink-maintenance-fees-"));
+ t.after(()=>rmSync(root,{recursive:true,force:true,maxRetries:4,retryDelay:100}));
+ for(const action of Object.keys(gasByAction)){
+  const env=fixture(action,{},{baseFee:199000001n});
+  const directory=join(root,action);
+  await initializeKeeperJournal({directory,keeper,read:env.read,now:env.now,
+    baseline:{chainId:57073,keeper,nextNonce:7,reviewed:true,block,hash:id("head")}});
+  const file=join(directory,"keeper-state.json");
+  const before=readFileSync(file,"utf8");
+  let invoked=0;
+  const result=await tick({...env,directory,policy,loadProof:env.proof,
+    signTransaction:()=>{invoked++;},submit:()=>{invoked++;}});
+  assert.equal(result.action,action);
+  assert.equal(result.reason,"FEE_CAP");
+  assert.equal(invoked+env.calls.length,0);
+  assert.equal(readFileSync(file,"utf8"),before);
+ }
+});
+
+test("the balance warning starts below 0.0084 ETH while settlement uses its own fee ceiling",async()=>{
+ const create=()=>({reconcile:async()=>journal,execute:async()=>({status:"simulated"})});
+ const check=balance=>tick({...fixture("processSettlement",{},{balance}),policy,create});
+ assert.equal((await check(8400000000000000n)).lowBalance,false);
+ const low=await check(8399999999999999n);
+ assert.equal(low.lowBalance,true);
+ assert.equal(low.status,"simulated");
+ assert.equal((await check(2800000000000000n)).reason,"GAS");
+ assert.equal((await check(2800000000000001n)).status,"simulated");
+});
 
 test("missing proof, empty queue, low gas, nonce ambiguity and purchases never submit",async()=>{
  const create=()=>({reconcile:async()=>journal,execute:()=>assert.fail("No execution allowed")});
@@ -139,6 +187,41 @@ test("missing proof, empty queue, low gas, nonce ambiguity and purchases never s
 
 const directPrice=n=>({minimumPerUsdc:9900n,maximumPerUsdc:10000n,validUntil:n+120});
 const directQuote=async({now})=>({HKT:directPrice(now)});
+test("purchase fee holds precede nonce reservation and immediately retry once both nodes allow the full tip",async t=>{
+ for(const method of ["setSwapBounds","executeBuys"]){
+  const env=fixture("buy",method==="executeBuys"?{rate:9950n,until:BigInt(beaconTime(beacon)+60)}:{});
+  const root=mkdtempSync(join(tmpdir(),"ink-purchase-fees-"));
+  t.after(()=>rmSync(root,{recursive:true,force:true,maxRetries:4,retryDelay:100}));
+  const directory=join(root,"journal");
+  await initializeKeeperJournal({directory,keeper,read:env.read,now:env.now,
+    baseline:{chainId:57073,keeper,nextNonce:7,reviewed:true,block,hash:id("head")}});
+  const file=join(directory,"keeper-state.json");
+  const before=readFileSync(file,"utf8");
+  let signed=0,posted=0;
+  const purchases=createPurchaseRunner({quote:directQuote});
+  for(const [tag,start] of [[toQuantity(block),0],["latest",0],["latest",4]]){
+   env.calls.length=0;
+   const read=async(url,calls)=>{
+    const rows=await env.read(url,calls);
+    calls.forEach(([name,p],i)=>{
+     if(name==="eth_getBlockByNumber"&&url.includes("publicnode")&&p===tag&&env.calls.length>=start)
+      rows[i].baseFeePerGas=toQuantity(199000001n);
+    });
+    return rows;
+   };
+   const report=await purchases({policy,journal,directory,read,now:env.now,
+    signTransaction:()=>{signed++;},submit:()=>{posted++;}});
+   assert.equal(report.reason,"FEE_CAP");
+   assert.equal(env.calls.length,start);
+   assert.equal(signed+posted,0);
+   assert.equal(readFileSync(file,"utf8"),before);
+  }
+  const retry=await purchases({...env,policy,journal});
+  assert.equal(retry.status,"simulated");
+  assert.equal(retry.action,method);
+ }
+});
+
 test("direct bounds and combined buys require fresh simulations and never take precedence over settlements",async()=>{
  for(const method of ["setSwapBounds","executeBuys"]){
   const env=fixture("buy",method==="executeBuys"?{rate:9950n,until:BigInt(beaconTime(beacon)+60)}:{});
@@ -150,6 +233,10 @@ test("direct bounds and combined buys require fresh simulations and never take p
   assert.equal(env.calls.length,4);
   const sig=method==="setSwapBounds"?"setSwapBounds(address,uint256,uint256)":"executeBuys()";
   for(const c of env.calls){
+   assert.equal(c.maxFeePerGas,toQuantity(200000000n));
+   assert.equal(c.maxPriorityFeePerGas,toQuantity(1000000n));
+   assert.equal(c.gas,toQuantity(method==="setSwapBounds"?180000n:12000000n));
+   assert(BigInt(c.maxFeePerGas)*BigInt(c.gas)<=policy.maxExecutionFeeWei);
    assert.equal(c.data.slice(0,10),id(sig).slice(0,10));
    assert.equal(c.value,"0x0");
    assert.equal(c.to,manifest.mine);
@@ -160,6 +247,15 @@ test("direct bounds and combined buys require fresh simulations and never take p
  const result=await tick({...env,policy,create:()=>({reconcile:async()=>journal,execute:async()=>({status:"simulated"})}),
    purchases:()=>assert.fail("Must settle first")});
  assert.equal(result.action,"processSettlement");
+});
+
+test("bound updates and buys retain two maximum settlement fees in reserve",async()=>{
+ for(const [options,threshold] of [[{},5636000000000000n],
+   [{rate:9950n,until:BigInt(beaconTime(beacon)+60)},8000000000000000n]]){
+  const run=balance=>createPurchaseRunner({quote:directQuote})({...fixture("buy",options,{balance}),policy,journal});
+  assert.equal((await run(threshold-1n)).reason,"PURCHASE_REVIEW");
+  assert.equal((await run(threshold)).status,"simulated");
+ }
 });
 
 test("direct trade rejects a changed approval, stale floor, out-of-range amounts and missing active quotes",async()=>{

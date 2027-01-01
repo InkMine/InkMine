@@ -31,9 +31,17 @@ runner=$opt/runner.cjs
 baseline=$opt/runner-before-reload.cjs
 candidate=$opt/reload-$id.cjs
 marker=$etc/reload-authorized.json
-# Either a fresh PublicNode build or the pinned RPC-only migration of the first release.
-old=84054b56952e5b929cbc2695d5dae4d948bf22b8cec16802295a81a5c6c3f178
-migrated=a454b33cb2c4afc866e10c57c1e587f13b66b6a7168c357993ca20daa50f62c7
+# Pinned settlement releases. First two are the PublicNode build and RPC-only migration.
+# Last two are the dual-fee-check build and the exact fee-only migration.
+reviewed_runner() {
+  case "$1" in
+    84054b56952e5b929cbc2695d5dae4d948bf22b8cec16802295a81a5c6c3f178|\
+    a454b33cb2c4afc866e10c57c1e587f13b66b6a7168c357993ca20daa50f62c7|\
+    9480c55cc9c8bae517832fb92c22306828fb919da26f3cb7e65c86b6fc55d55b|\
+    c4666fdbf6d57d0faa6c05261ef8adc82b07760703e7da0df0678a2f46b1e8a1) return 0 ;;
+    *) return 1 ;;
+  esac
+}
 new=$(digest runner.cjs)
 exec 9>/run/inkmine-settlement-setup.lock
 flock -n 9 || fail 'Another setup or upgrade is in progress.'
@@ -53,13 +61,14 @@ systemctl is-enabled --quiet "$svc" || fail 'The original service must already b
 was_active=0
 if systemctl is-active --quiet "$svc"; then was_active=1; fi
 if [[ $mode == upgrade ]]; then
-  if [[ $(digest "$runner") == "$migrated" ]]; then old=$migrated; fi
-  [[ $was_active == 1 && $(digest "$runner") == "$old" && ! -e $marker && ! -L $marker &&
+  old=$(digest "$runner")
+  reviewed_runner "$old" || fail 'Unreviewed settlement runner.'
+  [[ $was_active == 1 && ! -e $marker && ! -L $marker &&
     ! -e $etc/disable-reload && ! -L $etc/disable-reload ]] || fail 'Expected the active original runner without reload authorization.'
 else
   regular "$baseline" || fail 'Rollback baseline unavailable.'
-  if [[ $(digest "$baseline") == "$migrated" ]]; then old=$migrated; fi
-  [[ $(digest "$baseline") == "$old" && $(digest "$runner") == "$new" ]] || fail 'Rollback baseline mismatch.'
+  old=$(digest "$baseline")
+  reviewed_runner "$old" && [[ $(digest "$runner") == "$new" ]] || fail 'Rollback baseline mismatch.'
   if [[ -e $marker || -L $marker ]]; then regular "$marker" && cmp "$marker" reload.json || fail 'Different authorization.'; fi
 fi
 if [[ -e $candidate || -L $candidate ]]; then
@@ -73,7 +82,8 @@ check_candidate --self-test
 if [[ $mode == upgrade ]]; then
   check_candidate --verify-factory
   echo 'Adds optional runBatch calls for up to three registered plans per transaction.'
-  echo 'The current wallet pays recurring gas. The transaction limit is 12.25M execution gas plus L1 fees.'
+  echo 'Keeper pays recurring gas. Cap 0.2 gwei including priority, up to 0.0028 ETH per transaction plus L1 data fees.'
+  echo 'Reload batches are limited to 12.25M gas and 0.00245 ETH execution per batch. Two full settlement fees stay reserved.'
 else
   echo 'Return to the original runner. Active accounts remain on-chain and can still be run manually.'
 fi
@@ -123,6 +133,7 @@ before=$(digest "$journal")
 check_candidate "--preflight-$mode"
 [[ $(digest "$journal") == "$before" ]] || fail 'Journal changed before the switch.'
 if [[ $mode == upgrade ]]; then
+  [[ $(digest "$runner") == "$old" ]] || fail 'Original runner changed before the switch.'
   if [[ -e $baseline || -L $baseline ]]; then
     regular "$baseline" && [[ $(digest "$baseline") == "$old" ]] || fail 'Refusing to overwrite a baseline.'
   else
@@ -136,6 +147,7 @@ if [[ $mode == upgrade ]]; then
   replace_runner "$candidate"
   [[ $(digest "$runner") == "$new" ]] || fail 'New runner mismatch.'
 else
+  [[ $(digest "$runner") == "$new" && $(digest "$baseline") == "$old" ]] || fail 'Rollback files changed before the switch.'
   if [[ -f $marker ]]; then mv -T -- "$marker" "$etc/reload-inactive-$id"; fi
   changed=1
   replace_runner "$baseline"
@@ -151,10 +163,14 @@ systemctl start "$svc"
 for attempt in {1..40}; do
   if systemctl is-active --quiet "$svc" && runuser -u "$svc" -- /usr/bin/node -e '
     const h=JSON.parse(require("fs").readFileSync(process.argv[1]));
+    if(!["upgrade","rollback"].includes(process.argv[3]))process.exit(1);
     const reload=process.argv[3]==="upgrade";
+    const expected=reload?JSON.parse(require("fs").readFileSync(process.argv[4])).factory:undefined;
     if(!(h.at>=Number(process.argv[2])&&["idle","pending"].includes(h.status)&&
+      Number.isSafeInteger(h.block)&&Number.isSafeInteger(h.nonce)&&h.reloadFactory===expected&&
       (reload?h.reloadEnabled===true:h.reloadEnabled===undefined)))process.exit(1);
-    console.log(JSON.stringify({at:h.at,action:h.action,status:h.status,nonce:h.nonce,reload:!!h.reloadEnabled}));' "$state/health.json" "$start"; then
+    console.log(JSON.stringify({at:h.at,block:h.block,action:h.action,status:h.status,nonce:h.nonce,
+      reload:!!h.reloadEnabled,factory:h.reloadFactory}));' "$state/health.json" "$start" "$mode" "$marker"; then
     echo "Confirmed $mode on the original service."
     exit 0
   fi

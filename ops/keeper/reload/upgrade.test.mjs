@@ -2,6 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
+import {runInNewContext} from "node:vm";
 import {id,getAddress,toBeHex} from "ethers";
 import {policyFor} from "../production/engine.mjs";
 import {createBridge,pinnedSpec,reviewedMine,reviewedRuntime} from "./bridge.mjs";
@@ -23,7 +24,12 @@ function harness(){
    if(a.revoked)a.spec=null;
   },
   primary:async()=>{a.primary++;return {status:"idle"};},
-  candidate:()=>async()=>{a.reload++;return a.warning?{status:"idle",reloadWarning:"RELOAD_REVIEW"}:{status:"simulated"};}});
+  candidate:()=>async({reloadAllowed})=>{
+   a.reload++;
+   if(a.revokeDuringReview)a.spec=null;
+   if(!reloadAllowed())return {status:"idle",reloadWarning:"RELOAD_DISABLED"};
+   return a.warning?{status:"idle",reloadWarning:"RELOAD_REVIEW"}:{status:"simulated"};
+  }});
  a.run=()=>run({policy,now:()=>a.now});
  return a;
 }
@@ -71,6 +77,16 @@ test("overlap is rejected and a changed deployment forces re-verification",async
  assert.equal((await a.run()).reloadEnabled,true);
  assert.deepEqual([a.primary,a.reload,a.attempts],[1,2,2]);
 });
+test("revocation at the last authorization check disables reload and requires fresh verification",async()=>{
+ const a=harness();
+ a.revokeDuringReview=true;
+ const cancelled=await a.run();
+ assert.equal(cancelled.reloadEnabled,false);
+ assert.equal(cancelled.reloadWarning,"RELOAD_DISABLED");
+ a.revokeDuringReview=false;a.spec=spec;
+ assert.equal((await a.run()).reloadEnabled,true);
+ assert.equal(a.attempts,2);
+});
 test("in-memory wrapper preserves one signer and removes all initialization branches",()=>{
  const original=source("../production/service.mjs");
  const next=wrapService(original,spec);
@@ -96,4 +112,30 @@ test("switch preserves the service and journal and requires two interactive appr
  assert(sh.includes('if [[ $mode == upgrade ]]; then touch "$etc/disable-reload"'));
  assert(ps.includes("StrictHostKeyChecking=yes")&&ps.includes("[switch]$CheckOnly"));
  assert(ps.indexOf("Read-Host")<ps.indexOf("& $ssh")&&ps.indexOf("if ($CheckOnly)")<ps.indexOf("& $ssh"));
+});
+
+test("the installed heartbeat must match the switch mode, start time and approved factory",()=>{
+ const sh=source("./upgrade.sh");
+ const entry=sh.match(/\/usr\/bin\/node -e '([^']+)' "\$state\/health\.json" "\$start" "\$mode" "\$marker"; then/);
+ assert(entry,"Heartbeat command must pass both mode and authorization path");
+ const health={at:41,block:40,status:"idle",nonce:8};
+ const reload={...health,reloadEnabled:true,reloadFactory:spec.factory};
+ function check(mode,report){
+  const logs=[];
+  runInNewContext(entry[1],{
+   require:name=>{
+    assert.equal(name,"fs");
+    return {readFileSync:path=>JSON.stringify(path==="health"?report:spec)};
+   },
+   process:{argv:["node","health","40",mode,"marker"],exit:()=>{throw Error("Rejected");}},
+   console:{log:line=>logs.push(JSON.parse(line))}
+  });
+  return logs[0];
+ }
+ assert.equal(check("upgrade",reload).factory,spec.factory);
+ assert.equal(check("rollback",health).reload,false);
+ for(const [mode,report] of [["rollback",reload],["upgrade",health],["upgrade",{...reload,at:39}],
+  ["upgrade",{...reload,reloadFactory:address(8)}],["upgrade",{...reload,reloadEnabled:false}],[undefined,health]]){
+  assert.throws(()=>check(mode,report),/Rejected/);
+ }
 });

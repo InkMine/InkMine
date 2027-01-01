@@ -22,12 +22,16 @@
 .ir-miner h2 { font-size: 21px; font-weight: 650; letter-spacing: -.6px }
 .ir-miner h3 { font-size: 16px; font-weight: 600; margin: 0 0 4px }
 .ir-miner p { font-size: 13px; color: var(--ir-dim); line-height: 1.55; margin-top: 8px }
-.ir-miner .ir-lead { color: #d9d3e6 }
+.ir-miner .ir-lead { color: #d9d3e6; white-space:pre-line }
 .ir-miner .ir-line,.ir-miner .ir-head,.ir-miner .ir-field,.ir-miner .ir-sum {
   display:flex; align-items:center; justify-content:space-between; gap: 12px; min-width: 0;
 }
-.ir-miner .ir-kicker { font-size: 11px; color: var(--ir-accent); letter-spacing: 1.25px; text-transform: uppercase }
-.ir-miner .ir-tag { color: #d7b5ff; border-radius: 99px; font-size:12px; background: #352448; padding:6px 10px }
+.ir-slot { margin-top:14px }
+.ir-slot .ir-miner { border-radius:15px; padding:13px; border-color:#544467 }
+.ir-slot .ir-miner:has([aria-checked="true"],[aria-expanded="true"]) { border-color:#926bbf }
+.ir-slot .ir-miner .ir-head h2 { font-size:16px; margin-bottom:0; letter-spacing:-.35px }
+.ir-miner .ir-tag { display:inline-block; margin-top:3px; color:#d7b5ff; font-size:12px; font-weight:550 }
+.ir-miner button.ir-manage { width:auto; min-height:34px; margin:0; padding:5px 10px; font-size:13px; border-radius:10px }
 .ir-miner section { margin: 14px 0 0; padding:14px 0 0; border-top:1px solid var(--ir-line) }
 .ir-miner .ir-line { margin: 8px 0 }
 .ir-miner .ir-line span { font-size: 13px; color: var(--ir-dim) }

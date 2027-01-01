@@ -3,13 +3,14 @@ import {action,available,fmt,gemBreakdown,list,planPreview,stale,units,usd,verif
 import {RELEASE} from "./release.mjs";
 
 const template = [
-  '<div class="ir-head"><div><span class="ir-kicker">AutoMiner</span><h2>Auto-reload</h2></div>',
+  '<div class="ir-head"><div><h2>Auto-reload</h2><strong data-el="status" class="ir-tag" hidden></strong></div>',
   '<button type="button" data-el="enable" role="switch" aria-label="Use Auto-reload" aria-checked="false"><span></span></button>',
-  '<strong data-el="status" class="ir-tag" hidden></strong></div>',
-  '<p class="ir-lead">Reuse settled USDC refunds and prepaid USDC in a dedicated miner. No automatic wallet charges.</p>',
+  '<button type="button" data-el="manage" class="ir-manage" aria-expanded="false" hidden>Manage</button></div>',
+  '<p class="ir-lead" data-el="lead"></p>',
+  '<p data-el="separate" hidden>Your prepaid plan keeps running separately. Its wallet refunds stay under Rewards.</p>',
   '<div data-el="body" hidden>',
     '<div class="ir-line" data-el="identity"><span>Dedicated miner</span><b data-el="address"></b></div>',
-    '<p>Power, streak and rewards belong to this miner, separate from your wallet’s mining history. Claim its rewards here. Draw entries are always manual.</p>',
+    '<p>Power, streak and rewards stay with this miner. Claim rewards and enter draws here.</p>',
     '<button type="button" class="ir-primary" data-call="create">Create dedicated miner</button>',
     '<section data-el="balance"><div class="ir-sum"><span>Available to mine</span><b data-el="funds"></b></div>',
       '<div class="ir-line"><span>Idle USDC</span><b data-el="cash"></b></div>',
@@ -26,7 +27,8 @@ const template = [
       '<div class="ir-line"><span>Max. total deployed</span><b data-el="limit"></b></div>',
       '<label class="ir-field">Deposit USDC<input data-field="deposit" inputmode="decimal" placeholder="0" maxlength="78" autocomplete="off"/></label>',
       '<div class="ir-line"><span>Wallet USDC</span><b data-el="wallet"></b></div>',
-      '<button type="button" class="ir-link" data-el="minimum">Use first-round shortfall</button>',
+      '<button type="button" class="ir-link" data-el="minimum">Fund first entry</button>',
+      '<div class="ir-line"><span>Covered after deposit</span><b data-el="coverage"></b></div>',
       '<p data-el="planInfo"></p>',
       '<button type="button" data-call="start" class="ir-primary">Review &amp; start</button>',
     '</section>',
@@ -39,6 +41,7 @@ const template = [
       '<p data-el="next"></p>',
       '<button type="button" data-call="run">Enter current round</button>',
       '<label class="ir-field">Add USDC<input data-field="topUp" inputmode="decimal" maxlength="78" placeholder="0" autocomplete="off"/></label>',
+      '<button type="button" class="ir-link" data-el="shortfall" hidden>Cover next entry</button>',
       '<p data-el="topHelp"></p>',
       '<div class="ir-actions"><button type="button" data-call="topUp">Top up</button>',
       '<button type="button" data-call="pause">Pause</button><button type="button" data-call="resume">Resume</button></div>',
@@ -80,7 +83,7 @@ const short=address=>address.slice(0,6)+"…"+address.slice(-4);
 const blank=()=>({enabled:false,rounds:"10",deposit:"",topUp:"",power:""});
 const dormant=Object.freeze({update:()=>false,destroy:()=>{}});
 
-export function mountReload(host,{submit}={}) {
+export function mountReload(host,{submit,selectReload=()=>{}}={}) {
   host.hidden=true;
   if (!RELEASE || typeof submit!=="function") return dormant;
   const root=host.ownerDocument.createElement("div");
@@ -93,7 +96,7 @@ export function mountReload(host,{submit}={}) {
   const buttons=Object.fromEntries([...root.querySelectorAll("[data-call]")].map(n=>[n.dataset.call,n]));
   const dialog=q("dialog"),meter=q("progress");
   const text=(k,value)=>{if (elements[k].textContent!==value) elements[k].textContent=value;};
-  let s=null,draft=blank(),review=null,sending=false,pendingBlock=0n,destroyed=false,generation=0,note="";
+  let s=null,draft=blank(),review=null,sending=false,pendingBlock=0n,destroyed=false,generation=0,note="",expanded=false;
   function cancel(message="") {
     review=null;
     if (dialog.open) dialog.close();
@@ -102,6 +105,7 @@ export function mountReload(host,{submit}={}) {
   function reset() {
     ++generation;
     draft=blank();
+    expanded=false;
     sending=false;
     pendingBlock=0n;
     cancel();
@@ -115,18 +119,34 @@ export function mountReload(host,{submit}={}) {
   function render() {
     if (destroyed || !s) return;
     const {miner:m}=s, p=m?.plan, f=m?.funds;
-    const running=Boolean(p?.remaining),setup=Boolean(m && draft.enabled && !running);
+    const running=Boolean(p?.remaining);
+    // Existing prepaid plans disable the ordinary AutoMiner tab. Keep the
+    // independent account reachable in that case, without hijacking Manual.
+    const standalone=s.autoMode===undefined, configure=standalone || s.autoMode || s.prepaid;
+    const setup=Boolean(m && draft.enabled && !running && configure);
+    const managing=Boolean(m && !standalone && (running || !configure));
+    const details=managing ? expanded : draft.enabled || (standalone && !!m);
+    host.hidden=!configure && !m;
+    selectReload(details);
     const isStale=stale(s,time());
     const locked=isStale || s.busy || sending || Boolean(pendingBlock);
     if (review) {
       try { current(review,generation); }
       catch { cancel("The reviewed details changed or expired. Review again."); }
     }
-    elements.enable.hidden=running;
+    elements.enable.hidden=running || !configure;
     elements.enable.disabled=locked || s.retired;
     elements.enable.setAttribute("aria-checked",String(draft.enabled));
+    elements.manage.hidden=!managing;
+    elements.manage.disabled=sending || s.busy;
+    elements.manage.setAttribute("aria-expanded",String(expanded));
+    text("manage",expanded?"Close":"Manage");
     elements.status.hidden=!running;
-    elements.body.hidden=!draft.enabled && !m;
+    elements.body.hidden=!details;
+    elements.separate.hidden=!s.prepaid || !details;
+    text("lead",managing && !details ? usd(available(f))+" available"+(running?" · "+p.remaining+" entries left":" · View rewards")+
+      (s.autoMode?"\nAny prepaid plan below runs separately.":"") :
+      "Each new entry reuses settled USDC refunds. No automatic wallet charges.");
     elements.identity.hidden=!m;
     elements.balance.hidden=elements.rewards.hidden=elements.prize.hidden=!m;
     elements.plan.hidden=!running;
@@ -147,11 +167,14 @@ export function mountReload(host,{submit}={}) {
         text("limit",a.cost && a.rounds && a.rounds<=1000n ? usd(a.limit) : "—");
         text("wallet",fmt(s.walletUsdc));
         elements.minimum.disabled=locked || !a.cost || a.missing>s.walletUsdc;
-        text("minimum","Use first-round shortfall · "+usd(a.missing));
+        text("minimum",a.missing?"Fund first entry · "+usd(a.missing):"Use miner balance only");
+        const funded=a.cost && a.deposit!==null ? (available(f)+a.deposit)/a.cost : 0n;
+        text("coverage",a.cost && a.rounds && a.rounds<=1000n && a.deposit!==null && a.deposit<=s.walletUsdc ?
+          (funded>a.rounds?a.rounds:funded)+" / "+a.rounds+" entries" : "—");
         text("planInfo",a.error || (s.retired?"This mine is retired.":s.paused?"Mining paused.":s.round<=p.last || s.settling ||
           !s.entryOpen || s.closesAt<=BigInt(time())?"Waiting for the next open round.":
           a.deposit+available(f)>a.limit?"This deposit exceeds the full plan budget. Withdraw unused USDC when the plan ends.":
-          "The first entry is immediate. Later entries wait if funds run short. The round limit caps entries, including reused refunds."));
+          "First entry now. Future refunds may fund more entries, up to the round limit. A short balance skips a round."));
       }
       if (running) {
         const cost=p.perTile*BigInt(p.tiles.length), gap=cost-available(f);
@@ -165,6 +188,9 @@ export function mountReload(host,{submit}={}) {
           m.due.id?"Entry due in round #"+m.due.id+". A keeper may enter first.":"Waiting for the next eligible round.");
         buttons.pause.hidden=p.paused;buttons.resume.hidden=!p.paused;
         buttons.run.hidden=!m.due.id;
+        elements.shortfall.hidden=gap<=0n || s.retired;
+        elements.shortfall.disabled=locked || gap>s.walletUsdc;
+        if(gap>0n)text("shortfall","Cover next entry · "+usd(gap));
         const add=units(draft.topUp);
         text("topHelp",draft.topUp && (!add || add>s.walletUsdc)
           ?"Enter a positive amount within your wallet balance."
@@ -201,6 +227,18 @@ export function mountReload(host,{submit}={}) {
     if (!s || sending || s.miner?.plan.remaining) return;
     draft.enabled=!draft.enabled;note="";render();
   };
+  elements.manage.onclick=()=>{
+    if (!s?.miner || sending) return;
+    expanded=!expanded;render();
+  };
+  elements.shortfall.onclick=()=>{
+    const m=s?.miner;
+    if (!m?.plan.remaining || sending) return;
+    const gap=m.plan.perTile*BigInt(m.plan.tiles.length)-available(m.funds);
+    if (gap<=0n || gap>s.walletUsdc) return;
+    draft.topUp=inputs.topUp.value=fmt(gap).replaceAll(",","");
+    note="";render();
+  };
   elements.minimum.onclick=()=>{
     if (!s || sending) return;
     const amount=planPreview(s,draft).missing;
@@ -235,7 +273,8 @@ export function mountReload(host,{submit}={}) {
       pendingBlock=mined!=null && BigInt(mined)>block ? BigInt(mined) : block+1n;
       if (s.block>=pendingBlock) pendingBlock=0n;
       for (const key of ["topUp","deposit","power"]) inputs[key].value=draft[key]="";
-      draft.enabled=false;
+      if (intent.method==="create") draft.enabled=true;
+      else if (intent.method==="start" || intent.method==="stop") draft.enabled=false;
       note="Confirmed. Review your updated balances.";
     } catch (err) {
       if (token===generation) note=err?.code===4001 || err?.code==="ACTION_REJECTED"
@@ -249,19 +288,26 @@ export function mountReload(host,{submit}={}) {
     update(snapshot) {
       if (destroyed) return false;
       if (!verified(RELEASE,snapshot)) {
-        reset();s=null;host.hidden=true;
+        reset();s=null;host.hidden=true;selectReload(false);
         return false;
       }
-      if (s && (s.wallet!==snapshot.wallet || s.accountOf!==snapshot.accountOf)) {reset();s=null;}
-      if (s && snapshot.block<s.block) return false;
+      if (s && s.wallet===snapshot.wallet && snapshot.block<s.block) return false;
+      if (s && (s.wallet!==snapshot.wallet || s.accountOf!==snapshot.accountOf)) {
+        const created=s.wallet===snapshot.wallet && !s.miner && snapshot.miner && draft.enabled;
+        reset();s=null;
+        draft.enabled=Boolean(created);
+      }
+      if (s && !s.miner?.plan.remaining && snapshot.miner?.plan.remaining && draft.enabled) expanded=true;
+      if (s && snapshot.autoMode===false && s.autoMode===true) {
+        draft.enabled=false;expanded=false;
+      }
       s=snapshot;
       if (s.block>=pendingBlock) pendingBlock=0n;
       if (s.miner?.plan.remaining) draft.enabled=false;
-      host.hidden=false;
       render();return true;
     },
     destroy() {
-      destroyed=true;reset();clearInterval(timer);host.hidden=true;s=null;root.remove();
+      destroyed=true;reset();clearInterval(timer);host.hidden=true;s=null;root.remove();selectReload(false);
     }
   };
 }

@@ -75,6 +75,12 @@ export function controller(folder=dir,ops={review,currentNonce,verify}){
 }
 
 export function handler(act){
+  return operatorPage(act,host,files,"Open");
+}
+
+// Only local, fixed entry points can supply a page and its loopback authority.
+export function operatorPage(act,host,files,header){
+  const origin="http://"+host;
   return async(req,res)=>{
     res.setHeader("Content-Security-Policy","default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self'; img-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'");
     res.setHeader("X-Frame-Options","DENY");
@@ -90,7 +96,7 @@ export function handler(act){
         const [type,file]=files[req.url],body=readFileSync(new URL(file,import.meta.url));
         res.writeHead(200,{"Content-Type":type});res.end(body);return;
       }
-      if(req.method!=="POST"||h.origin!==origin||h["x-inkmine"]!=="Open"||
+      if(req.method!=="POST"||h.origin!==origin||h["x-inkmine"]!==header||
         h["content-type"]!=="application/json"||h["sec-fetch-site"]&&h["sec-fetch-site"]!=="same-origin")return send(403,{});
       let body="";
       for await(const chunk of req){body+=chunk;check(body.length<512,"Invalid request")}

@@ -152,6 +152,12 @@
                 <b id="timer">--:--</b>
               </div>
             </div>
+            <div id="ownerControls" role="group" aria-label="Mining controls" hidden>
+              <span><svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round">
+                <path d="M12 2 3 6v5c0 5 4 9 9 11 5-2 9-6 9-11V6Z"/><path d="m8 12 3 3 5-6"/>
+              </svg>Owner</span>
+              <button id="mineMaintenance" type="button" aria-haspopup="dialog" aria-controls="maintDialog" disabled>Pause mining</button>
+            </div>
             <div id="mineTimeline" class="timeline"></div>
             <section id="lodeReel" aria-label="Motherlode proof">
               <div class="reelInfo"><strong><img src="./assets/gem-icon.png" alt=""/>Motherlode <span id="rollRound"></span></strong>

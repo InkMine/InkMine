@@ -80,7 +80,8 @@ export function createBridge({policy,spec,authorized,verify=verifyFactory,primar
     finally{clearTimeout(timer);}
    }
    const enabled=ready&&allowed();
-   const result=await (enabled?withReload:primary)(options);
+   const result=await (enabled?withReload({...options,reloadAllowed:allowed}):primary(options));
+   if(result.reloadWarning==="RELOAD_DISABLED"){ready=false;retryAfter=0;}
    if(result.reloadWarning==="RELOAD_REVIEW"){ready=false;retryAfter=now()+30;}
    return {...result,reloadEnabled:enabled&&ready,reloadFactory:pinned.factory};
   }finally{busy=false;}

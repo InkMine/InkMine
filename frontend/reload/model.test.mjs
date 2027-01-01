@@ -1,6 +1,7 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {mountReload} from "./index.mjs";
+import {RELEASE} from "./release.mjs";
 import {action,verified,gemBreakdown,planPreview,units,fmt} from "./model.mjs";
 import {addr,draft,ether,release,snapshot,usdc} from "./fixtures.test-data.mjs";
 
@@ -8,7 +9,7 @@ const now=1871000000;
 const fixture=mode=>snapshot(mode,now);
 const run=(s,method,changes={},when=now)=>action(release,s,{...draft,...changes},method,when);
 
-test("undeployed code does not mount or request a wallet even with a valid-looking injected manifest",()=>{
+test("undeployed code does not mount or request a wallet even with a valid-looking injected manifest",{skip:!!RELEASE},()=>{
   const host={hidden:false};
   const ui=mountReload(host,{release,submit(){throw Error("unexpected submit");}});
   assert.equal(ui.update(fixture("running")),false);

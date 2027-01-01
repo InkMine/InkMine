@@ -21,8 +21,8 @@ const abi=new Interface(["function resolve(bytes)","function resolveJackpot(byte
  "function voidRound()","function voidJackpotDraw()","function run(uint256,uint256)"]);
 const limits=Object.freeze({resolve:14000000n,resolveJackpot:1800000n,processSettlement:14000000n,
  voidRound:3100000n,voidJackpotDraw:500000n,autoRun:10500000n});
-export const caps=Object.freeze({maxGasLimit:14000000n,maxFeePerGas:5000000n,maxPriorityFeePerGas:1000000n,
- maxExecutionFeeWei:70000000000000n});
+export const caps=Object.freeze({maxGasLimit:14000000n,maxFeePerGas:200000000n,maxPriorityFeePerGas:1000000n,
+ maxExecutionFeeWei:2800000000000000n});
 const requireCheck=ok=>{if(!ok)throw Error("Keeper policy or chain check failed");};
 export function policyFor(manifest){
  const d=publicDeployment(manifest);
@@ -144,7 +144,7 @@ export async function tick({policy,directory,read=rpc,now=clock,signTransaction,
  const d=decisionFor(observations,now(),proof);
  const [row]=observations;
  const status={block:row.block,action:d.action,paused:row.paused,round:String(row.roundId),
-   purchasesWaiting:Boolean(row.upkeep[4]||row.upkeep[5]),nonce:journal.nextNonce,lowBalance:balance<1000000000000000n};
+   purchasesWaiting:Boolean(row.upkeep[4]||row.upkeep[5]),nonce:journal.nextNonce,lowBalance:balance<3n*caps.maxExecutionFeeWei};
  if(purchases&&["deferBuys","executeBuys"].includes(d.action)&&quietWindow(row,now())){
   const response=await purchases({policy,journal,directory,read,now,signTransaction,submit});
   return {...status,...response};

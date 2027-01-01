@@ -13,51 +13,22 @@ Check the reviewed Forge artifacts and deployed factory before compiling a new p
 
 Bundle `bridge.mjs` and its imports `snapshot.mjs`, `release.mjs`, `index.mjs` and `model.mjs`. Include `reload.css` after the regular styles. Keep the browser tests, fixtures, artifact checker and README out of the website.
 
+## Using Auto-reload
+
+In **Mine → AutoMiner**, switch on **Auto-reload** before starting a plan. The prepaid budget and button disappear while configuring a reload plan. Switching modes does not send a transaction. If a prepaid plan is already active, the reload switch remains accessible below the tile selector and the prepaid plan continues independently. Its refunds belong to the wallet.
+
+1. Choose tiles and USDC per tile. Select **Create dedicated miner** once per wallet. Review the wallet transaction. Creation costs gas and moves no USDC.
+2. Set a limit of 1–1,000 entries including the first. **Fund first entry** fills the shortfall after counting the miner’s idle cash and settled refunds. A larger deposit can fund more entries. **Covered after deposit** excludes unsettled and future refunds.
+3. Review the exact deposit, total deployment limit and first round. Confirm the USDC approval if needed and the start transaction. Only a confirmed start enters the first round. The keeper can enter a later round if the miner has enough cash and settled refunds for the full entry.
+4. Select **Manage** to pause, resume, top up or stop. **Cover next entry** fills the missing USDC amount and requires a separate top-up confirmation. Stopping returns available funds. After a final settlement, use **Withdraw available USDC** for later refunds. Claim GEM, HKT or QUOTRON and spend this miner’s Power here.
+
 ## App integration
 
-Use the wallet provider returned by the existing picker. Pass the exact provider from `choice.provider`, including for an embedded wallet. Do not look it up again through a browser global. The adapter owns a tightly scoped EIP-1193 send path for these new contracts. Keep the legacy transaction guard unchanged. Never add the factory or an arbitrary miner to the legacy wallet’s general target list.
+The mainnet builder uses `scripts/reload-site.mjs` after verifying a pinned deployment. It mounts the card above the ordinary prepaid setup. Manual deployments, existing plan controls, wallet claims and round settlement stay accessible. The default switch is off. A verified creation keeps the form open, with a separate confirmation for the first deposit.
 
-The production builder inserts the following integration through `scripts/reload-site.mjs` only when the release is pinned. It checks the creation receipt, deployment bytecode and factory bindings before building. The controller uses the app's existing session and board.
+The adapter receives the exact provider chosen by the wallet picker, including for embedded wallets. Read calls use the host’s existing public RPC failover. An interrupted read leaves the last verified form disabled until fresh data arrives. The existing wallet guard for ordinary deployments never accepts arbitrary miner or factory targets.
 
-```js
-import {connectReload} from "./reload/bridge.mjs";
-
-let reload;
-const reloadHost = document.createElement("section");
-reloadHost.hidden = true;
-document.querySelector(".mine-layout > aside").append(reloadHost);
-
-function attachReload(session, provider) {
-  reload?.destroy();
-  const version = connectionVersion;
-  const current = () => chain === session && connectionVersion === version;
-  reload = connectReload(reloadHost, {
-    E, account: session.account, injected: provider, isCurrent: current,
-    rpc: {send: (method, args) => readRPC(session.deployment).send(method, args)},
-    board: () => ({
-      tiles: [...selected], perTile: perTile(),
-      busy: busy || connecting,
-      stale: stale || !state || state.account !== session.account
-    }),
-    acquire() {
-      if (busy || connecting || stale || !current()) throw Error("Wallet unavailable");
-      busy = true;
-      render();
-      return () => {
-        busy = false;
-        render();
-        if (current()) void refreshChain().catch(markFailure);
-      };
-    },
-    notice: toast
-  });
-}
-```
-
-- After the wallet connection succeeds and `connectionVersion` has advanced, call `attachReload(chain, selectedProvider)`. Capture the selected provider in the successful wallet branch. Call `reload?.destroy()` and clear the reference before replacing the session, in `resetSession()` and during teardown.
-- Call `void reload?.refresh()` after an accepted mainnet wallet snapshot, including the first one. It coalesces overlapping reads. Use the host’s periodic refresh cycle. No additional interval for RPC calls is needed.
-- Call `reload?.sync()` at the end of `render()` to reflect new tile selections, per-tile amounts or a busy/stale host. This is synchronous and does no I/O. Do not disable manual wallet actions just because a reload plan exists.
-- Return a synchronous exclusive unlock function from `acquire`. The adapter invokes it once from `finally`. Avoid swallowing a wallet change or aborting the independent wallet picker’s own disconnect handling.
+Wallet/session changes destroy the old controller. After a successful mainnet wallet snapshot, `refresh()` coalesces overlapping reads. The host calls `sync()` after rendering its ordinary plan to refresh the board selection and busy state without additional RPC calls. The adapter releases the shared wallet lock on success or failure.
 
 ## Read and send guarantees
 

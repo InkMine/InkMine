@@ -7,6 +7,7 @@ import {publicDeployment,readSchedule} from "../../../scripts/ink-upkeep.mjs";
 import {purchaseSchedule} from "../../../scripts/purchase-window.mjs";
 import {rehearseKeeper} from "../../../scripts/keeper-rehearsal.mjs";
 import {reserveKeeperNonce,bindKeeperHash,reconcileKeeperJournal} from "../../../scripts/keeper-journal.mjs";
+import {assertKeeperFees,KeeperFeeError} from "../../../scripts/ink-signer.mjs";
 import {beaconTime} from "../../../frontend/quicknet.mjs";
 
 const requireCheck=ok=>{if(!ok)throw Error("Purchase review failed");};
@@ -105,6 +106,7 @@ async function readAndSimulate({policy,journal,read,now,quote,onSkip},anchor){
  const tag=toQuantity(n.block),atTag=toQuantity(original.block);
  const call={from:n.keeper,to:tx.to,data:tx.data,value:"0x0",gas:toQuantity(tx.gasLimit),
    maxFeePerGas:toQuantity(maxFeePerGas),maxPriorityFeePerGas:toQuantity(maxPriorityFeePerGas)};
+ await assertKeeperFees(read,view.head,tx,now);
  await Promise.all(endpoints.map(async url=>{
   const [old,code,result,...counts]=await readWithRetry(read,url,[
    ["eth_getBlockByNumber",atTag,false],["eth_getCode",n.keeper,tag],["eth_call",call,tag],
@@ -114,7 +116,7 @@ async function readAndSimulate({policy,journal,read,now,quote,onSkip},anchor){
  }));
  await view.confirm();
  requireCheck(now()>=n.timestamp&&now()+6<validUntil&&quietWindow(n,now()));
- return {approval,original,scope,validUntil,tx,unsignedHash};
+ return {approval,original,simulatedAt:view.head,scope,validUntil,tx,unsignedHash};
 }
 
 // Only read-only promises enter this race. A late result has no path to nonce reservation or signing.
@@ -160,6 +162,7 @@ export function createPurchaseRunner({quote}){
    const budget={plannedUsdcRaw:String(scope.spend),largePurchase:scope.spend>=largeBatchUsdc};
    if(!signTransaction&&!submit)return {status:"simulated",action,skipped,...budget};
    requireCheck(typeof signTransaction==="function"&&typeof submit==="function");
+   await assertKeeperFees(timedRead,next.simulatedAt,tx,now);
    requireCheck(performance.now()<deadline&&same(latest,journal)&&now()>=first.original.timestamp&&now()+6<validUntil);
    const reservation={directory,keeper,nonce:tx.nonce,to:tx.to};
    reason="PURCHASE_SIGNING_UNCERTAIN";
@@ -178,6 +181,7 @@ export function createPurchaseRunner({quote}){
    last={key:fingerprint,until:now()+(scope.method==="executeBuys"?90:20)};
    return {status:"pending",action,txHash,skipped,...budget};
   }catch(error){
+   if(reason==="PURCHASE_REVIEW"&&error instanceof KeeperFeeError)return {...hold(error.message),skipped};
    if(reason==="PURCHASE_REVIEW"&&["LIVE_FLOOR_WAIT","PURCHASE_TIMEOUT"].includes(error.message))reason=error.message;
    delayedUntil=now()+15;
    return {...hold(reason),skipped};

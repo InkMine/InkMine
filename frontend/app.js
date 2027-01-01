@@ -1,4 +1,4 @@
-import { phase, quotron, rewardQuote, enrichRows, hktPrice, HKT_POOL, STATE_VIEW } from "./ledger.mjs";
+import { phase, roundSettlement, quotron, rewardQuote, enrichRows, hktPrice, HKT_POOL, STATE_VIEW } from "./ledger.mjs";
 import { fetchProof, beaconTime, beaconURL } from "./quicknet.mjs";
 import { installDiagnostics } from "./diagnostics.mjs";
 import { walletPicker } from "./wallet.mjs";
@@ -316,21 +316,40 @@ $("topUpAuto").onclick=()=>{
   };
   dialog.showModal();
 };
-$("maintenance").onclick=()=>{
-  if (!state?.operator || !state.v5 || busy || stale) return;
+function canManageMining(s) {
+  return Boolean(s?.operator && s.v5 && s.account && !s.archive && s.account === chain?.account);
+}
+function renderMaintenance(s, pending) {
+  const allowed = canManageMining(s);
+  const action = s?.paused ? "Resume" : "Pause";
+  $("ownerControls").hidden = !MAINNET || !allowed;
+  $("mineMaintenance").disabled = !MAINNET || !allowed || pending;
+  set("mineMaintenance", action + " mining");
+  $("maintenance").hidden = !allowed;
+  $("maintenance").disabled = !allowed || pending;
+  set("maintenance", action);
+}
+function reviewMaintenance() {
+  if (!canManageMining(state) || connecting || busy || stale) return;
   const next=!state.paused, dialog=$("maintDialog"), session=chain;
+  if (dialog.open || dialog.onclose) return;
+  const account = state.account;
   set("maintTitle",next?"Pause new entries?":"Resume mining?");
   set("maintDetail",next?"Current rounds and draws settle on schedule. Claims, withdrawals and AutoMiner refunds stay open."
     : "New entries will reopen. Existing AutoMiner plans can spend their remaining prepaid rounds.");
   dialog.returnValue="";
-  dialog.onclose=()=>{
-    if (dialog.returnValue!=="confirm" || session!==chain || !state?.operator || state.paused===next || busy || stale) return;
+  dialog.onclose=function finishReview() {
+    if (dialog.onclose !== finishReview) return;
+    dialog.onclose = null;
+    if (dialog.returnValue!=="confirm" || session!==chain || !canManageMining(state) ||
+        state.account!==account || state.paused===next || connecting || busy || stale) return;
     transact(({deployment:d,wallet,mine})=>MAINNET ? mine.setPaused(next)
       : new E.Contract(d.registry,registryABI,wallet).setPaused(d.season,next),
       next?"Maintenance enabled":"Mining resumed");
   };
   dialog.showModal();
-};
+}
+$("maintenance").onclick = $("mineMaintenance").onclick = reviewMaintenance;
 
 function reviewAuto() {
   if (!autoMode || !state?.account || !state.canDeploy || !planRounds() || !selected.size || busy || stale) return;
@@ -486,6 +505,37 @@ function paintDraw() {
   if (locked && s.account) $("enterDraw").disabled = true;
 }
 
+// This shortcut only locates the existing button. It never requests a signature.
+const settlementLink = document.createElement("a");
+settlementLink.href = "#mine";
+settlementLink.onclick = event => {
+  event.preventDefault();
+  const target = $("resolveRound");
+  if (target.hidden || target.disabled) return;
+  target.scrollIntoView({block:"center"});
+  target.focus({preventScroll:true});
+};
+function renderSettlement(s, pending, queued) {
+  const stage = !stale && s?.settlement;
+  const button = $("resolveRound");
+  button.hidden = !stage?.button;
+  button.disabled = pending || button.hidden;
+  set("resolveRound", stage?.button);
+  const history = stale ? "Reconnecting · Checking round status" :
+    stage ? "Round #" + s.roundId + " · " + stage.label : describeHistory(s) + queued;
+  set("exploreTimeline", history);
+  if (!stage?.button || pending) {
+    set("mineTimeline", stage?.guide || history);
+    return;
+  }
+  const timeline = $("mineTimeline");
+  if (settlementLink.parentNode !== timeline) {
+    timeline.replaceChildren(document.createTextNode(""), settlementLink);
+  }
+  timeline.firstChild.data = stage.guide + " ";
+  settlementLink.textContent = stage.button + " ↓";
+}
+
 function render() {
   const s = state;
   renderBoard();
@@ -535,10 +585,9 @@ function render() {
   $("lastWinner").title = s?.jackpotWinner || "";
   set("ticketShare", logged ? share(s.weight, s.totalWeight) : "—");
   const pending = busy || connecting || stale;
-  const historyLine=describeHistory(s);
   const queued = s?.allocating ? " · HKT allocation pending" : s?.buys ?
     (s.purchasesPaused ? " · Purchases paused" : " · Token swaps pending") : "";
-  for (const id of ["mineTimeline","exploreTimeline"]) set(id,historyLine+queued);
+  renderSettlement(s, pending, queued);
   if (MAINNET) {
     const known = s && !stale;
     $("purchaseNote").hidden = Boolean(known && !s.purchasesPaused);
@@ -547,9 +596,7 @@ function render() {
       ? "The mine holds USDC budgets for HKT rewards, GEM buybacks and QUOTRON until valid onchain quotes are available."
       : "HKT rewards, GEM buybacks and QUOTRON purchases may be paused.");
   }
-  $("maintenance").hidden = !(s?.operator && s.v5);
-  $("maintenance").disabled = pending;
-  set("maintenance",s?.paused ? "Resume" : "Pause");
+  renderMaintenance(s, pending);
   $("maintNote").hidden = !s?.paused;
   set("maintNote", s?.paused ? "Maintenance · New entries paused. Settlement, claims, unstaking and AutoMiner refunds remain available." : "");
   set("boostStatus",s?.v5 ? s.boost>0n ? "2× Power · "+s.boost+" settled rounds left" : "A Motherlode payout starts 240 rounds of 2× Power." : "");
@@ -580,15 +627,11 @@ function render() {
     $("faucet").hidden = !logged || s.archive || !s.faucet;
     $("faucet").disabled = pending;
   }
-  for (const [id, beacon] of [["resolveRound", s?.mineBeacon], ["resolveDraw", s?.drawBeacon]]) {
-    const process = id === "resolveRound" && s?.processing;
-    const due = beacon ? beaconTime(beacon) : Infinity;
-    $(id).hidden = !s || (!process && s.now < due);
-    $(id).disabled = pending;
-    set(id, !logged ? "Connect to settle" : process ? "Continue settlement" : s.now > due + s.timeout
-      ? id === "resolveRound" ? "Void & refund round" : "Void & restore Power"
-      : "Submit Quicknet proof #" + beacon);
-  }
+  const drawDue = s?.drawBeacon ? beaconTime(s.drawBeacon) : Infinity;
+  $("resolveDraw").hidden = stale || !s || s.now < drawDue;
+  $("resolveDraw").disabled = pending;
+  set("resolveDraw", !logged ? "Connect to settle" : s.now > drawDue + s.timeout
+    ? "Void & restore Power" : "Submit Quicknet proof #" + s.drawBeacon);
   $("amt").disabled = busy;
   $("stakeAmt").disabled = busy;
   $("minus").disabled = busy || !selected.size;
@@ -697,12 +740,13 @@ async function publicRead(d, read) {
   }
 }
 
+const MULTICALL = "0xcA11bde05977b3631167028862bE2a173976CA11";
 async function batch(session, calls) {
   if (!calls.length) return [];
   if (Number(session.deployment.chainId) === 31337)
     return Promise.all(calls.map(([c, method, ...args]) => method==="unrefinedPrincipal"
       ? c[method](...args).catch(()=>null) : c[method](...args)));
-  const mc = new E.Contract("0xcA11bde05977b3631167028862bE2a173976CA11",
+  const mc = new E.Contract(MULTICALL,
     ["function aggregate3((address target,bool allowFailure,bytes callData)[] calls) payable returns ((bool success,bytes returnData)[])"],
     readRPC(session.deployment));
   const data = calls.map(([c, method, ...args]) =>
@@ -789,14 +833,14 @@ function drawClock() {
   const {left,seconds,status} = phase(clock,performance.now());
   set("timer", number(Math.floor(seconds/60)) + ":" + number(seconds%60));
   set("roundLabel", "Round " + clock.id);
-  set("roundStatus",status);
+  set("roundStatus",state.settlement?.status || status);
   const waiting = left === 0;
   if ($("lockLine").hidden === waiting) {
     $("lockLine").hidden = !waiting;
     document.body.classList.toggle("settling",waiting);
   }
-  if (waiting) set("lockText",clock.processing ? "Settling round #" + clock.id :
-    clock.active ? "Entries closed · Waiting for Quicknet" : "Confirming round #" + clock.id);
+  if (waiting) set("lockText", state.settlement?.label ||
+    (clock.active ? "Checking round status" : "Checking next window"));
   document.body.classList.toggle("closing", seconds > 0 && seconds <= 5);
   $("timeArc").style.strokeDashoffset = 100 - 100*Math.min(1,left/clock.duration);
   if (waiting) {
@@ -806,7 +850,8 @@ function drawClock() {
   }
 }
 function animateClock() {
-  if (!document.hidden && route === "mine") drawClock();
+  // render() handles chain changes. A closed dial needs no animation frames.
+  if (!document.hidden && route === "mine" && clock && !stale && $("lockLine").hidden) drawClock();
   if (!document.hidden && route === "prize") paintDraw();
   requestAnimationFrame(animateClock);
 }
@@ -1070,6 +1115,9 @@ async function refreshChain() {
     const registry = !MAINNET && d.registry && new E.Contract(d.registry,registryABI,readRPC(d));
     if (BigInt(d.chainId)===LOCAL_CHAIN_ID) d.version=5;
     const v5=d.version===5;
+    // Only query owner status for the account accepted by the pinned wallet guard.
+    const ownerCandidate = MAINNET && hasWallet && account.toLowerCase() === d.admin.toLowerCase();
+    if (MAINNET) session.height ??= new E.Contract(MULTICALL, ["function getBlockNumber() view returns(uint256)"]);
     const started = performance.now();
     const [roundId,roundOpen,rewardPool,motherlode,motherlodeHkt,jackpotOpen,lastWinner,roundBlocks,
       upkeep,vaultBal,poolRaw,emission,rate,epoch,drawCloseRaw,timeout,...remainingCalls] =
@@ -1080,17 +1128,27 @@ async function refreshChain() {
           "jackpotFillEpoch","drawClosesAt","revealTimeout"].map(method=>[mine,method]),
         ...(v5 ? [[mine,"paused"],[mine,"powerBoostRemaining"]] : []),
         ...(!d.legacy ? [[mine,"currentWindow"]] : []),
-        ...(MAINNET ? [[mine,"purchasesPaused"]] : []),
+        ...(MAINNET ? [[mine,"purchasesPaused"],[mine,"endBlock"],[session.height,"getBlockNumber"]] : []),
+        ...(v5 ? [[mine,"refunding"]] : []),
+        ...(ownerCandidate ? [[mine,"owner"],[mine,"retired"]] : []),
         ...(registry ? [[registry,"season"]] : [])
       ]);
     const [paused,boost]=v5 ? remainingCalls.splice(0,2) : [false,0n];
-    const [windowData,season]=remainingCalls;
-    const purchasesPaused = MAINNET ? remainingCalls[1] : false;
+    const windowData = d.legacy ? null : remainingCalls.shift();
+    const [purchasesPaused,endBlock,block] = MAINNET ? remainingCalls.splice(0,3) : [false];
+    const refunding = v5 && remainingCalls.shift();
+    const [owner, retired] = ownerCandidate ? remainingCalls.splice(0,2) : [];
+    const [season] = remainingCalls;
     const received = (started + performance.now())/2;
     if (chain !== session || version !== connectionVersion || busy) return;
     if (registry && !d.archive && Number(season) !== d.season) { location.replace("./"); return; }
     const [nowRaw, mineBeacon, drawBeacon, processing, buys, allocating] = upkeep;
     const now = Number(nowRaw);
+    // Repeated successful responses from a frozen endpoint are stale too.
+    if (MAINNET && session.lastTimestamp != null && (now < session.lastTimestamp ||
+        (now === session.lastTimestamp && performance.now() - lastGood > 12000))) {
+      throw Error("Stale Ink block");
+    }
     const [displayId,closesAt,played] = windowData || [roundId,0n,roundId];
     const latest = Number(played)-(roundOpen ? 1 : 0);
     const showBoard = roundOpen || (d.archive && roundId>0n);
@@ -1142,13 +1200,15 @@ async function refreshChain() {
     const amounts = (vs) => vs ? vs.map(v=>Number(usdc(v))) : Array(25).fill(0);
     const tiles = amounts(totals), miners = counts ? counts.map(Number) : Array(25).fill(0), mineAmt = amounts(own);
     const jackpotBal = Number(ethers.formatEther(vaultBal));
-    const awaiting = roundOpen && now >= Number(closesAt);
+    const awaiting = roundOpen && (now >= Number(closesAt) || (MAINNET && block >= endBlock));
     if (chain !== session || version !== connectionVersion || busy) return;
-    lastGood = performance.now();
+    if (!MAINNET || now !== session.lastTimestamp) lastGood = performance.now();
+    session.lastTimestamp = now;
     failures = 0;
     stale = false;
     calibrate(session,displayId,Number(closesAt),now,received,Number(roundBlocks),roundOpen,processing);
-    const status = d.archive ? "Archive" : paused && !roundOpen ? "Paused" : processing ? "Settling" : awaiting ? "Quicknet" : "Open";
+    if (clock && awaiting) clock.end = received;
+    const status = d.archive ? "Archive" : paused && !roundOpen ? "Paused" : awaiting ? "Confirming" : "Open";
     const previous = state;
     if (session.split?.gross!==unrefined || session.split?.account!==account) session.split=null;
     const liveV5=!MAINNET && v5 && Number(d.chainId)===763373 && principal===null;
@@ -1160,7 +1220,7 @@ async function refreshChain() {
       mode: MAINNET ? "Ink mainnet" : session.deployment.environment === "ink-sepolia" ? "Ink Sepolia" : "Anvil",
       roundId: displayId ? displayId.toString() : "—",
       plan, status, active:roundOpen, archive:d.archive, lastPlayed:Number(roundId),
-      operator: MAINNET ? hasWallet && account.toLowerCase() === d.admin.toLowerCase() :
+      operator: MAINNET ? ownerCandidate && !retired && account.toLowerCase() === owner.toLowerCase() :
         !!(d.registry && !d.archive && hasWallet && account.toLowerCase() === d.operator.toLowerCase()),
       resetReady: !roundOpen && !jackpotOpen && !processing && !buys && !allocating,
       winningIndex: d.archive && settled ? Number(winning) : -1,
@@ -1188,7 +1248,7 @@ async function refreshChain() {
       poolBurned, burned, burnYield, burnFunds, stakeFunds, hasBurn:session.hasBurn,
       players,
       stakedRaw: stakedBal,
-      processing,
+      processing, refunding,
       emission: E.formatEther(emission[0]),
       rate: E.formatEther(rate),
       volume: usdc(volume),
@@ -1198,6 +1258,8 @@ async function refreshChain() {
       power, streak, epoch, mineBeacon, drawBeacon, now, timeout: Number(timeout),
       drawClose: Number(drawCloseRaw), locked: jackpotOpen && now >= Number(drawCloseRaw), faucet: !used,
     };
+    state.settlement = roundSettlement(state, mineBeacon ? beaconTime(mineBeacon) : null);
+    if (state.settlement) state.status = state.settlement.status;
     if (entryEpoch !== epoch) {
       $("powerAmt").value = "";
       entryEpoch = epoch;
@@ -1839,7 +1901,9 @@ async function updateHistory() {
   const page = /^(?:page|hits)-\d+$/.test(arg) ? Number(arg.split("-")[1]) : 1;
   const last = end - (page - 1) * 10;
   if (detail && Number.isSafeInteger(id) && id>0 && id<=Number(state.roundId) && (id>state.lastPlayed || (state.active && id===state.lastPlayed))) {
-    const msg = id===Number(state.roundId) ? state.paused && !state.active ? "Paused before opening" : state.processing ? "Settlement in progress" : state.awaiting ? "Waiting for Quicknet" : "Still open" : "No entries · no settlement required";
+    const msg = stale ? "Checking round status" : id !== Number(state.roundId) ? "No entries · no settlement required" :
+      state.paused && !state.active ? "Paused before opening" : state.settlement?.label ||
+      (state.awaiting ? "Checking round status" : "Still open");
     list.innerHTML='<div class="box empty">#'+id+' · '+msg+' <a href="#explore">Played rounds ↗</a></div>';
     historyKey="";
     return;

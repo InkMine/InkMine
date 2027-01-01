@@ -276,6 +276,86 @@ contract ReloadMinerTest is Test {
         assertEq(usd.balanceOf(ALICE), BANK - 10000);
     }
 
+    function test_voidRefundFundsNextEntryOnlyAfterFinalBatch() public {
+        ReloadMiner b = _account(BOB);
+        _start(a, 2, 1e6);
+        // Put Bob just outside the first 24-player refund batch.
+        for (uint160 i; i < 23; ++i) {
+            address player = address(0x10000 + i);
+            deal(C.USDC_INK, player, 10000);
+            vm.startPrank(player);
+            usd.approve(address(mine), 10000);
+            mine.deployForRound(1, _tiles(1), 10000);
+            vm.stopPrank();
+        }
+        _start(b, 2, 1e6);
+        vm.warp(mine.closesAt() + 300);
+        mine.voidRound();
+        assertTrue(mine.refunding());
+        assertEq(mine.usdcClaimable(address(a)), 1e6);
+        assertEq(mine.usdcClaimable(address(b)), 0);
+        assertEq(_due(a), 0);
+        factory.prune(address(b));
+        assertEq(factory.activeCount(), 2);
+        vm.prank(BOB);
+        b.stop();
+        mine.processSettlement();
+        assertTrue(mine.roundVoided(1));
+        assertEq(_due(a), 2);
+        assertEq(_due(b), 0);
+        a.run(2, 1);
+        assertEq(mine.usdcClaimable(address(a)), 0);
+        assertEq(mine.minerRoundDeploy(2, address(a)), 1e6);
+        assertEq(usd.balanceOf(ALICE), BANK - 1e6);
+        assertEq(factory.activeCount(), 0);
+        vm.prank(BOB);
+        b.withdraw();
+        assertEq(usd.balanceOf(BOB), BANK);
+        assertEq(mine.minerRoundDeploy(2, address(b)), 0);
+    }
+
+    function test_failedEntryRollsBackClaimAndCanRetrySameRevision() public {
+        _start(a, 2, 1_010_000);
+        mine.win(0);
+        address[] memory accounts = new address[](1);
+        accounts[0] = address(a);
+        uint256[] memory revisions = new uint256[](1);
+        revisions[0] = 1;
+        vm.mockCallRevert(address(mine), abi.encodeWithSelector(mine.deployForRound.selector), bytes("unavailable"));
+        assertEq(factory.runBatch(2, accounts, revisions), 0);
+        vm.clearMockedCalls();
+        assertEq(mine.usdcClaimable(address(a)), 990000);
+        assertEq(usd.allowance(address(a), address(mine)), 0);
+        assertEq(usd.balanceOf(address(a)), 10000);
+        assertEq(_cash(a), 10000);
+        assertEq(factory.activeAt(0), address(a));
+        assertEq(factory.runBatch(2, accounts, revisions), 1);
+        assertEq(factory.activeCount(), 0);
+        assertEq(mine.usdcClaimable(address(a)), 0);
+        assertEq(mine.minerRoundDeploy(2, address(a)), 1e6);
+        assertEq(_cash(a), 0);
+        assertEq(usd.balanceOf(ALICE), BANK - 1_010_000);
+    }
+
+    function test_prepaidAndReloadKeepSeparateRefundsForSameWallet() public {
+        _start(a, 2, 1_010_000);
+        vm.startPrank(ALICE);
+        usd.approve(address(mine.autoMiner()), 4e6);
+        mine.autoMiner().start(1, _tiles(1), 2e6, 2);
+        vm.stopPrank();
+        mine.win(0);
+        assertEq(mine.usdcClaimable(ALICE), 1_980_000);
+        assertEq(mine.usdcClaimable(address(a)), 990000);
+        a.run(2, 1);
+        assertEq(mine.usdcClaimable(address(a)), 0);
+        assertEq(mine.usdcClaimable(ALICE), 1_980_000);
+        assertEq(mine.autoMiner().reserved(), 2e6);
+        mine.autoMiner().run(2, 1);
+        assertEq(mine.minerRoundDeploy(2, ALICE), 2e6);
+        assertEq(mine.minerRoundDeploy(2, address(a)), 1e6);
+        assertEq(usd.balanceOf(ALICE), BANK - 5_010_000);
+    }
+
     function test_closedWindowsAreSkippedWithoutCharge() public {
         _start(a, 1000, 2e6);
         mine.win(0);

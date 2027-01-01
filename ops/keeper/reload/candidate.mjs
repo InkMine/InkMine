@@ -4,6 +4,7 @@ import {Interface,Transaction,id,isHexString,keccak256,toQuantity} from "ethers"
 import {openInkReadView} from "../../../scripts/ink-quotes.mjs";
 import {publicDeployment,readSchedule} from "../../../scripts/ink-upkeep.mjs";
 import {reconcileKeeperJournal,reserveKeeperNonce,bindKeeperHash} from "../../../scripts/keeper-journal.mjs";
+import {assertKeeperFees,KeeperFeeError} from "../../../scripts/ink-signer.mjs";
 import {policyFor} from "../production/engine.mjs";
 import {BATCH,eligibleWindow,readQueue,recheckQueue,reviewFactory} from "./queue.mjs";
 
@@ -32,6 +33,7 @@ export function passedOrders(selected,mask){
 }
 
 async function simulate(ctx,n,tx,anchor){
+ await assertKeeperFees(ctx.read,n,tx,ctx.now);
  const tag=toQuantity(n.block);
  const call={from:n.keeper,to:tx.to,data:tx.data,value:"0x0",gas:toQuantity(tx.gasLimit),
    maxFeePerGas:toQuantity(tx.maxFeePerGas),maxPriorityFeePerGas:toQuantity(tx.maxPriorityFeePerGas)};
@@ -92,7 +94,7 @@ async function prepare(ctx,cursor){
  check(passedOrders(current,finalMask).length===current.length);
  await second.view.confirm();
  if(!eligibleWindow(second.n,now())||now()+6>=until)preempt();
- return {...result,tx:verified,unsignedHash,until,selected:current,anchor:first.view.head};
+ return {...result,tx:verified,unsignedHash,until,selected:current,anchor:first.view.head,simulatedAt:second.view.head};
 }
 
 // The timeout covers network reads and simulations only. Late responses cannot reserve or sign.
@@ -108,7 +110,7 @@ export function createCandidate(reviewedFactory){
  const configured=structuredClone(reviewedFactory);
  let cursor=0,busy=false,blockedUntil=0;
  return async function candidate(options){
-  const {initial,policy,journal,directory,read,now,signTransaction,submit}=options;
+  const {initial,policy,journal,directory,read,now,signTransaction,submit,reloadAllowed}=options;
   if(busy||!configured||now()<blockedUntil||!eligibleWindow(initial,now()))return {kind:"skip"};
   busy=true;
   let locked=false,reason="RELOAD_REVIEW";
@@ -120,7 +122,7 @@ export function createCandidate(reviewedFactory){
      initial.receiptPending===false&&initial.pinnedNonce===journal.nextNonce&&initial.pendingNonce===journal.nextNonce&&
      initial.latestNonce===journal.nextNonce);
    const live=Boolean(signTransaction||submit);
-   check(!live||typeof signTransaction==="function"&&typeof submit==="function");
+   check(!live||typeof signTransaction==="function"&&typeof submit==="function"&&typeof reloadAllowed==="function");
    const end=performance.now()+11000;
    const boundedRead=(url,calls)=>readBefore(end,()=>read(url,calls));
    // Only read-only inputs enter the cancellable stage.
@@ -136,9 +138,12 @@ export function createCandidate(reviewedFactory){
    }
    const {tx,unsignedHash,until,selected}=result;
    const status={...report,action:"reloadBatch",window:String(initial.windowId),attempts:selected.length};
-   if(!live)return {kind:"handled",...status,status:"simulated"};
-   check(performance.now()<end&&now()>=result.anchor.timestamp&&now()+6<until&&eligibleWindow(initial,now()));
+   // A fee spike or operator revocation during review must not consume a nonce.
+   await readBefore(end,()=>assertKeeperFees(boundedRead,result.simulatedAt,tx,now));
+   if(performance.now()>=end||now()<result.anchor.timestamp||now()+6>=until||!eligibleWindow(initial,now()))preempt();
    check(same(tx,batchTx(policy,spec,journal,selected))&&Transaction.from(tx).unsignedHash===unsignedHash);
+   if(reloadAllowed&&reloadAllowed()!==true)return {kind:"skip",warning:"RELOAD_DISABLED"};
+   if(!live)return {kind:"handled",...status,status:"simulated"};
    // This is the same journal as the settlement signer, under the same process-wide service lock.
    const reservation={directory,keeper:journal.keeper,nonce:journal.nextNonce,to:spec.factory};
    reason="RELOAD_SIGNING_UNCERTAIN";
@@ -157,6 +162,7 @@ export function createCandidate(reviewedFactory){
    return {kind:"handled",...status,status:"pending",txHash};
   }catch(error){
    if(locked)return {kind:"handled",status:"hold",reason};
+   if(error instanceof KeeperFeeError)return {kind:"handled",action:"reloadBatch",status:"hold",reason:error.message};
    if(error?.message==="RELOAD_PREEMPTED")return {kind:"preempt"};
    cursor=(cursor+BATCH)%Number.MAX_SAFE_INTEGER;
    blockedUntil=now()+10;

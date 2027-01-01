@@ -56,9 +56,10 @@ function setup(t,action="processSettlement") {
     }
     if(method==="eth_getBlockByNumber") {
       const block=p==="latest"?(cfg.height??100):Number(p);
+      const baseFeePerGas=cfg.fee?cfg.fee({second,tag:p,block}):toQuantity(2000000n);
       if(block===101 && cfg.included) return {number:p,hash:id("confirmed"),transactions:[cfg.included]};
-      if(block>100) return {number:toQuantity(block),timestamp:toQuantity(node.timestamp+block-100),hash:id("head-"+block)};
-      return {number:toQuantity(block),timestamp:toQuantity(node.timestamp),
+      if(block>100) return {baseFeePerGas,number:toQuantity(block),timestamp:toQuantity(node.timestamp+block-100),hash:id("head-"+block)};
+      return {baseFeePerGas,number:toQuantity(block),timestamp:toQuantity(node.timestamp),
         hash:block===90?id("anchor"):second&&cfg.reorg&&cfg.simulations?id("changed"):node.hash};
     }
     if(method==="eth_getTransactionCount") return tag==="pending"?toQuantity(cfg.pending):
@@ -98,6 +99,55 @@ function setup(t,action="processSettlement") {
   }};
   return {cfg,policy,request,wallet,options,init,state};
 }
+
+test("both pinned and latest base fees must fit the transaction cap including the full tip",async t=>{
+  const f=setup(t,"resolve");
+  await f.init();
+  const before=f.state();
+  let submitted=0;
+  const host=createInkExecution(f.policy,{...f.options,approve:r=>r.approvalDigest,submit:()=>{submitted++;}});
+  const limit=f.request.maxFeePerGas-f.request.maxPriorityFeePerGas;
+  for(const which of [true,false])for(const p of ["latest","0x64"]) {
+    f.cfg.fee=({second,tag})=>toQuantity(limit+(second===which&&tag===p?1n:0n));
+    assert.deepEqual(await host.execute(f.request),{status:"hold",reason:"FEE_CAP"});
+  }
+  for(const bad of [undefined,null,"","0x00","0x","123","0x-1","0x1",1]) {
+    f.cfg.fee=({second})=>second?bad:toQuantity(limit);
+    assert.equal((await host.execute(f.request)).reason,"FEE_DATA");
+  }
+  assert.equal(f.cfg.simulations+f.cfg.called+submitted,0);
+  assert.deepEqual(f.state(),before);
+  f.cfg.fee=()=>toQuantity(limit);
+  assert.equal((await createInkExecution(f.policy,f.options).execute(f.request)).status,"simulated");
+});
+
+test("a latest fee spike after both simulations leaves no reservation, signature or handoff",async t=>{
+  const f=setup(t,"resolve");
+  await f.init();
+  const before=f.state();
+  let submitted=0;
+  f.cfg.fee=({tag,second})=>toQuantity(second&&tag==="latest"&&f.cfg.simulations>=4?2500001n:2000000n);
+  const host=createInkExecution(f.policy,{...f.options,approve:r=>r.approvalDigest,submit:()=>{submitted++;}});
+  assert.deepEqual(await host.execute(f.request),{status:"hold",reason:"FEE_CAP"});
+  assert.equal(f.cfg.simulations,4);
+  assert.equal(f.cfg.called+submitted,0);
+  assert.deepEqual(f.state(),before);
+});
+
+test("a fee spike observed after signing cannot discard a signed checkpoint",async t=>{
+  const f=setup(t);
+  await f.init();
+  let submitted=0;
+  f.cfg.fee=()=>toQuantity(f.cfg.called?2500001n:2000000n);
+  const host=createInkExecution(f.policy,{...f.options,approve:r=>r.approvalDigest,submit:()=>{submitted++;}});
+  assert.equal((await host.execute(f.request)).reason,"HANDOFF_BLOCKED");
+  assert.equal(submitted,0);
+  assert.equal(f.cfg.called,1);
+  const checkpoint=f.state();
+  assert.ok(checkpoint.pending.txHash);
+  assert.equal((await host.execute(f.request)).reason,"JOURNAL_UNRESOLVED");
+  assert.deepEqual(f.state(),checkpoint);
+});
 
 test("all allowed methods are constrained, simulated on two RPCs and bound in the journal",async t=>{
   for(const action of ["processSettlement","voidRound","voidJackpotDraw","autoRun","resolve","resolveJackpot"]) {

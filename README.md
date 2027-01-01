@@ -14,7 +14,15 @@ The [mine](src/candidate/InkMainnetMine.sol) uses a fixed 90,000 GEM reserve. An
 
 At launch, GEM buybacks qualify at 50 USDC or 30 funded settlement rounds and QUOTRON purchases at 5 USDC or 10 rounds. These limits are configurable. HKT budgets are immediately eligible. The Keeper compares current and older quotes from the same pools. Price moves or unavailable quotes can leave USDC pending. A pending budget is not a claimable token balance.
 
-Ordinary AutoMiner plans prepay 2–100 rounds. A player can top up an active plan or stop it and withdraw the unused budget. Settled USDC goes to the player's claim balance. Auto-reload is a separate development feature and is not part of this deployment.
+Ordinary AutoMiner plans prepay 2–100 rounds. A player can top up an active plan or stop it and withdraw the unused budget. Settled USDC goes to the player's claim balance.
+
+### Optional Auto-reload
+
+The [separate miner](src/reload/ReloadMiner.sol) reuses settled USDC. Its [website configuration](frontend/reload/release.mjs) remains disabled until the factory and [Keeper upgrade](ops/keeper/reload/README.md) are verified. The existing prepaid AutoMiner cannot be converted. Stop an existing plan first if you do not want both miners to play.
+
+In **Mine → AutoMiner**, enable **Auto-reload**, create your miner once and choose tiles, USDC per tile and a limit of 1–1,000 entries. Review the deposit and the full cost of each entry. The first entry is immediate. For later entries, the miner collects its settled USDC and pays the same cost from its own balance. It skips a window when underfunded. Top up the difference to continue. Only a manual deposit can pull funds from your wallet.
+
+Pause keeps the plan. Stop cancels future entries and returns available USDC. For refunds that arrive after stopping, use Withdraw. GEM, HKT, Power, streaks and QUOTRON participation belong to this miner separately from your wallet. You control its claims. The Keeper can miss a window. You can run a due entry yourself once per round.
 
 ### Development and rehearsals
 
@@ -214,12 +222,9 @@ A tester can:
 4. Claim USDC refund, GEM, and HKT from the Rewards panel. Choose All to collect every available reward, or claim only one token.
 5. Open Stake and stake claimed GEM. On a mine with a BurnPool, a tester may also burn a separate amount of wallet GEM permanently. Claim each pool's USDC separately.
 
-## What is not deployed
+## Local rehearsal scope
 
-- No Ink mainnet deployment
-- No live USDC, HKT, QUOTRON, or DEX calls
-- No token launch, mint, buy, or trade
-- Contracts are unaudited
+The local rehearsal uses mock assets and never deploys to Ink mainnet. See [the mainnet record](MAINNET.md) for the separate live deployment. The contracts are unaudited.
 
 ## Test-launch package
 
