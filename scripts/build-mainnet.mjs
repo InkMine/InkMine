@@ -145,7 +145,7 @@ export function mainnetHtml(script) {
     .replace('<span id="gemQuote">','<a id="gemQuote" href="https://dexscreener.com/ink/'+poolId+'" target="_blank" rel="noopener">')
     .replace('USDC · Ink</small></span>','USDC · Ink</small></a>')
     .replace('id="emailNotices" hidden','id="emailNotices"')
-    .replaceAll("./app.js?v=9","./"+script);
+    .replaceAll("./app.js?v=10","./"+script);
   check(!/Sepolia|\btest\b|faucet|resetSeason|resetDialog|\.\/app\.js|V5 charges|900,000/i.test(html),"Legacy site controls or copy still present");
   if(reloadRelease)html=html.replace("</head>","<style>"+read("reload/reload.css")+"</style></head>")
     .replace("<h3>AutoMiner</h3>","<h3>AutoMiner</h3><p>Auto-reload uses a separate miner. Its Power, streak and rewards are separate. You choose the tiles, amount per tile and round limit. Only a manual deposit can debit your wallet. Each later entry spends the miner’s balance and settled refunds. The miner skips entries it cannot fully fund. Stop to withdraw unused USDC and collect later refunds after settlement.</p>");

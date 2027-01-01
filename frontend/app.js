@@ -2,7 +2,7 @@ import { phase, quotron, rewardQuote, enrichRows, hktPrice, HKT_POOL, STATE_VIEW
 import { fetchProof, beaconTime, beaconURL } from "./quicknet.mjs";
 import { installDiagnostics } from "./diagnostics.mjs";
 import { walletPicker } from "./wallet.mjs";
-import { gemQuote } from "./claim.mjs";
+import { gemQuote, claimKinds, claimMethods, claimButtonLabel } from "./claim.mjs";
 import { legacyRefineSplit } from "./refine.mjs";
 import { animateRoll, describeHistory, proofRoll } from "./fairness.mjs";
 import { historyFilter, hitPage, historyNav, relativeTime, installRelativeTimes, mountMiners } from "./explore.mjs";
@@ -27,6 +27,7 @@ const GEM_ABI = USDC_ABI;
 const stakeAmtInput = document.getElementById("stakeAmt");
 const selected = new Set();
 let burnMode = false;
+let claimKind = "all";
 
 const honey = document.getElementById("honey");
 const amtInput = document.getElementById("amt");
@@ -617,8 +618,7 @@ function render() {
             : autoMode ? "Start AutoMiner" : "Deploy USDC",
   );
   $("deploy").disabled = pending || (logged && (!s.canDeploy || !total || !periods || alreadyRan || insufficient || belowMinimum));
-  $("claim").disabled =
-    pending || !logged || s.processing || ![s.usdcClaim, s.gemQuote?.gross, s.hktClaim].some((n) => Number(n) > 0);
+  paintClaim(s, logged, pending);
   if (s?.paused) {
     set("deploy","Mining paused");
     $("deploy").disabled = true;
@@ -1008,6 +1008,29 @@ function refreshRates(session, s) {
   }).finally(()=>{ session.readingRates = false; });
 }
 
+function claimHasBalance(kind, s) {
+  if (!s) return false;
+  if (kind === "usdc") return Number(s.usdcClaim) > 0;
+  if (kind === "hkt") return Number(s.hktClaim) > 0;
+  if (kind === "gem") return Number(s.gemQuote?.gross) > 0;
+  return ["usdc", "gem", "hkt"].some((name) => claimHasBalance(name, s));
+}
+
+function claimReady(kind, s, logged, pending) {
+  if (pending || !logged || !s) return false;
+  if ((kind === "all" || kind === "gem") && s.processing) return false;
+  return claimHasBalance(kind, s);
+}
+
+function paintClaim(s, logged, pending) {
+  for (const button of document.querySelectorAll("#claimKind [data-claim]")) {
+    button.setAttribute("aria-pressed", String(button.dataset.claim === claimKind));
+    button.disabled = pending;
+  }
+  set("claim", pending ? "Please wait…" : claimButtonLabel(claimKind));
+  $("claim").disabled = !claimReady(claimKind, s, logged, pending);
+}
+
 function renderGemClaim(quote) {
   const combined=Boolean(quote && !quote.split);
   $("refinedRow").hidden=combined;
@@ -1298,31 +1321,29 @@ async function deploy() {
   }
 }
 
-async function claimAll() {
+async function claimRewards() {
   if (!chain) return toast("Connect a wallet first");
+  const kind = claimKind;
   busy = true;
   render();
   try {
     const account = chain.account;
-    const [usdcAmt, gem, hkt] = await Promise.all([
-      chain.mine.usdcClaimable(account),
-      chain.mine.unrefinedOf(account),
-      chain.mine.hktClaimable(account),
-    ]);
+    const reads = {
+      usdc: () => chain.mine.usdcClaimable(account),
+      gem: () => chain.mine.unrefinedOf(account),
+      hkt: () => chain.mine.hktClaimable(account),
+    };
+    const amounts = {usdc: 0n, gem: 0n, hkt: 0n};
+    await Promise.all(claimKinds(kind).map(async (name) => {
+      amounts[name] = await reads[name]();
+    }));
+    const methods = claimMethods(kind, amounts);
     let claimed = 0;
-    if (usdcAmt > 0n) {
-      await (await chain.mine.claimUsdc()).wait();
+    for (const method of methods) {
+      await (await chain.mine[method]()).wait();
       claimed += 1;
     }
-    if (gem > 0n) {
-      await (await chain.mine.claimTokens()).wait();
-      claimed += 1;
-    }
-    if (hkt > 0n) {
-      await (await chain.mine.claimHkt()).wait();
-      claimed += 1;
-    }
-    toast(claimed ? "Claimed" : "Nothing to claim");
+    toast(claimed ? (kind === "all" ? "Claimed" : claimButtonLabel(kind).replace("Claim ", "") + " claimed") : "Nothing to claim");
   } catch (err) {
     toast(err.shortMessage || err.message);
   } finally {
@@ -1536,7 +1557,12 @@ for (const b of document.querySelectorAll("[data-amount]"))
     render();
   };
 $("deploy").onclick = () => (state?.account ? autoMode ? reviewAuto() : deploy() : connect());
-$("claim").onclick = claimAll;
+$("claim").onclick = claimRewards;
+for (const button of document.querySelectorAll("#claimKind [data-claim]"))
+  button.onclick = () => {
+    claimKind = button.dataset.claim;
+    render();
+  };
 $("stakeBtn").onclick = () => (state?.account ? stakeGem() : connect());
 $("unstakeBtn").onclick = unstakeGem;
 $("claimYield").onclick = claimYield;

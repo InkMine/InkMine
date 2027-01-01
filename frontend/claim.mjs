@@ -1,4 +1,26 @@
 // All amounts are token base units. A reconstructed split never changes the deployed fee rule.
+const CLAIM_ORDER = ["usdc", "gem", "hkt"];
+const CLAIM_METHOD = {usdc: "claimUsdc", gem: "claimTokens", hkt: "claimHkt"};
+const CLAIM_NAME = {usdc: "USDC", gem: "GEM", hkt: "HKT"};
+
+export function claimKinds(kind = "all") {
+  if (kind === "all") return CLAIM_ORDER.slice();
+  if (CLAIM_METHOD[kind]) return [kind];
+  throw Error("Unknown reward");
+}
+
+export function claimMethods(kind, amounts) {
+  return claimKinds(kind)
+    .filter((name) => (amounts?.[name] ?? 0n) > 0n)
+    .map((name) => CLAIM_METHOD[name]);
+}
+
+export function claimButtonLabel(kind = "all") {
+  if (kind === "all") return "Claim rewards";
+  if (CLAIM_NAME[kind]) return "Claim " + CLAIM_NAME[kind];
+  throw Error("Unknown reward");
+}
+
 export function gemQuote(gross, principal, version, history = null) {
   if (typeof gross !== "bigint" || gross < 0n) throw Error("Invalid GEM balance");
   let split = null, fee = null, note = "";
