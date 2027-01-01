@@ -41,7 +41,11 @@
 .mine-layout .gemBreakdown .gemNet {padding:7px 0 3px;border-top:1px dashed #493b57}
 .gemBreakdown .gemNet :is(span,b) {color:#91e5c9;font-weight:600}
 .gemBreakdown .gemNet b {font-size:15px}
-.rewards #claim {margin-top:5px}
+.claimKind {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;margin:8px 0 0;padding:3px;border:1px solid #353043;border-radius:10px;background:#0e0d15}
+.claimKind button {margin:0;min-height:32px;padding:5px 4px;border:1px solid transparent;border-radius:7px;background:transparent;color:#b5adca;font-size:12px;font-weight:600}
+.claimKind button[aria-pressed=true] {background:#312842;border-color:#57456e;color:#f0e5ff}
+.claimKind button:not(:disabled):hover {color:#fff}
+.rewards #claim {margin-top:8px}
 .mine-layout .rewards .gemTerms {margin-top:8px;line-height:1.45}
 .gemTerms a {white-space:nowrap}
 #help-refining > p {margin-top:12px}

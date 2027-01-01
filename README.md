@@ -211,7 +211,7 @@ A tester can:
 1. Connect (automatic on the local page).
 2. Select tiles, set USDC per tile, and Deploy. The page approves mock USDC if needed.
 3. Wait for the round to close and the relay to submit the Quicknet proof.
-4. Claim USDC refund, GEM, and HKT from the Rewards panel.
+4. Claim USDC refund, GEM, and HKT from the Rewards panel. Choose All to collect every available reward, or claim only one token.
 5. Open Stake and stake claimed GEM. On a mine with a BurnPool, a tester may also burn a separate amount of wallet GEM permanently. Claim each pool's USDC separately.
 
 ## What is not deployed
