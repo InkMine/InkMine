@@ -8,7 +8,7 @@ import {policyFor} from "../production/engine.mjs";
 import {BATCH,eligibleWindow,readQueue,recheckQueue,reviewFactory} from "./queue.mjs";
 
 const abi=new Interface(["function runBatch(uint256 expected,address[] accounts,uint256[] revisions) returns(uint8 successMask)"]);
-const urls=["https://rpc-gel.inkonchain.com","https://rpc-qnd.inkonchain.com"];
+const urls=["https://rpc-gel.inkonchain.com","https://ink-rpc.publicnode.com"];
 const check=ok=>{if(!ok)throw Error("Reload candidate check failed");};
 const fingerprint=v=>id(JSON.stringify(v,(_,x)=>typeof x==="bigint"?String(x):x));
 const preempt=()=>{throw Error("RELOAD_PREEMPTED");};

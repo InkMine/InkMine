@@ -76,7 +76,7 @@ function setup(count=4){
  register("plan()","uint8[],uint256,uint256,uint256,uint256,bool,uint256",to=>[
   a.invalid===Number(to)-1000?[1,1]:[0,24],20000n,1n,5n,6n,false,a.revise&&a.phase?3n:2n]);
  const read=async(url,calls)=>calls.map(([method,p])=>{
-  const second=url.includes("qnd");
+  const second=url.includes("ink-rpc.publicnode.com");
   switch(method){
    case "eth_chainId":return toQuantity(57073);
    case "eth_getBlockByNumber":return {number:toQuantity(block),hash:id("head"),timestamp:toQuantity(at)};

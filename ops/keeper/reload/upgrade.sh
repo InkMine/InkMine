@@ -31,7 +31,9 @@ runner=$opt/runner.cjs
 baseline=$opt/runner-before-reload.cjs
 candidate=$opt/reload-$id.cjs
 marker=$etc/reload-authorized.json
-old=ec644cba71f7c32253bf6d6a4eabbb0bd9afaefed37e0a8dc0c7f057f281aaec
+# Either a fresh PublicNode build or the pinned RPC-only migration of the first release.
+old=84054b56952e5b929cbc2695d5dae4d948bf22b8cec16802295a81a5c6c3f178
+migrated=a454b33cb2c4afc866e10c57c1e587f13b66b6a7168c357993ca20daa50f62c7
 new=$(digest runner.cjs)
 exec 9>/run/inkmine-settlement-setup.lock
 flock -n 9 || fail 'Another setup or upgrade is in progress.'
@@ -51,10 +53,13 @@ systemctl is-enabled --quiet "$svc" || fail 'The original service must already b
 was_active=0
 if systemctl is-active --quiet "$svc"; then was_active=1; fi
 if [[ $mode == upgrade ]]; then
+  if [[ $(digest "$runner") == "$migrated" ]]; then old=$migrated; fi
   [[ $was_active == 1 && $(digest "$runner") == "$old" && ! -e $marker && ! -L $marker &&
     ! -e $etc/disable-reload && ! -L $etc/disable-reload ]] || fail 'Expected the active original runner without reload authorization.'
 else
-  regular "$baseline" && [[ $(digest "$baseline") == "$old" && $(digest "$runner") == "$new" ]] || fail 'Rollback baseline mismatch.'
+  regular "$baseline" || fail 'Rollback baseline unavailable.'
+  if [[ $(digest "$baseline") == "$migrated" ]]; then old=$migrated; fi
+  [[ $(digest "$baseline") == "$old" && $(digest "$runner") == "$new" ]] || fail 'Rollback baseline mismatch.'
   if [[ -e $marker || -L $marker ]]; then regular "$marker" && cmp "$marker" reload.json || fail 'Different authorization.'; fi
 fi
 if [[ -e $candidate || -L $candidate ]]; then

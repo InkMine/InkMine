@@ -248,7 +248,7 @@ test("production transport limits subrequests per endpoint and rejects caller-bo
 });
 
 test("caller-bound simulations stay unwrapped and unrecognized multicall runtimes fail closed",async()=>{
- const url="https://rpc-qnd.inkonchain.com",batches=[];
+ const url="https://ink-rpc.publicnode.com",batches=[];
  const read=createReadTransport({read:async(_,items)=>{batches.push(items);return items.map(()=>"0x");}});
  const sim=["eth_call",{to:manifest.mine,data:"0x12345678",from:keeper},"0x123"];
  assert.deepEqual(await read(url,[sim]),["0x"]);

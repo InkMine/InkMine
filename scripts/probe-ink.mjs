@@ -3,7 +3,7 @@
 import {setTimeout as sleep} from "node:timers/promises";
 import {pathToFileURL} from "node:url";
 
-const rpcHosts = ["rpc-gel.inkonchain.com", "rpc-qnd.inkonchain.com"];
+const rpcHosts = ["rpc-gel.inkonchain.com", "ink-rpc.publicnode.com"];
 const mirrors = ["api.drand.sh", "api2.drand.sh", "api3.drand.sh"];
 const round = 20791007;
 // Public sample from test/InkReadProbe.sol. Equality checks transport of a
@@ -114,12 +114,30 @@ function p95(values) {
 
 function success(rows) {
   const count = rows.filter(row=>row.ok).length;
-  return {attempts:rows.length,successes:count,successPercent:rounded(count*100/rows.length)};
+  return {attempts:rows.length,successes:count,successPercent:rows.length ? rounded(count*100/rows.length) : null};
+}
+
+function currentPair(row) {
+  // A 24-hour journal can span an RPC migration. A position in the array is never a provider ID.
+  const hashes = row.commonBlock?.hashes;
+  return Array.isArray(row.heads) && row.heads.length===rpcHosts.length &&
+    rpcHosts.every(host=>row.heads.some(head=>head?.host===host)) &&
+    (hashes===undefined || hashes && Object.keys(hashes).length===rpcHosts.length &&
+      rpcHosts.every(host=>Object.hasOwn(hashes,host)));
 }
 
 export function summarize(samples) {
-  const heads = rpcHosts.map((host,i)=>{
-    const rows = samples.map(s=>s.heads[i]);
+  const measured = [];
+  // Preserve the full window denominator. Discarding old samples outright could give a
+  // mixed window 100% health even if only its most recent slot ever tested both hosts.
+  const rows = samples.map(s=>{
+    if (!currentPair(s)) return {...s,ok:false,commonBlock:{ok:false,error:"RPC pair changed or unverified"}};
+    measured.push(s);
+    return s;
+  });
+  const rpcMismatchCount = rows.length-measured.length;
+  const heads = rpcHosts.map(host=>{
+    const rows = measured.map(s=>s.heads.find(head=>head.host===host));
     const valid = rows.filter(r=>r.ok);
     return {host,...success(rows),freshCount:valid.filter(r=>r.fresh).length,
       p95ChainMs:p95(rows.filter(r=>r.chain.ok).map(r=>r.chain.ms)),
@@ -130,9 +148,9 @@ export function summarize(samples) {
     return {host,...success(rows),p95Ms:p95(rows.filter(r=>r.ok).map(r=>r.ms))};
   });
   return {
-    status:samples.every(s=>s.ok) ? "ok" : "degraded",startedAt:samples[0].startedAt,
-    ...success(samples),heads,commonBlock:success(samples.map(s=>s.commonBlock)),
-    quicknetRound:round,quicknet,last:samples.at(-1)
+    status:rows.every(s=>s.ok) ? "ok" : "degraded",startedAt:rows[0].startedAt,rpcMismatchCount,
+    ...success(rows),heads,commonBlock:success(rows.map(s=>s.commonBlock)),
+    quicknetRound:round,quicknet,last:rows.at(-1)
   };
 }
 

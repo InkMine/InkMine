@@ -25,7 +25,7 @@ function fixture(t) {
     }
     if (method==="eth_getTransactionCount") {
       assert.equal(p,keeper);
-      if (cfg.disagree && url.includes("qnd")) return "0x5";
+      if (cfg.disagree && url.includes("ink-rpc.publicnode.com")) return "0x5";
       return toQuantity(Number(tag)===90?7:tag==="pending"?cfg.pending:cfg.nonce);
     }
     assert.equal(p,txHash);

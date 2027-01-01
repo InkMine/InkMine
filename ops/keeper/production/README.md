@@ -43,6 +43,12 @@ echo '<64-digit-sha256>  SHA256SUMS' | sha256sum --check - && sha256sum --check 
 
 ### Recovering an interrupted first installation
 
+The original launch used Gelato and QuickNode. The replacement keeps Gelato as the sole broadcast destination and uses [PublicNode](https://ink.publicnode.com/) for the second read. Both providers must agree. Credentials and the reviewed nonce journal remain on the VPS.
+
+For the original interrupted installation, run the updated launcher and authorize `RESUME`. Only an inactive, uncredentialed Keeper with an unused reviewed checkpoint can enter the `SWITCH` step. The helper verifies the old package and replacement endpoints, reconstructs a pinned build with only the secondary hostname changed, and checks it against both providers before an atomic replacement. It keeps the original archive. If the independent read-only probe matches the original digest, it updates that probe as well. An unrecognized probe is left intact. Reports containing samples from the earlier pair show a degraded window until those samples age out. Check the most recent provider names and fresh samples separately.
+
+The RPC-only build retains the original minifier output. Its checksum differs from a fresh source build. The recovery helper pins both variants. A failed probe or any disagreement between nodes is reason to investigate before opening. Do not point both provider slots at one RPC or clear the journal to force a pass.
+
 Use the original installer parameters with `-CheckOnly` to check the local package without contacting the host. If `REVIEWED` succeeded but the first paused check failed **before** credential entry, use `-Resume`. This path is pinned to the original launch package. It checks the previous files, an unused checkpoint, the reviewed nonce, and both RPCs. It will not replace a running or enabled service or a saved credential. Do not delete or rewrite the journal.
 
 The optional `SYNC` prompt starts the installed time service on Debian. If the default servers fail, the helper tries [Cloudflare time](https://developers.cloudflare.com/time-services/ntp/usage/) through a temporary systemd-timesyncd configuration under `/run`. Use `RETRY` to recheck without changing the clock. The helper checks for an active synchronized service and two successive RPC readings within the permitted clock range. RPC errors and nonce changes do not trigger clock changes. A timeout before SSH authentication leaves the remote setup unchanged.

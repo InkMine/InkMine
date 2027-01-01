@@ -14,7 +14,7 @@ import {openInkReadView} from "./ink-quotes.mjs";
 
 const root=fileURLToPath(new URL("../",import.meta.url));
 const source="src/reload/ReloadMiner.sol";
-const urls=["https://rpc-gel.inkonchain.com","https://rpc-qnd.inkonchain.com"];
+const urls=["https://rpc-gel.inkonchain.com","https://ink-rpc.publicnode.com"];
 const oracle="0x420000000000000000000000000000000000000F";
 const nonce=10; // Deployer used 3–9 for the seven mine deployment steps.
 const chainId=57073;

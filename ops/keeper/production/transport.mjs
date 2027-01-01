@@ -8,7 +8,7 @@ import {rpc} from "../../../scripts/check-ink.mjs";
 const address="0xcA11bde05977b3631167028862bE2a173976CA11";
 const runtime="0xd5c15df687b16f2ff992fc8d767b4216323184a2bbc6ee2f9c398c318e770891";
 const abi=new Interface(["function aggregate3((address target,bool allowFailure,bytes callData)[] calls) returns((bool success,bytes returnData)[])"]);
-const endpoints=new Set(["https://rpc-gel.inkonchain.com","https://rpc-qnd.inkonchain.com"]);
+const endpoints=new Set(["https://rpc-gel.inkonchain.com","https://ink-rpc.publicnode.com"]);
 const safeMethods=new Set(["eth_chainId","eth_getBlockByNumber","eth_getCode","eth_getBalance","eth_getTransactionCount",
  "eth_getTransactionReceipt","eth_getTransactionByHash","eth_call"]);
 const check=value=>{if(!value)throw Error("RPC read verification failed");};

@@ -58,7 +58,7 @@ async function siteCalls(view,items) {
 export async function verifiedSite(input, options) {
   const d=publicDeployment(input);
   check(net.chainId===57073 && net.rpcUrl==="https://rpc-gel.inkonchain.com" &&
-    net.rpcUrlSecondary==="https://rpc-qnd.inkonchain.com" &&
+    net.rpcUrlSecondary==="https://ink-rpc.publicnode.com" &&
     Object.entries(production).every(([k,v])=>d[k]===v) &&
     Object.entries(reviewedHashes).every(([k,v])=>d.hashes[k]===v) &&
     d.market?.launchId===8n && d.market.poolId===poolId,"Unexpected InkMine deployment");

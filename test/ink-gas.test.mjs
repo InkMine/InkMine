@@ -24,7 +24,7 @@ function fixture({balances={},modify,launchFee=fee,op=false}={}) {
     const log=seen.get(url);
     log.push(calls);
     const sequence=log.length;
-    const secondary=url.includes("qnd");
+    const secondary=url.includes("ink-rpc.publicnode.com");
     const result=calls.map(([method,first,tag])=>{
       if(method==="eth_chainId") return toQuantity(57073);
       if(method==="eth_getBlockByNumber") {

@@ -48,7 +48,7 @@ export async function baselineFor(manifest,{read=rpc,now=clock,proof=quicknet}={
    !n.upkeep.slice(1).some(Boolean)&&amounts[0]===90000n*10n**18n&&isHexString(signature,48)&&BigInt(signature)>0n);
  requireCheck(same(...counts)&&counts[0].length===3&&counts[0].every(x=>x===counts[0][0])&&
    Number.isSafeInteger(Number(counts[0][0]))&&same(...balances)&&balances[0]>caps.maxExecutionFeeWei);
- const codes=await Promise.all(["https://rpc-gel.inkonchain.com","https://rpc-qnd.inkonchain.com"].map(
+ const codes=await Promise.all(["https://rpc-gel.inkonchain.com","https://ink-rpc.publicnode.com"].map(
   url=>read(url,[["eth_getCode",keeper,toQuantity(v.head.block)]])));
  requireCheck(codes.every(row=>same(row,["0x"])));
  await v.confirm();
