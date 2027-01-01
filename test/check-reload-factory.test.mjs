@@ -48,7 +48,7 @@ test("chain or anchor disagreement stops receipt checks before any contract read
   const head={hash:id("head"),number:"0x42",timestamp:"0x64"};
   const now=()=>100;
   await assert.rejects(verify(hash,{now,read:async()=>["0x1",head]}),/Wrong chain/);
-  await assert.rejects(verify(hash,{now,read:async url=>["0xdef1",{...head,number:url.includes("qnd")?"0x10":"0x42"}]}),
+  await assert.rejects(verify(hash,{now,read:async url=>["0xdef1",{...head,number:url.includes("ink-rpc.publicnode.com")?"0x10":"0x42"}]}),
     /too far apart/);
 });
 
@@ -116,7 +116,7 @@ test("both creation simulations must match the independently compiled runtime",c
   assert.equal(result.fees.coversEstimate,true);
   assert.equal(result.manifest,undefined);
   assert.equal(requests.size,2);
-  await assert.rejects(preview(fixture({override:(u,m,a)=>u.includes("qnd")&&m==="eth_call"&&!a.to?"0x":undefined}).options),
+  await assert.rejects(preview(fixture({override:(u,m,a)=>u.includes("ink-rpc.publicnode.com")&&m==="eth_call"&&!a.to?"0x":undefined}).options),
     /runtime mismatch/);
   await assert.rejects(preview(fixture({override:(u,m,a,b)=>m==="eth_getTransactionCount"&&b==="pending"?"0xb":undefined}).options),
     /nonce changed/);
@@ -136,7 +136,7 @@ test("only a canonical creation with the pinned constructor, runtime and version
   assert.throws(()=>validate({},{contractAddress:mine}));
   assert.throws(()=>validate({},{},{transactions:[]}));
   assert.throws(()=>validate({},{},{},Number(head.number)-4));
-  await assert.rejects(verify(hash,fixture({after:true,override:(u,m,a)=>u.includes("qnd")&&m==="eth_getCode"&&a===factory?
+  await assert.rejects(verify(hash,fixture({after:true,override:(u,m,a)=>u.includes("ink-rpc.publicnode.com")&&m==="eth_getCode"&&a===factory?
     "0x":undefined}).options),/runtime mismatch/);
   await assert.rejects(verify(hash,fixture({after:true,override:(u,m,a)=>m==="eth_call"&&a.data===id("VERSION()").slice(0,10)?
     encode(2):undefined}).options),/version mismatch/);

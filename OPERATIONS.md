@@ -72,7 +72,7 @@ npm run check:ink -- --accounts
 | 环境 | 链 ID | 仓库配置的 HTTPS 主、备 RPC | 用途 |
 |---|---:|---|---|
 | Ink Sepolia | 763373 | [gel](https://rpc-gel-sepolia.inkonchain.com) · [qnd](https://rpc-qnd-sepolia.inkonchain.com) | 测试资产与 V5 演练 |
-| Ink 主网 | 57073 | [gel](https://rpc-gel.inkonchain.com) · [qnd](https://rpc-qnd.inkonchain.com) | 当前仅只读检查 |
+| Ink 主网 | 57073 | [gel](https://rpc-gel.inkonchain.com) · [PublicNode](https://ink-rpc.publicnode.com) | 当前仅只读检查 |
 
 这些是仓库中的公共端点，单次连通不代表持续可用或具备生产配额。每次启动或切换都核对 `eth_chainId`、同高度区块哈希、链头时间、目标合约代码、ABI 和角色。两个端点读数冲突时，先停止自动写入并查明原因。
 

@@ -61,7 +61,7 @@ async function diagnostic({lag=1,drift=false,nonce=7,missing=false,offline=false
  context.fetch=async(url,request)=>{
   seen.push(url);
   if(offline)throw Error("Synthetic network failure");
-  const second=url.includes("qnd");
+  const second=url==="https://ink-rpc.publicnode.com";
   const data=JSON.parse(request.body).map(({method,id,params})=>{
    let result;
    if(method==="eth_chainId")result="0x"+(57073).toString(16);
@@ -74,7 +74,7 @@ async function diagnostic({lag=1,drift=false,nonce=7,missing=false,offline=false
   return {ok:true,json:async()=>data.reverse()};
  };
  await runInNewContext(diagnoseScript,context,{timeout:500});
- assert.equal(new Set(seen).size,2);
+ assert.deepEqual(seen,["https://rpc-gel.inkonchain.com","https://ink-rpc.publicnode.com"]);
  return control.exitCode;
 }
 
@@ -93,7 +93,8 @@ function simulate({rows=[good,next],active=true,enabled=true,clock="timesyncd",n
  const pairs=rows.map(pair);
  const script=[
   "set -euo pipefail","PATH=/__inkmine_no_external_tools__",
-  "svc=inkmine-settlement state=fake-state etc=fake-config package=fake-package",
+  "svc=inkmine-settlement state=fake-state etc=fake-config package=fake-package legacy=before installed=after journal_hash=original",
+  'digest() { echo original; }',
   "active="+Number(active),"enabled="+Number(enabled),"clock="+clock,
   "stampExists="+(stampAge===null?"no":"yes"),"stampTime="+(now-(stampAge??0)),
   "reads=0","checks=0","rows=("+pairs.map(value=>"'"+value+"'").join(" ")+")",
@@ -147,6 +148,30 @@ test("PowerShell pins the normalized helper and requests local consent before SS
  assert(branch.indexOf("Read-Host")<branch.indexOf("& $ssh"));
  assert(!source.includes("timedatectl set-ntp"));
  assert(source.includes("systemctl enable --now systemd-timesyncd.service"));
+});
+
+test("the RPC switch verifies both packages and the paused checkpoint before replacing the runner",()=>{
+ const block=fragment("migrate_rpc() {","runner() {");
+ const order=["== SWITCH","flock -n 8","journal_hash","sed 's/rpc-qnd","verify_package","--self-test",
+  "flock -n 7","--check","journal_hash","mv -T","update_probe"];
+ let cursor=-1;
+ for(const item of order){
+  const next=block.indexOf(item,cursor+1);
+  assert(next>cursor,"Missing or out of order: "+item);
+  cursor=next;
+ }
+ assert(!/--initialize|--prepare|--service|systemd-creds|--acknowledge-revert/.test(block));
+ assert(block.includes("if ((attempt==3)); then guard"));
+ const ps=file("./Install-Vps.ps1"),probe=file("../../../scripts/probe-ink.mjs");
+ const hash=createHash("sha256").update(probe).digest("hex");
+ assert(source.includes(hash)&&ps.includes(hash.toUpperCase()));
+ assert(probe.includes("ink-rpc.publicnode.com"));
+ assert(source.includes("ink-rpc.publicnode.com"));
+ const combined=source.replace("__INK_PROBE_BASE64__",Buffer.from(probe).toString("base64"));
+ const syntax=spawnSync(shell,["--noprofile","--norc","-n"],{
+   input:combined,encoding:"utf8",windowsHide:true,timeout:8000,env:{SystemRoot:process.env.SystemRoot??"",PATH:""}
+ });
+ assert.equal(syntax.status,0,syntax.stderr);
 });
 
 test("two distinct healthy paused heartbeats confirm an existing installation without reinstalling",()=>{

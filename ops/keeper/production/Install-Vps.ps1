@@ -53,11 +53,26 @@ if ($Resume) {
   $algorithm = [Security.Cryptography.SHA256]::Create()
   try { $sha = [BitConverter]::ToString($algorithm.ComputeHash($bytes)).Replace('-','') }
   finally { $algorithm.Dispose() }
-  if ($sha -ne 'DB36A1624E8E1E7BF0641F95D25D9080A7F0743CE66CDD1B963E5292949C1002') { throw 'Unexpected recovery helper.' }
-  $payload = [Convert]::ToBase64String($bytes)
-  $command = "exec bash -c 'source <(printf %s $payload | base64 -d)'"
+  if ($sha -ne 'C7B62448E936BCD8A9013401387C577E950CAFA9D237FC15D82CE2F533652698') { throw 'Unexpected recovery helper.' }
+  $probe = Join-Path (Split-Path -Parent $PSCommandPath) '..\..\..\scripts\probe-ink.mjs'
+  $probeBytes = [Text.Encoding]::UTF8.GetBytes([IO.File]::ReadAllText($probe).Replace("`r`n","`n"))
+  $algorithm = [Security.Cryptography.SHA256]::Create()
+  try { $probeSha = [BitConverter]::ToString($algorithm.ComputeHash($probeBytes)).Replace('-','') }
+  finally { $algorithm.Dispose() }
+  if ($probeSha -ne '30C55719793AD653D3A7CAAF80AC1988DBE953B5095B1DB0ACFBF2680E8F1CCC') { throw 'Unexpected probe helper.' }
+  $source = $source.Replace('__INK_PROBE_BASE64__',[Convert]::ToBase64String($probeBytes))
+  $bytes = [Text.Encoding]::UTF8.GetBytes($source)
+  $stream = New-Object System.IO.MemoryStream
+  try {
+    $gzip = [IO.Compression.GZipStream]::new($stream,[IO.Compression.CompressionMode]::Compress,$true)
+    try { $gzip.Write($bytes,0,$bytes.Length) } finally { $gzip.Dispose() }
+    $payload = [Convert]::ToBase64String($stream.ToArray())
+  } finally { $stream.Dispose() }
+  $command = "exec bash -c 'source <(printf %s $payload | base64 -d | gzip -dc)'"
+  if ($command.Length -gt 29000) { throw 'Recovery command too long.' }
   if ($CheckOnly) { Write-Host "Verified local recovery helper $sha, no connection attempted."; exit 0 }
   Write-Host 'Resume the paused installation. Keep the existing transaction checkpoint. No local wallet access.'
+  Write-Host 'SWITCH on the VPS replaces QuickNode with PublicNode for this Keeper and its matching read-only probe. Gelato remains primary.'
   Write-Host 'If requested, SYNC enables host time synchronization. Only enter the Keeper key in the VPS hidden prompt.'
   if ((Read-Host 'Type RESUME to continue') -cne 'RESUME') { throw 'Cancelled.' }
   Write-Host 'Waiting for SSH handshake. This may take up to 100 seconds. Do not start another window.'

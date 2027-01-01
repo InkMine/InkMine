@@ -5,7 +5,7 @@ import {pathToFileURL} from "node:url";
 import {inspect, rpc, readWithRetry} from "./check-ink.mjs";
 
 const net=JSON.parse(readFileSync(new URL("../config/networks.json",import.meta.url))).inkMainnet;
-const targets=["https://rpc-gel.inkonchain.com","https://rpc-qnd.inkonchain.com"];
+const targets=["https://rpc-gel.inkonchain.com","https://ink-rpc.publicnode.com"];
 const assets={
   USDC:["0x2D270e6886d130D724215A266106e6832161EAEd",6],
   HKT:["0xcf010BA185Fd6ee6027b141e2C32614D673f8258",18],

@@ -87,7 +87,7 @@ export function offlineInkGas() {
 async function collect(accounts,read,now) {
   const urls=[net.rpcUrl,net.rpcUrlSecondary];
   check(net.chainId===57073 && net.enabled===false && urls[0]==="https://rpc-gel.inkonchain.com" &&
-    urls[1]==="https://rpc-qnd.inkonchain.com","Expected two pinned public Ink RPCs");
+    urls[1]==="https://ink-rpc.publicnode.com","Expected two pinned public Ink RPCs");
   check(accounts && Object.keys(accounts).length===4 && names.every(k=>isHexString(accounts[fields[k]],20)),
     "Expected four public addresses");
   inspectDraft({...draft,...accounts});

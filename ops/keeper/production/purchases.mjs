@@ -12,7 +12,7 @@ import {beaconTime} from "../../../frontend/quicknet.mjs";
 const requireCheck=ok=>{if(!ok)throw Error("Purchase review failed");};
 const abi=new Interface(["function setSwapBounds(address,uint256,uint256)","function executeBuys()"]);
 const digest=data=>id(JSON.stringify(data,(_,v)=>typeof v==="bigint"?String(v):v));
-const endpoints=["https://rpc-gel.inkonchain.com","https://rpc-qnd.inkonchain.com"];
+const endpoints=["https://rpc-gel.inkonchain.com","https://ink-rpc.publicnode.com"];
 const routes={HKT:["miner","motherlode"],QUOTRON:["prize"],GEM:["buyback"]};
 const largeBatchUsdc=250000000n;
 const maxGas={setSwapBounds:180000n,executeBuys:12000000n};

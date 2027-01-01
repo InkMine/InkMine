@@ -7,8 +7,8 @@ function line(index, ok = true) {
   const sample = {
     startedAt: new Date(now - 300_000 * index).toISOString(), ok,
     commonBlock: {ok},
-    heads: [0, 1].map(() => ({
-      ok: true, fresh: ok, chain: {ok: true, ms: 70}, latest: {ms: 110}, ageSeconds: 4
+    heads: ["rpc-gel.inkonchain.com", "ink-rpc.publicnode.com"].map(host => ({
+      host, ok: true, fresh: ok, chain: {ok: true, ms: 70}, latest: {ms: 110}, ageSeconds: 4
     })),
     quicknet: [0, 1, 2].map(() => ({ok, ms: 250}))
   };

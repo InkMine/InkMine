@@ -1,11 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import {spawnSync} from "node:child_process";
+import {fileURLToPath} from "node:url";
 import {parseArgs,sample,summarize} from "../scripts/probe-ink.mjs";
+import {report} from "../ops/probe.mjs";
 
 const time = 1750000000;
 const proof = "8d2c8bbc37170dbacc5e280a21d4e195cff5f32a19fd6a58633fa4e4670478b5fb39bc13dd8f8c4372c5a76191198ac5";
 const hex = n=>"0x"+n.toString(16);
-const rpc = ["rpc-gel.inkonchain.com","rpc-qnd.inkonchain.com"];
+const rpc = ["rpc-gel.inkonchain.com","ink-rpc.publicnode.com"];
 const mirrors = ["api.drand.sh","api2.drand.sh","api3.drand.sh"];
 function fixture(options={}) {
   const calls = [];
@@ -19,6 +22,7 @@ function fixture(options={}) {
       return {ok:true,json:async()=>({round:20791007,signature:proof,...options.beacon})};
     }
     const index = rpc.indexOf(hostname);
+    if (index===1 && options.denied) return {ok:false,status:403};
     let result;
     if (payload.method==="eth_chainId") result=hex(index===0 && options.wrongChain ? 1 : 57073);
     else {
@@ -31,8 +35,29 @@ function fixture(options={}) {
     }
     return {ok:true,json:async()=>({id:1,jsonrpc:"2.0",result})};
   };
-  return {calls,run:()=>sample(request,()=>time*1000)};
+  return {calls,request,run:()=>sample(request,()=>time*1000)};
 }
+
+test("the one-shot CLI emits named Gelato and PublicNode samples in its journal JSON",()=>{
+  const cli=new URL("../ops/probe.mjs",import.meta.url);
+  const script=[
+    "const {time,proof,rpc}="+JSON.stringify({time,proof,rpc})+";",
+    "const hex="+hex.toString()+";",
+    "Date.now=()=>time*1000;",
+    "globalThis.fetch=("+fixture.toString()+")().request;",
+    "await import("+JSON.stringify(cli.href)+");"
+  ].join("\n");
+  const result=spawnSync(process.execPath,["--input-type=module","-e",script,fileURLToPath(cli)],{
+    env:{SystemRoot:process.env.SystemRoot??""},windowsHide:true,timeout:10000,encoding:"utf8"
+  });
+  assert.equal(result.status,0,result.stderr);
+  const prefix="inkmine-probe ";
+  assert(result.stdout.startsWith(prefix));
+  const row=JSON.parse(result.stdout.slice(prefix.length));
+  assert.equal(row.ok,true);
+  assert.deepEqual(row.heads.map(h=>h.host),rpc);
+  assert.deepEqual(Object.keys(row.commonBlock.hashes).sort(),[...rpc].sort());
+});
 
 test("CLI defaults to one pass with bounded sample counts and no URL overrides",()=>{
   assert.deepEqual(parseArgs([]),{samples:1,interval:60});
@@ -122,4 +147,77 @@ test("p95 uses nearest rank on successes while timeouts and rate limits lower su
   assert.equal(report.quicknet[2].successPercent,100);
   assert.equal(report.last.quicknet[0].error,"timeout");
   assert.equal(report.last.quicknet[1].error,"HTTP 429");
+});
+
+function previousPair(sample) {
+  const old=structuredClone(sample),qnd="rpc-qnd.inkonchain.com";
+  old.heads[1].host=qnd;
+  old.heads[1].latest.ms=900;
+  old.commonBlock.hashes[qnd]=old.commonBlock.hashes[rpc[1]];
+  delete old.commonBlock.hashes[rpc[1]];
+  return old;
+}
+
+test("old QND journal data never counts as a PublicNode observation or healthy common block",async()=>{
+  const current=await fixture().run();
+  const old=previousPair(current);
+  const prior=summarize([old]);
+  assert.equal(prior.status,"degraded");
+  assert.equal(prior.rpcMismatchCount,1);
+  assert.equal(prior.successes,0);
+  assert.equal(prior.commonBlock.successes,0);
+  assert.equal(prior.last.ok,false);
+  assert.equal(prior.heads[1].host,rpc[1]);
+  assert.equal(prior.heads[1].attempts,0);
+  assert.equal(prior.heads[1].successes,0);
+  assert.equal(prior.heads[1].p95LatestMs,null);
+  assert.equal(prior.heads[1].successPercent,null);
+  assert.equal(old.ok,true);
+  current.heads[1].latest.ms=35;
+  current.heads.reverse();
+  const mixed=summarize([old,current]);
+  assert.equal(mixed.status,"degraded");
+  assert.equal(mixed.successPercent,50);
+  assert.equal(mixed.heads[1].attempts,1);
+  assert.equal(mixed.heads[1].successes,1);
+  assert.equal(mixed.heads[1].p95LatestMs,35);
+  assert.equal(summarize([current]).status,"ok");
+});
+
+test("unknown, duplicated or contradictory provider labels cannot report healthy",async()=>{
+  const row=await fixture().run();
+  const mislabeled=previousPair(row);
+  mislabeled.heads[1].host=rpc[1];
+  for(const invalid of [mislabeled,{...row,heads:[row.heads[0],row.heads[0]]},
+    {...row,heads:row.heads.map(head=>({...head,host:undefined}))}]){
+    const summary=summarize([invalid]);
+    assert.equal(summary.status,"degraded");
+    assert.equal(summary.heads[1].successes,0);
+  }
+});
+
+test("a fresh PublicNode HTTP 403 cannot inherit a successful QND sample",async()=>{
+  const row=await fixture({denied:true}).run();
+  assert.equal(row.heads[1].chain.error,"HTTP 403");
+  const result=summarize([previousPair(await fixture().run()),row]);
+  assert.equal(result.status,"degraded");
+  assert.equal(result.heads[1].attempts,1);
+  assert.equal(result.heads[1].successPercent,0);
+  assert.equal(result.heads[1].freshCount,0);
+  assert.equal(result.commonBlock.successes,0);
+});
+
+test("a full five-minute journal window stays degraded until pre-migration samples age out",async()=>{
+  const current=await fixture().run(),old=previousPair(current);
+  const line=(sample,i)=>"inkmine-probe "+JSON.stringify({...sample,startedAt:new Date(time*1000-i*300000).toISOString()});
+  const entries=Array.from({length:287},(_,i)=>line(current,286-i));
+  const mixed=await report([line(old,287),...entries],time*1000);
+  assert.equal(mixed.observedSlots,288);
+  assert.equal(mixed.status,"degraded");
+  assert.equal(mixed.rpcMismatchCount,1);
+  assert.equal(mixed.heads[1].successes,287);
+  const fresh=await report([line(old,288),line(current,287),...entries],time*1000);
+  assert.equal(fresh.status,"ok");
+  assert.equal(fresh.rpcMismatchCount,0);
+  assert.equal(fresh.heads[1].successes,288);
 });

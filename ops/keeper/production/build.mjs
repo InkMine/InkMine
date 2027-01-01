@@ -21,7 +21,7 @@ function json(name){
  const value=JSON.parse(readFileSync(join(root,"config",name+".json"),"utf8"));
  if(name==="networks"){
   const {chainId,rpcUrl,rpcUrlSecondary,hkt,usdc,quotron,openFactory,openHook}=value.inkMainnet;
-  check(chainId===57073&&rpcUrl==="https://rpc-gel.inkonchain.com"&&rpcUrlSecondary==="https://rpc-qnd.inkonchain.com");
+  check(chainId===57073&&rpcUrl==="https://rpc-gel.inkonchain.com"&&rpcUrlSecondary==="https://ink-rpc.publicnode.com");
   return JSON.stringify({inkMainnet:{chainId,rpcUrl,rpcUrlSecondary,hkt,usdc,quotron,openFactory,openHook}});
  }
  if(name==="gem-draft")check(["owner","keeper","feeRecipient","launcher"].every(k=>value[k]===null));

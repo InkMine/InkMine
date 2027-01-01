@@ -41,7 +41,7 @@
     "rpcUrl": "https://rpc-gel.inkonchain.com",
     "explorer": "https://explorer.inkonchain.com",
     "enabled": false,
-    "rpcUrlSecondary": "https://rpc-qnd.inkonchain.com",
+    "rpcUrlSecondary": "https://ink-rpc.publicnode.com",
     "usdc": "0x2D270e6886d130D724215A266106e6832161EAEd",
     "usdt0": "0x0200C29006150606B650577BBE7B6248F58470c1",
     "stablePool": "0xa7b947ffE3b14E71bE2c60E316Ea315a24ccc73C",

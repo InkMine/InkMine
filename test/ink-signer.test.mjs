@@ -45,7 +45,7 @@ function setup(t,action="processSettlement") {
     jackpotFillEpoch:node.epoch,settling,refunding:false,paused:false,retired:false,upkeep:node.upkeep,due:node.autoDue
   };
   const read=async(url,calls)=>calls.map(([method,p,tag])=>{
-    const second=url.includes("qnd");
+    const second=url.includes("ink-rpc.publicnode.com");
     if(method==="eth_chainId") return toQuantity(57073);
     if(method==="eth_getTransactionByHash" || method==="eth_getTransactionReceipt") {
       if(!cfg.included || p!==cfg.included) return null;

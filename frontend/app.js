@@ -355,10 +355,10 @@ async function marketTick() {
   if (document.hidden || marketBusy) return;
   marketBusy = true;
   try {
-    for (const host of ["gel","qnd"]) {
+    for (const host of ["rpc-gel.inkonchain.com","ink-rpc.publicnode.com"]) {
       try {
         if (!mainReaders.has(host)) {
-          const request = new E.FetchRequest("https://rpc-" + host + ".inkonchain.com");
+          const request = new E.FetchRequest("https://" + host);
           request.timeout = 5000;
           mainReaders.set(host,new E.JsonRpcProvider(request,57073,{staticNetwork:true}));
         }
